@@ -50,7 +50,7 @@ merge base plus exactly their lines, so your branch, index and working tree neve
 chunk depends on (`shipSelection`), title and description are drafted from the summaries. Later PRs stack on the
 last one (S-22), Push sends one new commit when a shipped chunk changed (S-21), Restack merges the base into a PR
 whose lower PR merged and retargets it. Opened PRs and pushes are facts with the chunk hashes they carried; GitHub
-status is read with `gh` every minute and kept in memory (S-23); the review turns read-only once every chunk is in
+status is read with `gh` every minute while a page is open and kept in memory (S-23); the review turns read-only once every chunk is in
 a merged or closed PR (S-19, §13). One `StackTool` service hides Graphite, `gh stack` and git + `gh`, picked per
 repo or by `stackdiff stack-tool`. Code only, never review data (R12).
 
@@ -97,8 +97,11 @@ checks out your branch.
 - §12 "chunk splits in two / two chunks merge" only happen through a new plan; review marks follow the id.
 - PR comment count is issue comments plus reviews that commented or asked for changes; inline review comments
   need the GitHub API and are not counted.
-- A slice built after the base moved (a rebase of the branch) sits on the new merge base with the old slice as parent.
-- Graphite and `gh stack` backends are tested against fakes only.
+- After a rebase onto a newer base, the lowest PR must be pushed (it merges the new base in) before the next one opens.
+- Graphite: `gt track` takes the built branches (checked with gt 1.7.14), but `gt submit` wants each branch on its
+  parent's tip, so it refuses once local `main` moves past the branch's merge base; the error shows in the dialog.
+  `gh stack link` is checked against its README only; a failed link keeps the PR and is logged.
+- A retried Open PR rebuilds the same commit only when commits are not GPG-signed (a signature carries a time).
 - Comments can't be edited or deleted yet.
 - An agent that dies while working shows "working" until its next `wait`: the server only sees open requests.
 - Events name chunks by id (`commit-draft`), not by number, since numbers change.

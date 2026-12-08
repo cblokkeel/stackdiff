@@ -160,10 +160,12 @@ before you open the PR. Comments, review state and approvals never go with it.
 
 Every action runs only when you press it. The status of each PR (Draft,
 Published, Waiting for changes · 3, Approved, Merged, Closed) is read from GitHub
-with `gh` every minute and when the page opens, and shows next to the branch.
+with `gh` when the page opens and every minute while it stays open, and shows
+next to the branch (several PRs fold into one chip that lists them).
 Once every chunk is in a merged or closed PR, Approve and Send comments are off
 and the review is read-only; comments and replies still work. When GitHub can't
-be reached, the review carries on and PR actions fail with the reason.
+be reached, the review carries on and PR actions fail with the reason; pressing
+Open PR again finishes a PR whose branch went up but whose PR did not open.
 
 PRs go through the repo's stack tool: Graphite (`gt`) when the repo has
 `.git/.graphite_repo_config`, `gh stack` when the extension is installed and the
