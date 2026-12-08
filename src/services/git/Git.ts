@@ -1,5 +1,5 @@
 import { BunServices } from "@effect/platform-bun"
-import { Context, Effect, Layer, Schema, Stream } from "effect"
+import { Context, Effect, Layer, Ref, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import type { Diff } from "../../domain/diff"
 import { CommitSha } from "../../domain/ids"
@@ -15,10 +15,23 @@ export class GitCommandFailed extends Schema.TaggedError<GitCommandFailed>()("Gi
   stderr: Schema.String
 }) {}
 
+export class NoBaseBranch extends Schema.TaggedError<NoBaseBranch>()("NoBaseBranch", {
+  directory: Schema.String
+}) {}
+
 export type GitError = NotAGitRepository | GitCommandFailed
+
+export interface TestRepo {
+  readonly head: CommitSha
+  readonly mergeBase: CommitSha
+  readonly branch: string | null
+  readonly diff: Diff
+}
 
 export class Git extends Context.Service<Git, {
   readonly head: Effect.Effect<CommitSha, GitError>
+  readonly branch: Effect.Effect<string | null, GitError>
+  readonly defaultBase: Effect.Effect<string, GitError | NoBaseBranch>
   readonly mergeBase: (ref: string) => Effect.Effect<CommitSha, GitError>
   readonly diff: (base: CommitSha, head: CommitSha) => Effect.Effect<Diff, GitError>
 }>()("stackdiff/services/Git") {
@@ -57,8 +70,26 @@ export class Git extends Context.Service<Git, {
 
         const sha = (args: ReadonlyArray<string>) => run(args).pipe(Effect.map((out) => CommitSha.make(out.trim())))
 
+        const refExists = (ref: string) =>
+          run(["rev-parse", "--verify", "--quiet", ref]).pipe(
+            Effect.as(true),
+            Effect.catchTag("GitCommandFailed", () => Effect.succeed(false))
+          )
+
+        const localDefaultBase = Effect.gen(function*() {
+          for (const branch of ["main", "master"]) {
+            if (yield* refExists(`refs/heads/${branch}`)) return branch
+          }
+          return yield* new NoBaseBranch({ directory })
+        })
+
         return Git.of({
           head: sha(["rev-parse", "--verify", "HEAD"]),
+          branch: run(["branch", "--show-current"]).pipe(Effect.map((out) => out.trim() || null)),
+          defaultBase: run(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).pipe(
+            Effect.map((out) => out.trim()),
+            Effect.catchTag("GitCommandFailed", () => localDefaultBase)
+          ),
           mergeBase: (ref) => sha(["merge-base", ref, "HEAD"]),
           diff: (base, head) =>
             run(["diff", "--no-color", "--no-ext-diff", "--find-renames", base, head]).pipe(Effect.map(parseDiff))
@@ -66,14 +97,12 @@ export class Git extends Context.Service<Git, {
       })
     ).pipe(Layer.provide(BunServices.layer))
 
-  static readonly layerTest = (repo: {
-    readonly head: CommitSha
-    readonly mergeBase: CommitSha
-    readonly diff: Diff
-  }) =>
+  static readonly layerTest = (repo: Ref.Ref<TestRepo>) =>
     Layer.succeed(Git)({
-      head: Effect.succeed(repo.head),
-      mergeBase: () => Effect.succeed(repo.mergeBase),
-      diff: () => Effect.succeed(repo.diff)
+      head: Ref.get(repo).pipe(Effect.map((current) => current.head)),
+      branch: Ref.get(repo).pipe(Effect.map((current) => current.branch)),
+      defaultBase: Effect.succeed("main"),
+      mergeBase: () => Ref.get(repo).pipe(Effect.map((current) => current.mergeBase)),
+      diff: () => Ref.get(repo).pipe(Effect.map((current) => current.diff))
     })
 }

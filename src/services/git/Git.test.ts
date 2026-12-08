@@ -22,9 +22,9 @@ const git = (directory: string, ...args: Array<string>) => {
   if (result.exitCode !== 0) throw new Error(result.stderr.toString())
 }
 
-const repoWithFeatureBranch = () => {
+const repoWithFeatureBranch = (mainBranch = "main") => {
   const directory = tempDirectory()
-  git(directory, "init", "-q", "-b", "main")
+  git(directory, "init", "-q", "-b", mainBranch)
   writeFileSync(join(directory, "commit.ts"), "const a = 1\nconst b = 2\n")
   git(directory, "add", ".")
   git(directory, "commit", "-q", "-m", "base")
@@ -60,6 +60,50 @@ describe("Git", () => {
       const error = yield* Effect.flip(git.head)
 
       assert.strictEqual(error._tag, "NotAGitRepository")
+    }).pipe(Effect.provide(Git.layerAt(directory)))
+  })
+
+  it.effect("reads the current branch, and null when HEAD is detached", () => {
+    const directory = repoWithFeatureBranch()
+    return Effect.gen(function*() {
+      const git = yield* Git
+      const onBranch = yield* git.branch
+      Bun.spawnSync(["git", "checkout", "-q", "--detach"], { cwd: directory })
+      const detached = yield* git.branch
+
+      assert.deepStrictEqual([onBranch, detached], ["feature", null])
+    }).pipe(Effect.provide(Git.layerAt(directory)))
+  })
+
+  it.effect("picks origin/HEAD's branch as the default base when there is a remote", () => {
+    const origin = repoWithFeatureBranch("trunk")
+    git(origin, "checkout", "-q", "trunk")
+    const directory = tempDirectory()
+    git(directory, "clone", "-q", origin, ".")
+    return Effect.gen(function*() {
+      const git = yield* Git
+
+      assert.strictEqual(yield* git.defaultBase, "origin/trunk")
+    }).pipe(Effect.provide(Git.layerAt(directory)))
+  })
+
+  it.effect("falls back to main, then master, as the default base", () => {
+    const withMain = repoWithFeatureBranch("main")
+    const withMaster = repoWithFeatureBranch("master")
+    const defaultBase = (directory: string) =>
+      Effect.flatMap(Git, (git) => git.defaultBase).pipe(Effect.provide(Git.layerAt(directory)))
+    return Effect.gen(function*() {
+      assert.deepStrictEqual([yield* defaultBase(withMain), yield* defaultBase(withMaster)], ["main", "master"])
+    })
+  })
+
+  it.effect("fails with NoBaseBranch when there is no main or master", () => {
+    const directory = repoWithFeatureBranch("trunk")
+    return Effect.gen(function*() {
+      const git = yield* Git
+      const error = yield* Effect.flip(git.defaultBase)
+
+      assert.strictEqual(error._tag, "NoBaseBranch")
     }).pipe(Effect.provide(Git.layerAt(directory)))
   })
 })
