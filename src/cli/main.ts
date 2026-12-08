@@ -84,13 +84,12 @@ const serve = Command.make(
   },
   Effect.fnUntraced(function*({ base, port }) {
     const server = yield* serveForeground({
-      directory: process.cwd(),
       baseRef: Option.getOrUndefined(base),
       port: Option.getOrUndefined(port)
     })
     yield* Console.log(`stackdiff serving ${server.baseRef} on http://127.0.0.1:${server.port}`)
     return yield* Effect.never
-  }, Effect.scoped, reportFailures)
+  }, inWorktree, Effect.scoped, reportFailures)
 ).pipe(Command.withDescription("Run the review server in the foreground (used by open)"))
 
 Command.make("stackdiff").pipe(

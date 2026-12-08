@@ -11,7 +11,6 @@ import { SyncedChangeState } from "./Sync"
 import { WebApp } from "./WebApp"
 
 interface ServeOptions {
-  readonly directory: string
   readonly baseRef?: string | undefined
   readonly port?: number | undefined
 }
@@ -32,4 +31,4 @@ export const serve = Effect.fn("serve")(function*(options: ServeOptions) {
   if (!("port" in address)) return yield* Effect.die("stackdiff only listens on TCP")
   yield* registerServer({ pid: process.pid, port: address.port, base: baseRef })
   return { port: address.port, baseRef }
-}, (effect, options) => Effect.provide(effect, Git.layerAt(options.directory)))
+})

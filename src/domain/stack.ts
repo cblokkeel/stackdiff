@@ -11,16 +11,12 @@ export const Chunk = Schema.Struct({
 })
 export type Chunk = typeof Chunk.Type
 
-export const Stack = Schema.Struct({
-  source: Schema.Literals(["perFile"]),
-  chunks: Schema.Array(Chunk)
-})
+export const Stack = Schema.Struct({ chunks: Schema.Array(Chunk) })
 export type Stack = typeof Stack.Type
 
 const byPath = (a: FileDiff, b: FileDiff) => a.path.localeCompare(b.path)
 
 export const perFileStack = (diff: Diff): Stack => ({
-  source: "perFile",
   chunks: diff.files.toSorted(byPath).map((file) => ({
     id: ChunkId.make(`file:${file.path}`),
     hash: chunkHash([file]),
