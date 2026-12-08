@@ -39,7 +39,7 @@ describe("SyncedChangeState", () => {
           Stream.take(2),
           Stream.runCollect
         )
-      }).pipe(Effect.provide(SyncedChangeState({}).pipe(Layer.provide(Git.layerTest(repo)))))
+      }).pipe(Effect.provide(SyncedChangeState({ baseRef: "main" }).pipe(Layer.provide(Git.layerTest(repo)))))
 
       assert.deepStrictEqual(views.map((view) => [view.base.ref, view.head, view.chunks.length]), [
         ["main", "one", 1],

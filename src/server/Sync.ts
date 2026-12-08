@@ -4,12 +4,12 @@ import { changeView } from "../domain/view"
 import { Git } from "../services/git/Git"
 import { ChangeState } from "./ChangeState"
 
-export const SyncedChangeState = (options: { readonly baseRef?: string | undefined }) =>
+export const SyncedChangeState = (options: { readonly baseRef: string }) =>
   Layer.effect(
     ChangeState,
     Effect.gen(function*() {
       const git = yield* Git
-      const baseRef = options.baseRef ?? (yield* git.defaultBase)
+      const { baseRef } = options
 
       const readPosition = Effect.all({ head: git.head, base: git.mergeBase(baseRef), branch: git.branch })
       type Position = Effect.Success<typeof readPosition>

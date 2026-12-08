@@ -3,7 +3,11 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "stackdiff": "src/cli/main.ts"
+  },
   "scripts": {
+    "stackdiff": "bun src/cli/main.ts",
     "dev": "vite",
     "build:web": "vite build",
     "typecheck": "tsc --noEmit",
