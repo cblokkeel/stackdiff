@@ -9,6 +9,7 @@
   "scripts": {
     "stackdiff": "bun src/cli/main.ts",
     "dev": "bun scripts/dev.ts",
+    "fixture": "bun scripts/fixture.ts",
     "build:web": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "bun --bun vitest run",
