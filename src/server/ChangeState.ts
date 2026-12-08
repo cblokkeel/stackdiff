@@ -60,7 +60,8 @@ export class ChangeState extends Context.Service<ChangeState, {
 
         const deriveView = Effect.fnUntraced(function*(snapshot: Snapshot) {
           const { position, stack } = snapshot
-          const marks = yield* store.marks(changeOf(snapshot))
+          const facts = yield* store.facts(changeOf(snapshot))
+          const { marks } = facts
           const interdiffs = new Map(
             yield* Effect.forEach(changedSinceReview(stack.chunks, marks), ({ chunk, since }) =>
               git.diff({ from: since, to: position.head, whitespace: "show", paths: pathsOf(chunk.files) }).pipe(
@@ -73,7 +74,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             base: { ref: baseRef, sha: position.base },
             head: position.head,
             stack,
-            facts: { marks, comments: [], replies: [], resolved: [], outdated: [], sent: [], events: [] },
+            facts,
             interdiffs,
             places: new Map(),
             settings: yield* store.diffSettings
