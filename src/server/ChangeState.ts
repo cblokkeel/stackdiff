@@ -1,5 +1,6 @@
 import { Clock, Context, Duration, Effect, Layer, Option, Ref, Schedule, Semaphore, Stream, SubscriptionRef } from "effect"
 import {
+  BadSelection,
   ChangeMoved,
   type ChunkDiffQuery,
   ChunkNotFound,
@@ -8,7 +9,11 @@ import {
   CommentResolved,
   type OpenSession,
   PlanRefused,
+  PrNotFound,
   RangeNotInChunk,
+  ReviewLocked,
+  ShipBlocked,
+  type StackToolChoice,
   SessionEnded,
   type SessionStatus,
   type WaitForEvents,
@@ -19,12 +24,14 @@ import {
   type WriteMark,
   type WritePlan,
   type WriteSend,
+  type WritePush,
+  type WriteShip,
   type WriteToAgent,
   type WriteUnmark
 } from "../api/Api"
 import { type Comment, type CommentView, linesIn, type Placement, placeComment, placeOf, type Side } from "../domain/comments"
 import { type Diff, type FileDiff, lineCounts, pathsOf } from "../domain/diff"
-import { type CommentId, type CommitSha, type ContentHash, EventId, SessionId } from "../domain/ids"
+import { type ChunkId, type CommentId, type CommitSha, type ContentHash, EventId, type PrNumber, PushId, SessionId } from "../domain/ids"
 import { type Change, type ChangeAt, changedSinceReview, type DiffSettings, sameChange } from "../domain/review"
 import { atPlanHead, checkPlan, clipToChunk, type Plan, type PlanFact, planStack, traceBack } from "../domain/plan"
 import { perFileStack, type Stack, stackHash } from "../domain/stack"
@@ -40,9 +47,23 @@ import {
   sessionView,
   upTo
 } from "../domain/session"
+import {
+  type Fetched,
+  isClosedSelection,
+  PrActionFailed,
+  type PrView,
+  shipBlocked,
+  shipTarget,
+  sliceChunks,
+  type StackToolSetting,
+  trunkOf,
+  unshipped
+} from "../domain/ship"
 import { changeView, type ChangeView } from "../domain/view"
-import { Git } from "../services/git/Git"
+import { Git, type GitError, type MergeConflict } from "../services/git/Git"
+import { StackTool } from "../services/stack-tool/StackTool"
 import { type Handing, Store } from "../services/store/Store"
+import { buildSlice, restackOnto, type SliceDoesNotApply } from "./slices"
 
 interface Position {
   readonly head: CommitSha
@@ -88,8 +109,8 @@ export class ChangeState extends Context.Service<ChangeState, {
   readonly reply: (comment: CommentId, write: WriteReply) => Effect.Effect<void, ChangeMoved | CommentNotFound>
   readonly resolve: (comment: CommentId, change: ChangeAt) => Effect.Effect<void, ChangeMoved | CommentNotFound>
   readonly unresolve: (comment: CommentId, change: ChangeAt) => Effect.Effect<void, ChangeMoved | CommentNotFound>
-  readonly send: (write: WriteSend) => Effect.Effect<void, ChangeMoved>
-  readonly approve: (write: WriteApproval) => Effect.Effect<void, ChangeMoved>
+  readonly send: (write: WriteSend) => Effect.Effect<void, ChangeMoved | ReviewLocked>
+  readonly approve: (write: WriteApproval) => Effect.Effect<void, ChangeMoved | ReviewLocked>
   readonly plan: (write: WritePlan) => Effect.Effect<void, ChangeMoved | PlanRefused>
   readonly setDiffSettings: (settings: DiffSettings) => Effect.Effect<void>
   readonly sendToAgent: (
@@ -104,6 +125,14 @@ export class ChangeState extends Context.Service<ChangeState, {
   ) => Effect.Effect<void, ChangeMoved | SessionEnded | CommentNotFound | CommentResolved>
   readonly status: Effect.Effect<SessionStatus>
   readonly close: (write: CloseSession) => Effect.Effect<void, ChangeMoved>
+  readonly openPr: (
+    write: WriteShip
+  ) => Effect.Effect<{ number: PrNumber; url: string }, ChangeMoved | BadSelection | ShipBlocked | PrActionFailed>
+  readonly pushPr: (number: PrNumber, write: WritePush) => Effect.Effect<void, ChangeMoved | PrNotFound | PrActionFailed>
+  readonly retargetPr: (number: PrNumber, write: WritePush) => Effect.Effect<void, ChangeMoved | PrNotFound | PrActionFailed>
+  readonly refreshPrs: Effect.Effect<void>
+  readonly stackTool: Effect.Effect<StackToolChoice>
+  readonly setStackTool: (setting: StackToolSetting) => Effect.Effect<StackToolChoice>
 }>()("stackdiff/server/ChangeState") {
   static readonly layer = (options: { readonly baseRef: string }) =>
     Layer.effect(
@@ -111,7 +140,9 @@ export class ChangeState extends Context.Service<ChangeState, {
       Effect.gen(function*() {
         const git = yield* Git
         const store = yield* Store
+        const stackTool = yield* StackTool
         const { baseRef } = options
+        const github = yield* Ref.make<ReadonlyMap<PrNumber, Fetched>>(new Map())
 
         const readPosition = Effect.all({
           head: git.head,
@@ -220,6 +251,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             interdiffs,
             places: new Map([...lastPlaces(last), ...placed]),
             presence: session === null ? { listening: false, returned: null } : yield* presenceOf(session.id),
+            github: yield* Ref.get(github),
             settings: yield* store.diffSettings
           })
           return { view, session }
@@ -352,6 +384,91 @@ export class ChangeState extends Context.Service<ChangeState, {
             () => updateListeners(session, (current) => ({ ...current, listening: current.listening - 1 }))
           )
 
+        const unlocked = (current: State) =>
+          current.view.verdict._tag === "Locked"
+            ? Effect.fail(new ReviewLocked({ reason: current.view.verdict.reason }))
+            : Effect.void
+
+        const prFailure = (action: PrActionFailed["action"]) =>
+          Effect.mapError((error: PrActionFailed | GitError | MergeConflict | SliceDoesNotApply) => {
+            switch (error._tag) {
+              case "PrActionFailed":
+                return error
+              case "MergeConflict":
+                return new PrActionFailed({ action, reason: `Restack conflicts in ${error.paths.join(", ")}` })
+              case "SliceDoesNotApply":
+                return new PrActionFailed({ action, reason: `${error.path} doesn't apply to the base` })
+              case "GitCommandFailed":
+                return new PrActionFailed({ action, reason: error.stderr })
+              case "NotAGitRepository":
+                return new PrActionFailed({ action, reason: `not a git repository (${error.directory})` })
+            }
+          })
+
+        const fetchStatuses = Effect.fnUntraced(function*(numbers: ReadonlyArray<PrNumber>) {
+          if (numbers.length === 0) return false
+          const before = yield* Ref.get(github)
+          const fetched = yield* stackTool.status(numbers).pipe(
+            Effect.match({
+              onSuccess: (prs) => numbers.map((number) => [number, { pr: prs.find((pr) => pr.number === number) ?? null, unreachable: null }] as const),
+              onFailure: (failure) =>
+                numbers.map((number) => [number, { pr: before.get(number)?.pr ?? null, unreachable: failure.reason }] as const)
+            })
+          )
+          const after = new Map([...before, ...fetched])
+          yield* Ref.set(github, after)
+          return JSON.stringify([...before]) !== JSON.stringify([...after])
+        })
+
+        const refreshPrs = Effect.gen(function*() {
+          const { view } = yield* SubscriptionRef.get(state)
+          if (yield* fetchStatuses(view.prs.map((pr) => pr.number))) yield* refresh
+        })
+
+        yield* refreshPrs.pipe(
+          Effect.repeat(Schedule.spaced("60 seconds")),
+          Effect.catchCause((cause) => Effect.logWarning("stackdiff could not read PR status", cause)),
+          Effect.forkScoped
+        )
+
+        const hashesOf = (stack: Stack, ids: ReadonlyArray<ChunkId>) =>
+          stack.chunks.filter((chunk) => ids.includes(chunk.id)).map((chunk) => ({ chunk: chunk.id, hash: chunk.hash }))
+
+        const isFinished = (pr: PrView) => pr.status?._tag === "Merged" || pr.status?._tag === "Closed"
+
+        const atHead = Effect.fnUntraced(function*(change: ChangeAt) {
+          const current = yield* against(change)
+          if (change.head !== current.current.position.head) return yield* new ChangeMoved({ current: changeOf(current.current) })
+          return { current, facts: yield* store.facts(changeOf(current.current)) }
+        })
+
+        const onPr = Effect.fnUntraced(function*(number: PrNumber, write: WritePush) {
+          const { current, facts } = yield* atHead(write.change)
+          const index = current.view.prs.findIndex((pr) => pr.number === number)
+          const shipped = facts.shipped.find((candidate) => candidate.number === number)
+          const pr = current.view.prs[index]
+          if (pr === undefined || shipped === undefined) return yield* new PrNotFound({ number })
+          const lastOf = (number: PrNumber) => {
+            const id = facts.shipped.find((candidate) => candidate.number === number)?.id
+            return facts.pushes.findLast((push) => push.pr === id)!
+          }
+          const below = current.view.prs.slice(0, index)
+          const directlyBelow = below.at(-1)
+          const openBelow = below.findLast((candidate) => candidate.status?._tag !== "Merged")
+          return {
+            current,
+            pr,
+            shipped,
+            stacked: [...below, pr],
+            last: lastOf(number),
+            directlyBelow: directlyBelow === undefined ? undefined : lastOf(directlyBelow.number),
+            openBelow: openBelow === undefined ? undefined : lastOf(openBelow.number),
+            done: facts.pushes.some((push) => push.id === write.id)
+          }
+        })
+
+        const afterPrAction = (number: PrNumber) => fetchStatuses([number]).pipe(Effect.andThen(refresh))
+
         return ChangeState.of({
           views: SubscriptionRef.changes(state).pipe(Stream.map((current) => current.view)),
           chunkFiles: Effect.fn("ChangeState.chunkFiles")(function*(hash, query) {
@@ -409,6 +526,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             onComment(comment, change).pipe(Effect.andThen(store.unresolve(comment)), Effect.andThen(refresh)),
           send: Effect.fn("ChangeState.send")(function*(write) {
             const { current, seen } = yield* seenAt(write.change)
+            yield* unlocked(current)
             const unsent = current.view.comments.filter((comment) => comment.unsent)
             const session = openSessionIn(current)
             const telling = session === null || unsent.length === 0 ? null : yield* toAgent({
@@ -429,6 +547,7 @@ export class ChangeState extends Context.Service<ChangeState, {
           }),
           approve: Effect.fn("ChangeState.approve")(function*(write) {
             const { current, seen } = yield* seenAt(write.change)
+            yield* unlocked(current)
             const session = openSessionIn(current)
             const telling = session === null
               ? null
@@ -504,6 +623,98 @@ export class ChangeState extends Context.Service<ChangeState, {
             }, null)
             yield* refresh
           }),
+          openPr: Effect.fn("ChangeState.openPr")(function*(write) {
+            const { current, facts } = yield* atHead(write.change)
+            const { view } = current
+            const { position, stack } = current.current
+            const done = facts.shipped.find((shipped) => shipped.id === write.id)
+            if (done !== undefined) return { number: done.number, url: done.url }
+            const blocked = shipBlocked(view)
+            if (blocked !== null || view.branch === null) return yield* new ShipBlocked({ reason: blocked ?? "" })
+            if (!isClosedSelection(unshipped(view.chunks, view.prs), write.chunks)) return yield* new BadSelection()
+            const target = shipTarget({
+              branch: view.branch,
+              baseRef,
+              prs: view.prs,
+              chunks: view.chunks.length,
+              ticked: write.chunks.length
+            })
+            const commit = target._tag === "WholeBranch" ? position.head : yield* buildSlice({
+              stack,
+              chunks: sliceChunks(view.prs, write.chunks),
+              base: position.base,
+              head: position.head,
+              parents: [target.on ?? position.base],
+              message: `${write.title}\n\n${write.body}`
+            }).pipe(Effect.provideService(Git, git), prFailure("open"))
+            const opened = yield* stackTool.open({
+              branch: target.branch,
+              commit,
+              onto: target.onto,
+              trunk: trunkOf(baseRef),
+              title: write.title,
+              body: write.body,
+              below: view.prs.filter((pr) => !isFinished(pr)).map((pr) => pr.number)
+            })
+            yield* store.ship(write.change, {
+              id: write.id,
+              number: opened.number,
+              url: opened.url,
+              head: target.branch,
+              cover: target._tag === "WholeBranch" ? { _tag: "Branch" } : { _tag: "Chunks", ids: write.chunks }
+            }, {
+              id: PushId.make(write.id),
+              pr: write.id,
+              commit,
+              onto: target.onto,
+              on: target._tag === "Slice" ? target.on ?? position.base : position.base,
+              hashes: hashesOf(stack, write.chunks)
+            }, yield* now)
+            yield* afterPrAction(opened.number)
+            return opened
+          }),
+          pushPr: Effect.fn("ChangeState.pushPr")(function*(number, write) {
+            const { current, pr, shipped, stacked, last, openBelow, done } = yield* onPr(number, write)
+            if (done || pr.next._tag !== "Push") return
+            const { position, stack } = current.current
+            const commit = shipped.cover._tag === "Branch" ? position.head : yield* buildSlice({
+              stack,
+              chunks: stacked.flatMap((below) => below.chunks),
+              base: position.base,
+              head: position.head,
+              parents: openBelow === undefined || openBelow.commit === last.on ? [last.commit] : [last.commit, openBelow.commit],
+              message: `Update ${pr.head}`
+            }).pipe(Effect.provideService(Git, git), prFailure("push"))
+            yield* stackTool.push({ branch: pr.head, commit, lease: last.commit })
+            yield* store.pushed({
+              id: write.id,
+              pr: shipped.id,
+              commit,
+              onto: last.onto,
+              on: openBelow?.commit ?? last.on,
+              hashes: hashesOf(stack, pr.chunks)
+            }, yield* now)
+            yield* afterPrAction(number)
+          }),
+          retargetPr: Effect.fn("ChangeState.retargetPr")(function*(number, write) {
+            const { pr, shipped, last, directlyBelow, done } = yield* onPr(number, write)
+            if (done || pr.next._tag !== "Retarget") return
+            const { onto } = pr.next
+            const tip = yield* git.fetch(onto).pipe(prFailure("retarget"))
+            const commit = yield* restackOnto({
+              below: directlyBelow?.commit ?? last.on,
+              onto: tip,
+              top: last.commit,
+              message: `Restack ${pr.head} onto ${onto}`
+            }).pipe(Effect.provideService(Git, git), prFailure("retarget"))
+            yield* stackTool.retarget({ number, branch: pr.head, commit, lease: last.commit, onto })
+            yield* store.pushed({ id: write.id, pr: shipped.id, commit, onto, on: tip, hashes: last.hashes }, yield* now)
+            yield* afterPrAction(number)
+          }),
+          refreshPrs,
+          stackTool: Effect.all({ setting: store.stackTool, tool: stackTool.tool }),
+          setStackTool: (setting) =>
+            store.setStackTool(setting).pipe(Effect.andThen(Effect.all({ setting: store.stackTool, tool: stackTool.tool }))),
           status: Effect.map(SubscriptionRef.get(state), ({ view }) => ({
             session: view.session,
             head: view.head,

@@ -7,7 +7,7 @@ import { type ChunkId, CommentId, type CommitSha, type EventId, SessionId } from
 import { PlanFact, PlanJson } from "../../domain/plan"
 import { type Change, defaultDiffSettings, DiffSettings, Mark, ReviewEvent, type ReviewFacts } from "../../domain/review"
 import { type SessionEvent, SessionEventJson } from "../../domain/session"
-import { StackToolSetting } from "../../domain/ship"
+import { ChunkAt, Cover, Pushed, Shipped, StackToolSetting } from "../../domain/ship"
 import { Git } from "../git/Git"
 
 const migrations = SqliteMigrator.layer({
@@ -126,6 +126,32 @@ const migrations = SqliteMigrator.layer({
         FROM sent ORDER BY sent.rowid
       `
       yield* sql`DROP TABLE sent`
+    }),
+    "0006_prs": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`
+        CREATE TABLE prs (
+          id TEXT PRIMARY KEY,
+          branch TEXT NOT NULL,
+          base TEXT NOT NULL,
+          number INTEGER NOT NULL,
+          url TEXT NOT NULL,
+          head TEXT NOT NULL,
+          cover TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        )
+      `
+      yield* sql`
+        CREATE TABLE pr_pushes (
+          id TEXT PRIMARY KEY,
+          pr TEXT NOT NULL REFERENCES prs (id),
+          commit_sha TEXT NOT NULL,
+          onto TEXT NOT NULL,
+          on_commit TEXT NOT NULL,
+          hashes TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        )
+      `
     })
   })
 })
@@ -175,6 +201,14 @@ export interface Handing {
 
 const PlanRow = Schema.Struct({ ...PlanFact.fields, plan: PlanJson })
 
+const CoverJson = Schema.fromJsonString(Cover)
+
+const HashesJson = Schema.fromJsonString(Schema.Array(ChunkAt))
+
+const ShippedRow = Schema.Struct({ ...Shipped.fields, cover: CoverJson })
+
+const PushedRow = Schema.Struct({ ...Pushed.fields, hashes: HashesJson })
+
 type Send = Extract<ReviewEvent, { _tag: "Send" }>
 type Approval = Extract<ReviewEvent, { _tag: "Approval" }>
 
@@ -201,6 +235,8 @@ export class Store extends Context.Service<Store, {
   readonly savePlan: (change: Change, plan: PlanFact) => Effect.Effect<void>
   readonly diffSettings: Effect.Effect<DiffSettings>
   readonly setDiffSettings: (settings: DiffSettings) => Effect.Effect<void>
+  readonly ship: (change: Change, shipped: Shipped, pushed: Pushed, at: number) => Effect.Effect<void>
+  readonly pushed: (pushed: Pushed, at: number) => Effect.Effect<void>
   readonly stackTool: Effect.Effect<StackToolSetting>
   readonly setStackTool: (setting: StackToolSetting) => Effect.Effect<void>
 }>()("stackdiff/services/Store") {
@@ -308,6 +344,42 @@ export class Store extends Context.Service<Store, {
         `
     })
 
+    const findShipped = SqlSchema.findAll({
+      Request: ChangeRow,
+      Result: ShippedRow,
+      execute: ({ branch, base }) =>
+        sql`SELECT id, number, url, head, cover FROM prs WHERE branch = ${branch} AND base = ${base} ORDER BY rowid`
+    })
+
+    const findPushes = SqlSchema.findAll({
+      Request: ChangeRow,
+      Result: PushedRow,
+      execute: ({ branch, base }) =>
+        sql`
+          SELECT pr_pushes.id, pr_pushes.pr, pr_pushes.commit_sha AS "commit", pr_pushes.onto, pr_pushes.on_commit AS "on",
+            pr_pushes.hashes
+          FROM pr_pushes JOIN prs ON prs.id = pr_pushes.pr
+          WHERE prs.branch = ${branch} AND prs.base = ${base} ORDER BY pr_pushes.rowid
+        `
+    })
+
+    const insertPush = Effect.fnUntraced(function*(pushed: Pushed, at: number) {
+      yield* sql`
+        INSERT INTO pr_pushes ${
+        sql.insert({
+          id: pushed.id,
+          pr: pushed.pr,
+          commit_sha: pushed.commit,
+          onto: pushed.onto,
+          on_commit: pushed.on,
+          hashes: yield* Schema.encodeEffect(HashesJson)(pushed.hashes),
+          created_at: at
+        })
+      }
+        ON CONFLICT (id) DO NOTHING
+      `
+    })
+
     const findDiffSettings = SqlSchema.findOneOption({
       Request: Schema.Void,
       Result: Schema.Struct({ value: DiffSettingsJson }),
@@ -374,7 +446,9 @@ export class Store extends Context.Service<Store, {
           outdated: ids("outdated", row),
           handed: findHanded(row),
           events: findEvents(row),
-          session: sessionOf(row)
+          session: sessionOf(row),
+          shipped: findShipped(row),
+          pushes: findPushes(row)
         }).pipe(Effect.orDie)
       },
       mark: (change, mark) =>
@@ -483,6 +557,25 @@ export class Store extends Context.Service<Store, {
           Effect.flatMap((value) => saveSetting("diff", value)),
           Effect.orDie
         ),
+      ship: (change, shipped, pushed, at) =>
+        Effect.gen(function*() {
+          yield* sql`
+            INSERT INTO prs ${
+            sql.insert({
+              id: shipped.id,
+              ...changeRow(change),
+              number: shipped.number,
+              url: shipped.url,
+              head: shipped.head,
+              cover: yield* Schema.encodeEffect(CoverJson)(shipped.cover),
+              created_at: at
+            })
+          }
+            ON CONFLICT (id) DO NOTHING
+          `
+          yield* insertPush(pushed, at)
+        }).pipe(sql.withTransaction, Effect.orDie),
+      pushed: (pushed, at) => insertPush(pushed, at).pipe(Effect.orDie),
       stackTool: findStackTool(undefined).pipe(
         Effect.map(Option.match({ onNone: () => "detect" as const, onSome: (row) => row.value })),
         Effect.orDie

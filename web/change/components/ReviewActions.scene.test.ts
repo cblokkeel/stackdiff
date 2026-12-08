@@ -48,6 +48,8 @@ const viewOf = (head: CommitSha, chunks: ReadonlyArray<ChunkSummary>, unsent = 0
   comments: [],
   unsent,
   session: null,
+  prs: [],
+  verdict: { _tag: "Open" },
   settings: { layout: "unified", whitespace: "show" }
 })
 

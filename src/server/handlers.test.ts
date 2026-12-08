@@ -11,6 +11,7 @@ import { ApprovalId, ChunkId, CommentId, CommitSha, EventId, FilePath, PlanId, R
 import type { AgentStatus } from "../domain/session"
 import type { ChangeView, ChunkSummary } from "../domain/view"
 import { Git, type TestRepo } from "../services/git/Git"
+import { StackTool } from "../services/stack-tool/StackTool"
 import { Store } from "../services/store/Store"
 import { Handlers } from "./handlers"
 import { ChangeState } from "./ChangeState"
@@ -53,7 +54,7 @@ const testLayer = (repo: Ref.Ref<TestRepo>) =>
   Layer.mergeAll(
     Handlers.pipe(
       Layer.provide(ChangeState.layer({ baseRef: "main" })),
-      Layer.provide([Git.layerTest(repo), Store.layerMemory])
+      Layer.provide([Git.layerTest(repo), Store.layerMemory, StackTool.layerTest({})])
     ),
     HttpServer.layerServices
   )

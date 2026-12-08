@@ -15,6 +15,8 @@ const noFacts: ReviewFacts = {
   outdated: [],
   handed: [],
   events: [],
+  shipped: [],
+  pushes: [],
   session: null
 }
 
@@ -50,6 +52,7 @@ const input = {
   interdiffs: new Map(),
   places: new Map(),
   presence: { listening: false, returned: null },
+  github: new Map(),
   settings: defaultDiffSettings
 }
 const view = changeView(input)

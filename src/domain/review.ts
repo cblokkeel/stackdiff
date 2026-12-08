@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { Comment, Handed, Reply } from "./comments"
 import { ApprovalId, ChunkId, CommentId, CommitSha, ContentHash, SendId } from "./ids"
 import { SessionFacts } from "./session"
+import { Pushed, Shipped } from "./ship"
 
 export const Change = Schema.Struct({ branch: Schema.NullOr(Schema.String), base: Schema.String })
 export type Change = typeof Change.Type
@@ -130,6 +131,8 @@ export const ReviewFacts = Schema.Struct({
   outdated: Schema.Array(CommentId),
   handed: Schema.Array(Handed),
   events: Schema.Array(ReviewEvent),
-  session: Schema.NullOr(SessionFacts)
+  session: Schema.NullOr(SessionFacts),
+  shipped: Schema.Array(Shipped),
+  pushes: Schema.Array(Pushed)
 })
 export type ReviewFacts = typeof ReviewFacts.Type

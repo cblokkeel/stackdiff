@@ -20,6 +20,8 @@ const viewWith = (settings: DiffSettings): ChangeView => ({
   comments: [],
   unsent: 0,
   session: null,
+  prs: [],
+  verdict: { _tag: "Open" },
   settings
 })
 

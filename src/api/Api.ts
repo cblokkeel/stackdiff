@@ -2,10 +2,25 @@ import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { AgentReply, Anchor } from "../domain/comments"
 import { FileDiff } from "../domain/diff"
-import { ApprovalId, ChunkId, CommentId, CommitSha, ContentHash, EventId, PlanId, ReplyId, SendId, SessionId } from "../domain/ids"
+import {
+  ApprovalId,
+  ChunkId,
+  CommentId,
+  CommitSha,
+  ContentHash,
+  EventId,
+  PlanId,
+  PrNumber,
+  PushId,
+  ReplyId,
+  SendId,
+  SessionId,
+  ShipId
+} from "../domain/ids"
 import { Plan, PlanProblem } from "../domain/plan"
 import { Change, ChangeAt, DiffSettings } from "../domain/review"
 import { SessionEvent, SessionView } from "../domain/session"
+import { PrActionFailed, StackToolSetting, Tool } from "../domain/ship"
 import { ChangeView } from "../domain/view"
 
 export class ChunkNotFound extends Schema.TaggedError<ChunkNotFound>()("ChunkNotFound", {
@@ -33,6 +48,20 @@ export class SessionEnded extends Schema.TaggedError<SessionEnded>()("SessionEnd
 
 export class CommentResolved extends Schema.TaggedError<CommentResolved>()("CommentResolved", {
   comment: CommentId
+}, { httpApiStatus: 409 }) {}
+
+export class ReviewLocked extends Schema.TaggedError<ReviewLocked>()("ReviewLocked", {
+  reason: Schema.String
+}, { httpApiStatus: 409 }) {}
+
+export class PrNotFound extends Schema.TaggedError<PrNotFound>()("PrNotFound", {
+  number: PrNumber
+}, { httpApiStatus: 404 }) {}
+
+export class BadSelection extends Schema.TaggedError<BadSelection>()("BadSelection", {}, { httpApiStatus: 400 }) {}
+
+export class ShipBlocked extends Schema.TaggedError<ShipBlocked>()("ShipBlocked", {
+  reason: Schema.String
 }, { httpApiStatus: 409 }) {}
 
 const Text = Schema.String.check(Schema.isMinLength(1))
@@ -76,6 +105,23 @@ export type WriteToAgent = typeof WriteToAgent.Type
 export const CloseSession = Schema.Struct({ change: ChangeAt, id: EventId, by: Schema.Literals(["agent", "reviewer"]) })
 export type CloseSession = typeof CloseSession.Type
 
+export const WriteShip = Schema.Struct({
+  change: ChangeAt,
+  id: ShipId,
+  chunks: Schema.NonEmptyArray(ChunkId),
+  title: Text,
+  body: Schema.String
+})
+export type WriteShip = typeof WriteShip.Type
+
+export const OpenedPr = Schema.Struct({ number: PrNumber, url: Schema.String })
+
+export const WritePush = Schema.Struct({ change: ChangeAt, id: PushId })
+export type WritePush = typeof WritePush.Type
+
+export const StackToolChoice = Schema.Struct({ setting: StackToolSetting, tool: Tool })
+export type StackToolChoice = typeof StackToolChoice.Type
+
 const CommentCounts = Schema.Struct({ open: Schema.Int, sent: Schema.Int, addressed: Schema.Int })
 
 export const SessionStatus = Schema.Struct({ session: Schema.NullOr(SessionView), head: CommitSha, comments: CommentCounts })
@@ -110,8 +156,8 @@ class ChangeGroup extends HttpApiGroup.make("change")
     HttpApiEndpoint.post("reply", "/comments/:comment/replies", { ...OnComment, payload: WriteReply }),
     HttpApiEndpoint.post("resolve", "/comments/:comment/resolve", { ...OnComment, payload: WriteOnComment }),
     HttpApiEndpoint.post("unresolve", "/comments/:comment/unresolve", { ...OnComment, payload: WriteOnComment }),
-    HttpApiEndpoint.post("send", "/review/send", { payload: WriteSend, error: ChangeMoved }),
-    HttpApiEndpoint.post("approve", "/review/approve", { payload: WriteApproval, error: ChangeMoved }),
+    HttpApiEndpoint.post("send", "/review/send", { payload: WriteSend, error: [ChangeMoved, ReviewLocked] }),
+    HttpApiEndpoint.post("approve", "/review/approve", { payload: WriteApproval, error: [ChangeMoved, ReviewLocked] }),
     HttpApiEndpoint.post("plan", "/plans", { payload: WritePlan, error: [ChangeMoved, PlanRefused] }),
     HttpApiEndpoint.post("sendToAgent", "/comments/:comment/send", {
       params: { comment: CommentId },
@@ -139,6 +185,26 @@ class SessionGroup extends HttpApiGroup.make("session")
   )
 {}
 
+const OnPr = { params: { number: Schema.NumberFromString.pipe(Schema.decodeTo(PrNumber)) }, payload: WritePush }
+
+class PrGroup extends HttpApiGroup.make("prs")
+  .add(
+    HttpApiEndpoint.post("open", "/prs", {
+      payload: WriteShip,
+      success: OpenedPr,
+      error: [ChangeMoved, BadSelection, ShipBlocked, PrActionFailed]
+    }),
+    HttpApiEndpoint.post("push", "/prs/:number/push", { ...OnPr, error: [ChangeMoved, PrNotFound, PrActionFailed] }),
+    HttpApiEndpoint.post("retarget", "/prs/:number/retarget", { ...OnPr, error: [ChangeMoved, PrNotFound, PrActionFailed] }),
+    HttpApiEndpoint.post("refresh", "/prs/refresh", {}),
+    HttpApiEndpoint.get("stackTool", "/settings/stack-tool", { success: StackToolChoice }),
+    HttpApiEndpoint.put("setStackTool", "/settings/stack-tool", {
+      payload: Schema.Struct({ setting: StackToolSetting }),
+      success: StackToolChoice
+    })
+  )
+{}
+
 class SystemGroup extends HttpApiGroup.make("system")
   .add(
     HttpApiEndpoint.get("health", "/health", {
@@ -147,4 +213,4 @@ class SystemGroup extends HttpApiGroup.make("system")
   )
 {}
 
-export class Api extends HttpApi.make("stackdiff").add(ChangeGroup).add(SessionGroup).add(SystemGroup).prefix("/api") {}
+export class Api extends HttpApi.make("stackdiff").add(ChangeGroup).add(SessionGroup).add(PrGroup).add(SystemGroup).prefix("/api") {}

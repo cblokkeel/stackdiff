@@ -198,3 +198,15 @@ describe("the agent loop (section 11)", () => {
     expect([heard.exitCode, JSON.parse(heard.stdout)]).toEqual([0, { type: "approved", id: "a-restart", session, head }])
   }, 60_000)
 })
+
+describe("stackdiff stack-tool", () => {
+  it("prints the detected tool, stores a choice whole, and goes back to detecting", () => {
+    const outputs = [stackdiff("stack-tool"), stackdiff("stack-tool", "graphite"), stackdiff("stack-tool", "detect")]
+
+    expect(outputs.map((output) => [output.exitCode, output.stdout])).toEqual([
+      [0, "git (detected)\n"],
+      [0, "graphite (set)\n"],
+      [0, "git (detected)\n"]
+    ])
+  }, 30_000)
+})

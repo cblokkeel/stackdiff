@@ -1,0 +1,312 @@
+import { assert, describe, it } from "@effect/vitest"
+import { Effect, Layer, Ref, Stream } from "effect"
+import { HttpServer } from "effect/http"
+import { HttpApiTest } from "effect/http-api"
+import { TestClock } from "effect/testing"
+import { Api } from "../api/Api"
+import { Added, type FileDiff, Modified } from "../domain/diff"
+import { ApprovalId, type ChunkId, CommitSha, FilePath, PrNumber, PushId, ShipId } from "../domain/ids"
+import { type GitHubPr, PrActionFailed } from "../domain/ship"
+import { Git, type TestRepo } from "../services/git/Git"
+import { type NewPr, type PushTo, type Retarget, StackTool } from "../services/stack-tool/StackTool"
+import { Store } from "../services/store/Store"
+import { ChangeState } from "./ChangeState"
+import { Handlers } from "./handlers"
+
+const added = (path: string, text = path): FileDiff =>
+  Added.make({
+    path: FilePath.make(path),
+    hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, section: "", lines: [{ kind: "add", text }] }]
+  })
+
+const first: TestRepo = {
+  head: CommitSha.make("one"),
+  mergeBase: CommitSha.make("base"),
+  branch: "feature",
+  diff: { files: [added("a.ts"), added("b.ts"), added("c.ts")] }
+}
+
+const fixOfA = Modified.make({
+  path: FilePath.make("a.ts"),
+  hunks: [{
+    oldStart: 1,
+    oldLines: 1,
+    newStart: 1,
+    newLines: 1,
+    section: "",
+    lines: [{ kind: "del", text: "a.ts" }, { kind: "add", text: "a.ts!" }]
+  }]
+})
+
+const second: TestRepo = {
+  ...first,
+  head: CommitSha.make("two"),
+  diff: { files: [added("a.ts", "a.ts!"), added("b.ts"), added("c.ts")] },
+  diffsSince: new Map([[first.head, { files: [fixOfA] }]])
+}
+
+interface Calls {
+  readonly open: Array<NewPr>
+  readonly push: Array<PushTo>
+  readonly retarget: Array<Retarget>
+}
+
+const pr = (number: number, overrides: Partial<GitHubPr> = {}): GitHubPr => ({
+  number: PrNumber.make(number),
+  state: "open",
+  draft: true,
+  decision: "none",
+  comments: 0,
+  base: "main",
+  ...overrides
+})
+
+interface GitHub {
+  readonly calls: Ref.Ref<Calls>
+  readonly prs: Ref.Ref<ReadonlyMap<number, GitHubPr>>
+  readonly failing: Ref.Ref<string | null>
+}
+
+const fakeStackTool = (github: GitHub) =>
+  StackTool.layerTest({
+    open: (opened) =>
+      Effect.gen(function*() {
+        const failing = yield* Ref.get(github.failing)
+        if (failing !== null) return yield* new PrActionFailed({ action: "open", reason: failing })
+        const calls = yield* Ref.updateAndGet(github.calls, (calls) => ({ ...calls, open: [...calls.open, opened] }))
+        const number = 1289 + calls.open.length
+        yield* Ref.update(github.prs, (prs) => new Map([...prs, [number, pr(number)]]))
+        return { number: PrNumber.make(number), url: `https://github.invalid/pull/${number}` }
+      }),
+    push: (push) => Ref.update(github.calls, (calls) => ({ ...calls, push: [...calls.push, push] })),
+    retarget: (move) => Ref.update(github.calls, (calls) => ({ ...calls, retarget: [...calls.retarget, move] })),
+    status: (numbers) =>
+      Effect.gen(function*() {
+        const failing = yield* Ref.get(github.failing)
+        if (failing !== null) return yield* new PrActionFailed({ action: "status", reason: failing })
+        const prs = yield* Ref.get(github.prs)
+        return numbers.flatMap((number) => prs.get(number) ?? [])
+      })
+  })
+
+const client = HttpApiTest.groups(Api, ["change", "prs"])
+
+const withRepo = <A, E, R>(effect: (repo: Ref.Ref<TestRepo>, github: GitHub) => Effect.Effect<A, E, R>) =>
+  Effect.gen(function*() {
+    const repo = yield* Ref.make(first)
+    const github: GitHub = {
+      calls: yield* Ref.make<Calls>({ open: [], push: [], retarget: [] }),
+      prs: yield* Ref.make<ReadonlyMap<number, GitHubPr>>(new Map()),
+      failing: yield* Ref.make<string | null>(null)
+    }
+    const layer = Layer.mergeAll(
+      Handlers.pipe(
+        Layer.provide(ChangeState.layer({ baseRef: "origin/main" })),
+        Layer.provide([Git.layerTest(repo), Store.layerMemory, fakeStackTool(github)])
+      ),
+      HttpServer.layerServices
+    )
+    return yield* effect(repo, github).pipe(Effect.provide(layer))
+  })
+
+const latestView = Effect.gen(function*() {
+  const api = yield* client
+  return yield* (yield* api.change.view()).pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
+})
+
+const change = (head: CommitSha) => ({ branch: "feature", base: "origin/main", head })
+
+const markAll = Effect.fnUntraced(function*(head: CommitSha, count: number) {
+  const api = yield* client
+  const view = yield* latestView
+  for (const chunk of view.chunks.slice(0, count)) {
+    yield* api.change.mark({ payload: { change: change(head), chunk: chunk.id, hash: chunk.hash } })
+  }
+  return view.chunks.map((chunk) => chunk.id)
+})
+
+const open = (id: string, chunks: ReadonlyArray<ChunkId>, head = first.head) =>
+  Effect.flatMap(client, (api) =>
+    api.prs.open({
+      payload: {
+        change: change(head),
+        id: ShipId.make(id),
+        chunks: chunks as [ChunkId, ...Array<ChunkId>],
+        title: "Add a.ts",
+        body: "Ships 1 of the 3 chunks in this stack."
+      }
+    }))
+
+describe("PR handlers (S-20 to S-23)", () => {
+  it.effect("opens a PR with the ticked chunks: a slice branch off the base, drafted from the dialog", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const [a] = yield* markAll(first.head, 1)
+        const opened = yield* open("sh-1", [a!])
+        const again = yield* open("sh-1", [a!])
+        const view = yield* latestView
+        const [call] = (yield* Ref.get(github.calls)).open
+
+        assert.deepStrictEqual([opened, again], [
+          { number: PrNumber.make(1290), url: "https://github.invalid/pull/1290" },
+          { number: PrNumber.make(1290), url: "https://github.invalid/pull/1290" }
+        ])
+        assert.deepStrictEqual(call, {
+          branch: "feature-1",
+          commit: CommitSha.make("commit-of-tree"),
+          onto: "main",
+          trunk: "main",
+          title: "Add a.ts",
+          body: "Ships 1 of the 3 chunks in this stack.",
+          below: []
+        })
+        assert.deepStrictEqual(view.prs.map((pr) => [pr.number, pr.head, pr.chunks, pr.status, pr.next]), [
+          [PrNumber.make(1290), "feature-1", [a!], { _tag: "Draft" }, { _tag: "None" }]
+        ])
+      })
+    ))
+
+  it.effect("all ticked, nothing shipped: pushes the branch as is", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const ids = yield* markAll(first.head, 3)
+        yield* open("sh-1", ids)
+        const [call] = (yield* Ref.get(github.calls)).open
+
+        assert.deepStrictEqual([call?.branch, call?.commit, (yield* latestView).prs[0]?.chunks], ["feature", first.head, ids])
+      })
+    ))
+
+  it.effect("refuses a selection without its dependencies' closure, nothing reviewed, or a stale head", () =>
+    withRepo(() =>
+      Effect.gen(function*() {
+        const ids = (yield* latestView).chunks.map((chunk) => chunk.id)
+        const nothingReviewed = yield* Effect.flip(open("sh-1", [ids[0]!]))
+        yield* markAll(first.head, 1)
+        const unknown = yield* Effect.flip(open("sh-2", ["nope" as ChunkId]))
+        const stale = yield* Effect.flip(open("sh-3", [ids[0]!], CommitSha.make("older")))
+
+        assert.deepStrictEqual([nothingReviewed._tag, unknown._tag, stale._tag], ["ShipBlocked", "BadSelection", "ChangeMoved"])
+      })
+    ))
+
+  it.effect("GitHub unreachable: the action fails with the reason and nothing is stored (section 14)", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const [a] = yield* markAll(first.head, 1)
+        yield* Ref.set(github.failing, "error connecting to api.github.com")
+        const failure = yield* Effect.flip(open("sh-1", [a!]))
+
+        assert.deepStrictEqual([failure, (yield* latestView).prs], [
+          new PrActionFailed({ action: "open", reason: "error connecting to api.github.com" }),
+          []
+        ])
+      })
+    ))
+
+  it.effect("ships the rest as a stacked PR on top of the first (S-22)", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const [a, b] = yield* markAll(first.head, 2)
+        yield* open("sh-1", [a!])
+        yield* open("sh-2", [b!])
+        const [, call] = (yield* Ref.get(github.calls)).open
+
+        assert.deepStrictEqual([call?.branch, call?.onto, call?.below], ["feature-2", "feature-1", [PrNumber.make(1290)]])
+      })
+    ))
+
+  it.effect("a shipped chunk changes: Push sends a new commit with a lease on the last one (S-21)", () =>
+    withRepo((repo, github) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const [a] = yield* markAll(first.head, 1)
+        yield* open("sh-1", [a!])
+        yield* Ref.set(repo, second)
+        yield* TestClock.adjust("1 second")
+        const behind = (yield* latestView).prs[0]?.next
+        const write = { change: change(second.head), id: PushId.make("push-1") }
+        yield* api.prs.push({ params: { number: PrNumber.make(1290) }, payload: write })
+        yield* api.prs.push({ params: { number: PrNumber.make(1290) }, payload: write })
+
+        assert.deepStrictEqual([behind, (yield* Ref.get(github.calls)).push, (yield* latestView).prs[0]?.next], [
+          { _tag: "Push" },
+          [{ branch: "feature-1", commit: CommitSha.make("commit-of-tree"), lease: CommitSha.make("commit-of-tree") }],
+          { _tag: "None" }
+        ])
+      })
+    ))
+
+  it.effect("the lower PR merges: Restack retargets the upper one onto main (S-22)", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const [a, b] = yield* markAll(first.head, 2)
+        yield* open("sh-1", [a!])
+        yield* open("sh-2", [b!])
+        yield* Ref.update(github.prs, (prs) => new Map([...prs, [1290, pr(1290, { state: "merged" })]]))
+        yield* api.prs.refresh()
+        const next = (yield* latestView).prs.map((pr) => pr.next)
+        yield* api.prs.retarget({
+          params: { number: PrNumber.make(1291) },
+          payload: { change: change(first.head), id: PushId.make("restack-1") }
+        })
+
+        assert.deepStrictEqual([next, (yield* Ref.get(github.calls)).retarget, (yield* latestView).prs[1]?.onto], [
+          [{ _tag: "None" }, { _tag: "Retarget", onto: "main" }],
+          [{
+            number: PrNumber.make(1291),
+            branch: "feature-2",
+            commit: CommitSha.make("commit-of-merged"),
+            lease: CommitSha.make("commit-of-tree"),
+            onto: "main"
+          }],
+          "main"
+        ])
+      })
+    ))
+
+  it.effect("the PR merged with every chunk in it: the review turns read-only (S-19)", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const ids = yield* markAll(first.head, 3)
+        yield* open("sh-1", ids)
+        yield* Ref.update(github.prs, (prs) => new Map([...prs, [1290, pr(1290, { state: "merged" })]]))
+        yield* api.prs.refresh()
+        const approve = yield* Effect.flip(api.change.approve({
+          payload: { change: change(first.head), id: ApprovalId.make("a-1"), approved: first.head, summary: null }
+        }))
+
+        assert.deepStrictEqual([(yield* latestView).verdict, approve._tag], [
+          { _tag: "Locked", reason: "#1290 merged" },
+          "ReviewLocked"
+        ])
+      })
+    ))
+
+  it.effect("keeps the last status and says why when GitHub can't be read", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const [a] = yield* markAll(first.head, 1)
+        yield* open("sh-1", [a!])
+        yield* Ref.set(github.failing, "error connecting to api.github.com")
+        yield* api.prs.refresh()
+        const [shown] = (yield* latestView).prs
+
+        assert.deepStrictEqual([shown?.status, shown?.unreachable], [{ _tag: "Draft" }, "error connecting to api.github.com"])
+      })
+    ))
+
+  it.effect("stores the stack tool setting whole", () =>
+    withRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const before = yield* api.prs.stackTool()
+        const after = yield* api.prs.setStackTool({ payload: { setting: "graphite" } })
+
+        assert.deepStrictEqual([before.setting, after.setting], ["detect", "graphite"])
+      })
+    ))
+})

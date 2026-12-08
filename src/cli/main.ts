@@ -14,6 +14,7 @@ import { hashText } from "../domain/hash"
 import { CommentId, EventId, PlanId, ReplyId } from "../domain/ids"
 import { type Plan, PlanJson, PlanProblem } from "../domain/plan"
 import { SessionEventJson } from "../domain/session"
+import { StackToolSetting } from "../domain/ship"
 import { Git, type GitError, type NoBaseBranch, type NotABranchCommit } from "../services/git/Git"
 import {
   ensureServer,
@@ -262,6 +263,23 @@ const close = Command.make(
   }, inWorktree, reportFailures)
 ).pipe(Command.withDescription("End the session; the review stays as a normal local review"))
 
+const stackTool = Command.make(
+  "stack-tool",
+  {
+    setting: Argument.Literals("setting", StackToolSetting.literals).pipe(
+      Argument.withDescription("detect, graphite, gh-stack or git; leave out to print the current one"),
+      Argument.optional
+    )
+  },
+  Effect.fnUntraced(function*({ setting }) {
+    const { client } = yield* connect(Option.none())
+    const choice = Option.isSome(setting)
+      ? yield* client.prs.setStackTool({ payload: { setting: setting.value } })
+      : yield* client.prs.stackTool()
+    yield* Console.log(choice.setting === "detect" ? `${choice.tool} (detected)` : `${choice.tool} (set)`)
+  }, inWorktree, reportFailures)
+).pipe(Command.withDescription("Print or set the tool PRs are opened with: detect, graphite, gh-stack or git"))
+
 const stop = Command.make(
   "stop",
   {},
@@ -291,7 +309,7 @@ const serve = Command.make(
 
 Command.make("stackdiff").pipe(
   Command.withDescription("Review a branch's diff as a stack of chunks"),
-  Command.withSubcommands([open, wait, reply, status, close, stop, serve]),
+  Command.withSubcommands([open, wait, reply, status, close, stackTool, stop, serve]),
   Command.run({ version: packageJson.version }),
   Effect.provide(Layer.merge(BunServices.layer, oneLineErrors)),
   BunRuntime.runMain

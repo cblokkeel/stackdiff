@@ -23,6 +23,8 @@ const viewWith = (status: AgentStatus | null): ChangeView => ({
   comments: [],
   unsent: 0,
   session: status === null ? null : { id: SessionId.make("s_7f3a"), agent: "Claude Code", status },
+  prs: [],
+  verdict: { _tag: "Open" },
   settings: { layout: "unified", whitespace: "show" }
 })
 

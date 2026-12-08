@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { type FileDiff, lineCounts } from "./diff"
 import { commentState, CommentView, isOpen, needsSend, openCommentsIn, type Placement, shownIn } from "./comments"
-import { ChunkId, type CommentId, CommitSha, ContentHash, FilePath } from "./ids"
+import { ChunkId, type CommentId, CommitSha, ContentHash, FilePath, type PrNumber } from "./ids"
 import {
   ChunkReview,
   chunkReview,
@@ -15,6 +15,7 @@ import {
 } from "./review"
 import { Overview, type Plan } from "./plan"
 import { type Presence, SessionView, sessionView } from "./session"
+import { type Fetched, prViews, PrView, Verdict, verdict } from "./ship"
 import type { Stack } from "./stack"
 
 const CountFields = Counts.fields
@@ -57,6 +58,8 @@ export const ChangeView = Schema.Struct({
   comments: Schema.Array(CommentView),
   unsent: Schema.Int,
   session: Schema.NullOr(SessionView),
+  prs: Schema.Array(PrView),
+  verdict: Verdict,
   settings: DiffSettings
 })
 export type ChangeView = typeof ChangeView.Type
@@ -79,6 +82,7 @@ export const changeView = (input: {
   readonly interdiffs: ReadonlyMap<ChunkId, Counts | null>
   readonly places: ReadonlyMap<CommentId, Placement>
   readonly presence: Presence
+  readonly github: ReadonlyMap<PrNumber, Fetched>
   readonly settings: DiffSettings
 }): ChangeView => {
   const { facts } = input
@@ -110,6 +114,14 @@ export const changeView = (input: {
   })
   const open = comments.filter((comment) => isOpen(comment.state))
   const { session } = facts
+  const prs = prViews({
+    shipped: facts.shipped,
+    pushes: facts.pushes,
+    chunks,
+    head: input.head,
+    baseRef: input.base.ref,
+    github: input.github
+  })
   return {
     branch: input.branch,
     base: input.base,
@@ -123,6 +135,8 @@ export const changeView = (input: {
     comments,
     unsent: comments.filter((comment) => comment.unsent).length,
     session: session === null ? null : sessionView(session, input.presence),
+    prs,
+    verdict: verdict(prs, chunks),
     settings: input.settings
   }
 }

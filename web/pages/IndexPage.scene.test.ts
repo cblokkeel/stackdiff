@@ -21,6 +21,8 @@ const empty: ChangeView = {
   comments: [],
   unsent: 0,
   session: null,
+  prs: [],
+  verdict: { _tag: "Open" },
   settings: { layout: "unified", whitespace: "show" }
 }
 

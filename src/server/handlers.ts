@@ -42,10 +42,26 @@ const SessionHandlers = HttpApiBuilder.group(
   })
 )
 
+const PrHandlers = HttpApiBuilder.group(
+  Api,
+  "prs",
+  Effect.fnUntraced(function*(handlers) {
+    const state = yield* ChangeState
+    return handlers.handleAll({
+      open: ({ payload }) => state.openPr(payload),
+      push: ({ params, payload }) => state.pushPr(params.number, payload),
+      retarget: ({ params, payload }) => state.retargetPr(params.number, payload),
+      refresh: () => state.refreshPrs,
+      stackTool: () => state.stackTool,
+      setStackTool: ({ payload }) => state.setStackTool(payload.setting)
+    })
+  })
+)
+
 const SystemHandlers = HttpApiBuilder.group(
   Api,
   "system",
   (handlers) => handlers.handle("health", () => Effect.succeed({ version: packageJson.version }))
 )
 
-export const Handlers = Layer.mergeAll(ChangeHandlers, SessionHandlers, SystemHandlers)
+export const Handlers = Layer.mergeAll(ChangeHandlers, SessionHandlers, PrHandlers, SystemHandlers)

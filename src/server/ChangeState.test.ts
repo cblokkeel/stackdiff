@@ -4,6 +4,7 @@ import { TestClock } from "effect/testing"
 import { Added, type FileDiff, Modified } from "../domain/diff"
 import { ApprovalId, ChunkId, CommentId, CommitSha, FilePath, SendId } from "../domain/ids"
 import { Git, type TestRepo } from "../services/git/Git"
+import { StackTool } from "../services/stack-tool/StackTool"
 import { Store } from "../services/store/Store"
 import { ChangeState } from "./ChangeState"
 
@@ -40,7 +41,7 @@ const after: TestRepo = {
 }
 
 const live = (repo: Ref.Ref<TestRepo>) =>
-  ChangeState.layer({ baseRef: "main" }).pipe(Layer.provide([Git.layerTest(repo), Store.layerMemory]))
+  ChangeState.layer({ baseRef: "main" }).pipe(Layer.provide([Git.layerTest(repo), Store.layerMemory, StackTool.layerTest({})]))
 
 const commit = (repo: Ref.Ref<TestRepo>, next: TestRepo) =>
   Ref.set(repo, next).pipe(Effect.andThen(TestClock.adjust("1 second")))
@@ -182,7 +183,7 @@ describe("ChangeState", () => {
         yield* state.mark({ change, chunk: b, hash: bAtOne!.hash })
         return yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
       }).pipe(Effect.provide(ChangeState.layer({ baseRef: "main" }).pipe(
-        Layer.provide([interdiffWaitsForTheWrite, markOfBSignals])
+        Layer.provide([interdiffWaitsForTheWrite, markOfBSignals, StackTool.layerTest({})])
       )))
 
       assert.deepStrictEqual([view.head, view.chunks.map((chunk) => chunk.review._tag)], [
@@ -229,7 +230,7 @@ describe("ChangeState agent sessions", () => {
       const repo = yield* Ref.make(before)
       const store = yield* Layer.build(Store.layerMemory)
       const server = ChangeState.layer({ baseRef: "main" }).pipe(
-        Layer.provide([Git.layerTest(repo), Layer.succeedContext(store)])
+        Layer.provide([Git.layerTest(repo), Layer.succeedContext(store), StackTool.layerTest({})])
       )
       const change = { branch: "feature", base: "main", head: before.head }
       const waitOnce = Effect.flatMap(ChangeState, (state) => state.wait({ change, timeout: 60_000 }))
