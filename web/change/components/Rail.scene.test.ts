@@ -2,6 +2,7 @@ import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Router } from "effect/ui"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
 import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
 import { AppNavigation } from "../../routes"
@@ -29,6 +30,9 @@ const view: ChangeView = {
   progress: { reviewed: 0, total: 3 },
   settings: { layout: "unified", whitespace: "show" }
 }
+
+const rowOf = (name: RegExp, part: string) =>
+  Locator.inside(HtmlLocator.role("link", { name }), Locator.className(part))
 
 const goTo = (target: ChunkSummary) => AppNavigation.Chunk.push({ params: { id: target.id } })
 
@@ -58,6 +62,22 @@ describe("Rail", () => {
       s.loaded("change", view).expectMount(ScrollIntoView())
         .fireDocument("keydown", { key: "j" })
         .expectExact()
+    }))
+
+  it.effect("shows reviewed rows, and what changed since review in place of the file count", () =>
+    Effect.gen(function*() {
+      const reviewed = { ...first, review: { _tag: "Reviewed" as const } }
+      const changed = {
+        ...third,
+        review: { _tag: "Changed" as const, since: CommitSha.make("old"), interdiff: { adds: 1, dels: 1 } }
+      }
+      const s = yield* HtmlScene.make(RailNoDeps, { current: second.id })
+      s.loaded("change", { ...view, chunks: [reviewed, second, changed] }).expectMount(ScrollIntoView())
+        .expect(rowOf(/a\.ts/, "cr")).toHaveAttribute("data-state", "reviewed")
+        .expect(rowOf(/b\.ts/, "cr")).toHaveAttribute("data-state", "current")
+        .expect(rowOf(/c\.ts/, "cr")).toHaveAttribute("data-state", "unreviewed")
+        .expect(rowOf(/a\.ts/, "cr-file")).toHaveText("1 file")
+        .expect(rowOf(/c\.ts/, "cr-file")).toHaveText("+1 −1 since review")
     }))
 
   it.effect("ignores J while typing in a field", () =>

@@ -3,8 +3,8 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Mount, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { ChunkId } from "../../../src/domain/ids"
-import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
-import { ChunkRow, fileCount } from "../../kit/ChunkRow"
+import { type ChangeView, type ChunkSummary, neighbour } from "../../../src/domain/view"
+import { ChunkRow, type ChunkRowState, fileCount } from "../../kit/ChunkRow"
 import { Kbd } from "../../kit/Kbd"
 import { AppNavigation, AppRoute } from "../../routes"
 import { LiveChange } from "../queries/LiveChange"
@@ -16,17 +16,22 @@ const RailMessage = UiSchema.TaggedEnum({
   PressedPrevious: {}
 })
 
-const neighbour = (chunks: ReadonlyArray<ChunkSummary>, current: ChunkId | null, step: 1 | -1) => {
-  const index = chunks.findIndex((chunk) => chunk.id === current)
-  const target = index === -1 ? chunks[0] : chunks[Math.min(Math.max(index + step, 0), chunks.length - 1)]
-  return target?.id === current ? undefined : target
-}
-
 export const ScrollIntoView = Mount.make("ScrollIntoView", {}, (node: HTMLElement) =>
   Effect.sync(() => {
     node.scrollIntoView({ block: "nearest" })
     return Component.noop
   }))
+
+const rowState = (chunk: ChunkSummary, isCurrent: boolean): ChunkRowState => {
+  if (isCurrent) return "current"
+  return chunk.review._tag === "Reviewed" ? "reviewed" : "unreviewed"
+}
+
+const rowMeta = (chunk: ChunkSummary) => {
+  if (chunk.review._tag !== "Changed") return fileCount(chunk.files.length)
+  const { interdiff } = chunk.review
+  return interdiff === null ? "changed since review" : `+${interdiff.adds} −${interdiff.dels} since review`
+}
 
 const Row = <M>(h: Html.H<M>, chunk: ChunkSummary, current: ChunkId | null) => {
   const isCurrent = chunk.id === current
@@ -36,10 +41,10 @@ const Row = <M>(h: Html.H<M>, chunk: ChunkSummary, current: ChunkId | null) => {
   return (isCurrent ? link.onMount(ScrollIntoView()) : link)
     .children(
       ChunkRow(h, {
-        state: isCurrent ? "current" : "unreviewed",
+        state: rowState(chunk, isCurrent),
         num: chunk.num,
         title: chunk.title,
-        files: chunk.files.length,
+        meta: rowMeta(chunk),
         adds: chunk.adds,
         dels: chunk.dels
       })

@@ -1,16 +1,51 @@
-import { Layer, Schema } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Component, Head } from "effect/ui"
-import { Html } from "effect/ui/html"
+import { Command, Component, Head, UiSchema } from "effect/ui"
+import { Html, HtmlSubscription } from "effect/ui/html"
 import { ChunkId } from "../../../src/domain/ids"
-import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
+import { Mark, nextToReview } from "../../../src/domain/review"
+import { type ChangeView, type ChunkSummary, neighbour } from "../../../src/domain/view"
 import { ChunkDiff } from "../../change/components/ChunkDiff"
 import { LiveChange } from "../../change/queries/LiveChange"
 import { ApiClient } from "../../change/services/ApiClient"
 import { EmptyState, NoChanges } from "../../components/EmptyState"
+import { Button, ButtonLink } from "../../kit/Button"
 import { twoDigits } from "../../kit/ChunkRow"
-import { AppRoute } from "../../routes"
+import { AppNavigation, AppRoute } from "../../routes"
 import "./ChunkPage.css"
+
+export const ChunkPageMessage = UiSchema.TaggedEnum({
+  PressedMark: {},
+  SucceededMark: {},
+  SucceededUnmark: {},
+  FailedReviewWrite: {}
+})
+
+const reportWrite = Effect.match({
+  onFailure: () => ChunkPageMessage.FailedReviewWrite(),
+  onSuccess: (message: typeof ChunkPageMessage.Type) => message
+})
+
+export class MarkChunk extends Command.Service<MarkChunk>()("stackdiff/web/pages/chunk/MarkChunk", {
+  args: { mark: Mark },
+  success: ChunkPageMessage
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const api = yield* ApiClient
+    return ({ mark }) => api.change.mark({ payload: mark }).pipe(Effect.as(ChunkPageMessage.SucceededMark()), reportWrite)
+  }))
+}
+
+export class UnmarkChunk extends Command.Service<UnmarkChunk>()("stackdiff/web/pages/chunk/UnmarkChunk", {
+  args: { chunk: ChunkId },
+  success: ChunkPageMessage
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const api = yield* ApiClient
+    return ({ chunk }) =>
+      api.change.unmark({ payload: { chunk } }).pipe(Effect.as(ChunkPageMessage.SucceededUnmark()), reportWrite)
+  }))
+}
 
 const ChunkHeading = <M>(h: Html.H<M>, chunk: ChunkSummary, total: number) =>
   h.header.class("chunk-head").children(
@@ -45,15 +80,56 @@ const Missing = <M>(h: Html.H<M>, view: ChangeView) => {
 
 const chunkOf = (view: ChangeView, id: ChunkId) => view.chunks.find((chunk) => chunk.id === id)
 
+const nextLabel = (next: ChunkSummary) => `${next.review._tag === "Changed" ? "Next changed" : "Next"}: ${next.title}`
+
+const Actions = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary, onMark: M) => {
+  const next = neighbour(view.chunks, chunk.id, 1)
+  const reviewed = chunk.review._tag === "Reviewed"
+  return h.div.class("chunk-actions").children(
+    Button(h, {
+      tone: reviewed ? "secondary" : "primary",
+      label: reviewed ? "Unmark reviewed" : "Mark reviewed",
+      kbd: "M",
+      onClick: onMark
+    }),
+    next !== undefined &&
+      ButtonLink(h, {
+        tone: "secondary",
+        label: nextLabel(next),
+        kbd: "J",
+        href: AppRoute.Chunk.href({ params: { id: next.id } })
+      })
+  )
+}
+
 export const ChunkPageNoDeps = Html.component({
   name: "ChunkPage",
   props: Schema.Struct({ id: ChunkId }),
-  model: Schema.Null,
-  message: Schema.Never,
+  model: Schema.Struct({ failed: Schema.Boolean }),
+  message: ChunkPageMessage,
   queries: { change: { query: LiveChange, args: () => ({}) } }
 }).make({
-  init: () => null,
-  update: {},
+  init: () => ({ failed: false }),
+  update: {
+    PressedMark: ($) => {
+      const view = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value : undefined
+      const chunk = view === undefined ? undefined : chunkOf(view, $.props.id)
+      if (view === undefined || chunk === undefined) return $.model
+      const cleared = $.evolve({ failed: false })
+      return chunk.review._tag === "Reviewed"
+        ? cleared.run(UnmarkChunk.make({ chunk: chunk.id }))
+        : cleared.run(MarkChunk.make({ mark: { chunk: chunk.id, hash: chunk.hash, head: view.head } }))
+    },
+    SucceededMark: ($) => {
+      const chunks = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value.chunks : []
+      const next = nextToReview(chunks, $.props.id)
+      if (next === undefined) return $.model
+      return $.run(AppNavigation.Chunk.push({ params: { id: next } }).pipe(Command.asNoop))
+    },
+    SucceededUnmark: ($) => $.model,
+    FailedReviewWrite: ($) => $.evolve({ failed: true })
+  },
+  subscriptions: () => [HtmlSubscription.keySequences([{ key: "m", message: ChunkPageMessage.PressedMark() }])],
   head: ({ props, queries }) => [
     Head.title(
       AsyncResult.isSuccess(queries.change)
@@ -61,7 +137,7 @@ export const ChunkPageNoDeps = Html.component({
         : "Loading…"
     )
   ],
-  view: (h) =>
+  view: (h, model) =>
     AsyncResult.match(h.queries.change, {
       onInitial: () => h.p.class("page-note").children("Loading the change…"),
       onFailure: () => h.p.class("page-note").attr("role", "alert").children("Lost the connection to stackdiff."),
@@ -70,10 +146,17 @@ export const ChunkPageNoDeps = Html.component({
         if (chunk === undefined) return Missing(h, view)
         return h.article.class("chunk").children(
           ChunkHeading(h, chunk, view.chunks.length),
-          ChunkDiff(h, { key: chunk.hash, props: { hash: chunk.hash } })
+          ChunkDiff(h, { key: chunk.hash, props: { hash: chunk.hash } }),
+          Actions(h, view, chunk, ChunkPageMessage.PressedMark()),
+          model.failed &&
+            h.p.class("chunk-error").attr("role", "alert").children("Couldn't save your review. Press M to try again.")
         )
       }
     })
 })
 
-export const ChunkPage = ChunkPageNoDeps.pipe(Component.provide(LiveChange.layer.pipe(Layer.provide(ApiClient.layer))))
+export const ChunkPage = ChunkPageNoDeps.pipe(
+  Component.provide(
+    Layer.mergeAll(LiveChange.layer, MarkChunk.layer, UnmarkChunk.layer).pipe(Layer.provide(ApiClient.layer))
+  )
+)

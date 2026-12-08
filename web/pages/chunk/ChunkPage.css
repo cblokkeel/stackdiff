@@ -40,3 +40,13 @@
 .chunk-del {
   color: var(--color-del);
 }
+.chunk-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 20px;
+}
+.chunk-error {
+  margin-top: 12px;
+  color: var(--color-del);
+}

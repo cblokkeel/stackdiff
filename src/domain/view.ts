@@ -70,3 +70,13 @@ export const changeView = (input: {
     settings: input.settings
   }
 }
+
+export const neighbour = <C extends { readonly id: ChunkId }>(
+  chunks: ReadonlyArray<C>,
+  current: ChunkId | null,
+  step: 1 | -1
+): C | undefined => {
+  const index = chunks.findIndex((chunk) => chunk.id === current)
+  const target = index === -1 ? chunks[0] : chunks[Math.min(Math.max(index + step, 0), chunks.length - 1)]
+  return target?.id === current ? undefined : target
+}

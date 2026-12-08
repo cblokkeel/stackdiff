@@ -27,11 +27,12 @@ export const App = Html.component({
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route }))
   ],
   head: () => [Head.titleTemplate((title) => `${title} · stackdiff`), HtmlHead.lang("en")],
-  view: (h, { route }) =>
-    h.div.class("app").children(
-      TopBar(h, { key: "top" }),
+  view: (h, { route }) => {
+    const current = route._tag === "Chunk" ? route.params.id : null
+    return h.div.class("app").children(
+      TopBar(h, { key: "top", props: { current } }),
       h.div.class("app-body").children(
-        Rail(h, { key: "rail", props: { current: route._tag === "Chunk" ? route.params.id : null } }),
+        Rail(h, { key: "rail", props: { current } }),
         h.main.class("app-main").children(
           AppRoute.match(route, {
             Index: (route) => IndexPage(h, { key: AppRoute.printPath(route) }),
@@ -45,4 +46,5 @@ export const App = Html.component({
         )
       )
     )
+  }
 })

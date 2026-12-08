@@ -3,13 +3,14 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Head, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ChunkId } from "../../src/domain/ids"
+import { firstToReview } from "../../src/domain/review"
 import { LiveChange } from "../change/queries/LiveChange"
 import { ApiClient } from "../change/services/ApiClient"
 import { NoChanges } from "../components/EmptyState"
 import { AppNavigation } from "../routes"
 
 const IndexPageMessage = UiSchema.TaggedEnum({
-  FoundFirstChunk: { id: ChunkId }
+  FoundLanding: { id: ChunkId }
 })
 
 export const IndexPageNoDeps = Html.component({
@@ -21,15 +22,15 @@ export const IndexPageNoDeps = Html.component({
       query: LiveChange,
       args: () => ({}),
       onChange: (result) => {
-        const first = AsyncResult.isSuccess(result) ? result.value.chunks[0] : undefined
-        return first === undefined ? undefined : IndexPageMessage.FoundFirstChunk({ id: first.id })
+        const landing = AsyncResult.isSuccess(result) ? firstToReview(result.value.chunks) : undefined
+        return landing === undefined ? undefined : IndexPageMessage.FoundLanding({ id: landing })
       }
     }
   }
 }).make({
   init: () => null,
   update: {
-    FoundFirstChunk: ($, { id }) => $.run(AppNavigation.Chunk.replace({ params: { id } }).pipe(Command.asNoop))
+    FoundLanding: ($, { id }) => $.run(AppNavigation.Chunk.replace({ params: { id } }).pipe(Command.asNoop))
   },
   head: () => [Head.title("Review")],
   view: (h) =>

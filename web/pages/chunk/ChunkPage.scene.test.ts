@@ -1,41 +1,109 @@
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Router } from "effect/ui"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
 import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
-import type { ChangeView } from "../../../src/domain/view"
-import { AppRoute } from "../../routes"
-import { ChunkPageNoDeps } from "./ChunkPage"
+import type { ChunkReview } from "../../../src/domain/review"
+import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
+import { AppNavigation, AppRoute } from "../../routes"
+import { ChunkPageMessage, ChunkPageNoDeps, MarkChunk, UnmarkChunk } from "./ChunkPage"
 
-const first = {
-  id: ChunkId.make("file:src/a.ts"),
-  hash: ContentHash.make("hash-a"),
-  num: 1,
-  title: "src/a.ts",
-  files: [{ _tag: "Modified" as const, path: FilePath.make("src/a.ts"), adds: 3, dels: 1 }],
+const chunk = (num: number, path: string, review: ChunkReview = { _tag: "Unreviewed" }): ChunkSummary => ({
+  id: ChunkId.make(`file:${path}`),
+  hash: ContentHash.make(`hash-${num}`),
+  num,
+  title: path,
+  files: [{ _tag: "Modified", path: FilePath.make(path), adds: 3, dels: 1 }],
+  review,
   adds: 3,
-  review: { _tag: "Unreviewed" as const },
   dels: 1
-}
+})
 
-const view: ChangeView = {
+const viewOf = (...chunks: ReadonlyArray<ChunkSummary>): ChangeView => ({
   branch: "feature",
   base: { ref: "main", sha: CommitSha.make("base") },
   head: CommitSha.make("head"),
-  chunks: [first],
-  totals: { files: 1, adds: 3, dels: 1 },
-  progress: { reviewed: 0, total: 1 },
+  chunks,
+  totals: { files: chunks.length, adds: 3 * chunks.length, dels: chunks.length },
+  progress: { reviewed: chunks.filter((c) => c.review._tag === "Reviewed").length, total: chunks.length },
   settings: { layout: "unified", whitespace: "show" }
-}
+})
+
+const first = chunk(1, "src/a.ts")
+const reviewedSecond = chunk(2, "src/b.ts", { _tag: "Reviewed" })
+const third = chunk(3, "src/c.ts")
+const view = viewOf(first, reviewedSecond, third)
+
+const markOf = (target: ChunkSummary) => ({ chunk: target.id, hash: target.hash, head: view.head })
 
 describe("ChunkPage", () => {
   it.effect("shows the chunk's number, title and counts", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: first.id })
-      s.loaded("change", view)
+      s.loaded("change", viewOf(first))
         .expect(HtmlLocator.role("heading", { name: "src/a.ts" })).toExist()
         .expect(Locator.className("chunk-num")).toHaveText("01/01")
         .expect(Locator.className("chunk-meta")).toHaveText("src/a.ts+3 −1")
+    }))
+
+  it.effect("marks the chunk on M at the hash and head on screen, then goes to the next unreviewed chunk", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: first.id })
+      s.loaded("change", view)
+        .fireDocument("keydown", { key: "m" })
+        .expectExact(MarkChunk.make({ mark: markOf(first) }))
+        .resolve(MarkChunk, ChunkPageMessage.SucceededMark())
+        .expectExact(AppNavigation.Chunk.push({ params: { id: third.id } }))
+        .resolve(Router.Push, "navigated")
+    }))
+
+  it.effect("marks the chunk from the Mark reviewed button", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: third.id })
+      s.loaded("change", view)
+        .click(HtmlLocator.role("button", { name: /Mark reviewed/ }))
+        .expectExact(MarkChunk.make({ mark: markOf(third) }))
+        .resolve(MarkChunk, ChunkPageMessage.SucceededMark())
+        .expectExact(AppNavigation.Chunk.push({ params: { id: first.id } }))
+        .resolve(Router.Push, "navigated")
+    }))
+
+  it.effect("unmarks a reviewed chunk on M and stays on it", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: reviewedSecond.id })
+      s.loaded("change", view)
+        .expect(HtmlLocator.role("button", { name: /Unmark reviewed/ })).toExist()
+        .fireDocument("keydown", { key: "m" })
+        .expectExact(UnmarkChunk.make({ chunk: reviewedSecond.id }))
+        .resolve(UnmarkChunk, ChunkPageMessage.SucceededUnmark())
+        .expectExact()
+    }))
+
+  it.effect("says so when the mark could not be saved", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: first.id })
+      s.loaded("change", view)
+        .fireDocument("keydown", { key: "m" })
+        .resolve(MarkChunk, ChunkPageMessage.FailedReviewWrite())
+        .expect(HtmlLocator.role("alert")).toHaveText("Couldn't save your review. Press M to try again.")
+    }))
+
+  it.effect("ignores M while typing in a field", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: first.id })
+      s.loaded("change", view)
+        .fireDocument("keydown", { key: "m", editable: true })
+        .expectIgnored()
+    }))
+
+  it.effect("links to the next chunk in the stack, naming a changed one", () =>
+    Effect.gen(function*() {
+      const changed = chunk(2, "src/b.ts", { _tag: "Changed", since: CommitSha.make("old"), interdiff: null })
+      const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: first.id })
+      s.loaded("change", viewOf(first, changed))
+        .expect(HtmlLocator.role("link", { name: /Next changed: src\/b\.ts/ }))
+        .toHaveAttribute("href", AppRoute.Chunk.href({ params: { id: changed.id } }))
     }))
 
   it.effect("links to the first chunk when the chunk is gone", () =>
@@ -50,7 +118,7 @@ describe("ChunkPage", () => {
   it.effect("says there is nothing to review when the chunk is gone and the diff is empty", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: first.id })
-      s.loaded("change", { ...view, chunks: [], totals: { files: 0, adds: 0, dels: 0 } })
+      s.loaded("change", viewOf())
         .expect(HtmlLocator.role("heading", { name: "Nothing to review" })).toExist()
     }))
 })

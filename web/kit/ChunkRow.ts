@@ -7,7 +7,7 @@ export type ChunkRowProps = {
   readonly state: ChunkRowState
   readonly num: number
   readonly title: string
-  readonly files: number
+  readonly meta: string
   readonly adds: number
   readonly dels: number
 }
@@ -21,7 +21,7 @@ export const ChunkRow = <M>(h: Html.H<M>, props: ChunkRowProps) =>
     h.span.class("cr-num").children(twoDigits(props.num)),
     h.div.class("cr-body").children(
       h.div.class("cr-title").children(props.title),
-      h.div.class("cr-meta").children(h.span.class("cr-file").children(fileCount(props.files)))
+      h.div.class("cr-meta").children(h.span.class("cr-file").children(props.meta))
     ),
     h.div.class("cr-stat").children(
       h.span.class("cr-add").children(`+${props.adds}`),
