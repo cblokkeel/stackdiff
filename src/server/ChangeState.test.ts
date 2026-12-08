@@ -1,8 +1,8 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Ref, Stream } from "effect"
+import { Deferred, Effect, Layer, Ref, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Added, type FileDiff, Modified } from "../domain/diff"
-import { CommitSha, FilePath } from "../domain/ids"
+import { ChunkId, CommitSha, FilePath } from "../domain/ids"
 import { Git, type TestRepo } from "../services/git/Git"
 import { Store } from "../services/store/Store"
 import { ChangeState } from "./ChangeState"
@@ -115,5 +115,55 @@ describe("ChangeState", () => {
       }).pipe(Effect.provide(live(repo)))
 
       assert.deepStrictEqual(view.chunks[0]?.review, { _tag: "Changed", since: CommitSha.make("gone"), interdiff: null })
+    }))
+  it.effect("keeps a write made while a new commit is being read (the sync and writes take turns)", () =>
+    Effect.gen(function*() {
+      const repo = yield* Ref.make(before)
+      const waiting = yield* Deferred.make<void>()
+      const stored = yield* Deferred.make<void>()
+      const b = ChunkId.make("file:b.ts")
+      const interdiffWaitsForTheWrite = Layer.effect(
+        Git,
+        Effect.map(Git, (git) =>
+          Git.of({
+            ...git,
+            diff: (range) =>
+              range.paths === undefined ? git.diff(range) : Deferred.succeed(waiting, undefined).pipe(
+                Effect.andThen(Deferred.await(stored)),
+                Effect.andThen(Effect.yieldNow),
+                Effect.andThen(git.diff(range))
+              )
+          }))
+      ).pipe(Layer.provide(Git.layerTest(repo)))
+      const markOfBSignals = Layer.effect(
+        Store,
+        Effect.map(Store, (store) =>
+          Store.of({
+            ...store,
+            mark: (change, mark) =>
+              store.mark(change, mark).pipe(
+                Effect.andThen(mark.chunk === b ? Deferred.succeed(stored, undefined) : Effect.void)
+              )
+          }))
+      ).pipe(Layer.provide(Store.layerMemory))
+
+      const view = yield* Effect.gen(function*() {
+        const state = yield* ChangeState
+        const first = yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
+        const change = { branch: "feature", base: "main", head: first.head }
+        const [a, bAtOne] = first.chunks
+        yield* state.mark({ change, chunk: a!.id, hash: a!.hash })
+        yield* commit(repo, after)
+        yield* Deferred.await(waiting)
+        yield* state.mark({ change, chunk: b, hash: bAtOne!.hash })
+        return yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
+      }).pipe(Effect.provide(ChangeState.layer({ baseRef: "main" }).pipe(
+        Layer.provide([interdiffWaitsForTheWrite, markOfBSignals])
+      )))
+
+      assert.deepStrictEqual([view.head, view.chunks.map((chunk) => chunk.review._tag)], [
+        after.head,
+        ["Changed", "Reviewed"]
+      ])
     }))
 })
