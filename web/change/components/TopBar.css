@@ -1,7 +1,7 @@
 .top {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   height: 48px;
   padding: 0 16px;
   background: var(--color-surface);
@@ -20,10 +20,13 @@
   display: flex;
   align-items: baseline;
   gap: 10px;
-  min-width: 0;
+  min-width: 96px;
+  overflow: hidden;
   white-space: nowrap;
 }
 .top-branch {
+  flex-shrink: 0;
+  max-width: 240px;
   font-weight: 500;
   letter-spacing: var(--tracking-tight);
   overflow: hidden;

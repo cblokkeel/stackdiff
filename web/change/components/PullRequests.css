@@ -1,0 +1,27 @@
+.prs {
+  flex: 0 1 auto;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.prs:empty {
+  display: none;
+}
+.prs-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.prs-unreachable {
+  flex: none;
+  font: var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-del);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 280px;
+}

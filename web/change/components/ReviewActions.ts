@@ -11,6 +11,7 @@ import { ConfirmDialog } from "../../kit/Dialog"
 import { Tag } from "../../kit/Tag"
 import { AppNavigation } from "../../routes"
 import { LiveChange } from "../queries/LiveChange"
+import { PrActions } from "./PrActions"
 import { ApiClient, settleWrite, WriteFailure } from "../services/ApiClient"
 import "./ReviewActions.css"
 
@@ -218,9 +219,11 @@ export const ReviewActionsNoDeps = Html.component({
     return ReviewActionsMessage.match(message, {
       SawChange: ({ seen }) => $.model.seen === null ? $.evolve({ seen }) : $.model,
       PressedSend: () =>
-        view === undefined || view.unsent === 0 ? $.model : $.evolve({ open: "send", failed: null }),
+        view === undefined || view.unsent === 0 || view.verdict._tag === "Locked"
+          ? $.model
+          : $.evolve({ open: "send", failed: null }),
       PressedApprove: () => {
-        if (view === undefined || $.model.seen === null) return $.model
+        if (view === undefined || $.model.seen === null || view.verdict._tag === "Locked") return $.model
         const { changed, unreviewed } = approveCheck(view.chunks, $.model.seen.chunks)
         if (changed.length > 0 || unreviewed.length > 0) return $.evolve({ open: "approve", failed: null })
         return approve(view.head, null)
@@ -261,11 +264,21 @@ export const ReviewActionsNoDeps = Html.component({
     const check = model.seen === null ? null : approveCheck(view.chunks, model.seen.chunks)
     const close = ReviewActionsMessage.ClosedDialog()
     const failure = FailureNote(h, model.failed)
+    const locked = view.verdict._tag === "Locked" ? { disabled: `${view.verdict.reason}: the review is read-only` } : {}
     return h.div.class("ra").children(
       model.open === "none" && failure,
+      view.verdict._tag === "Locked" &&
+        h.span.class("ra-locked").attr("title", `${view.verdict.reason}: the review is read-only`).children("read-only"),
       view.unsent > 0 &&
-        Button(h, { tone: "secondary", label: "Send comments", kbd: "S", onClick: ReviewActionsMessage.PressedSend() }),
-      Button(h, { tone: "primary", label: "Approve", kbd: "A", onClick: ReviewActionsMessage.PressedApprove() }),
+        Button(h, {
+          tone: "secondary",
+          label: "Send comments",
+          kbd: "S",
+          onClick: ReviewActionsMessage.PressedSend(),
+          ...locked
+        }),
+      PrActions(h, { key: "pr-actions" }),
+      Button(h, { tone: "primary", label: "Approve", kbd: "A", onClick: ReviewActionsMessage.PressedApprove(), ...locked }),
       ConfirmDialog(h, {
         key: "send",
         open: model.open === "send",

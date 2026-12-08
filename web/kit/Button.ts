@@ -12,9 +12,11 @@ const content = <M>(h: Html.H<M>, props: ButtonProps) => [
   props.kbd !== undefined && h.span.class("btn-kbd").attr("aria-hidden", "true").children(props.kbd)
 ]
 
-export const Button = <M>(h: Html.H<M>, props: ButtonProps & { readonly onClick: M }) =>
+export const Button = <M>(h: Html.H<M>, props: ButtonProps & { readonly onClick: M; readonly disabled?: string }) =>
   h.button.class("btn").attr("type", "button").attr("data-tone", props.tone)
     .attr("aria-keyshortcuts", props.kbd)
+    .attr("aria-disabled", props.disabled === undefined ? undefined : "true")
+    .attr("title", props.disabled)
     .on("click", props.onClick)
     .children(...content(h, props))
 

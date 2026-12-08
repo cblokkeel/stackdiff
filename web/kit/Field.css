@@ -1,0 +1,43 @@
+.fld {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fld-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.fld-label {
+  font: var(--text-xs) / 16px var(--font-mono);
+  color: var(--color-ink-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.fld-hint {
+  font: var(--text-xs) / 16px var(--font-mono);
+  color: var(--color-ink-faint);
+}
+.fld-box {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  min-height: 32px;
+  font: var(--text-base) / 18px var(--font-sans);
+  color: var(--color-ink);
+  background: var(--color-ground);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-base);
+  resize: vertical;
+}
+.fld-box:focus-visible {
+  outline: none;
+  border-color: var(--color-accent);
+}
+.fld[data-multiline="true"] .fld-box {
+  min-height: 96px;
+  line-height: 1.55;
+  color: var(--color-ink-muted);
+}

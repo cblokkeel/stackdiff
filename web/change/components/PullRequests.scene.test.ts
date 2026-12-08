@@ -1,0 +1,62 @@
+import { describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
+import { ChunkId, CommitSha, PrNumber } from "../../../src/domain/ids"
+import type { NextStep, PrStatus, PrView } from "../../../src/domain/ship"
+import type { ChangeView } from "../../../src/domain/view"
+import { CheckGitHub, PullRequestsMessage, PullRequestsNoDeps } from "./PullRequests"
+
+const head = CommitSha.make("3e1a9f0")
+
+const pr = (number: number, status: PrStatus | null, next: NextStep = { _tag: "None" }, unreachable: string | null = null): PrView => ({
+  number: PrNumber.make(number),
+  url: `https://github.invalid/pull/${number}`,
+  head: `feature-${number - 1289}`,
+  onto: "main",
+  commit: CommitSha.make("c"),
+  chunks: [ChunkId.make("a")],
+  status,
+  unreachable,
+  next
+})
+
+const viewWith = (prs: ReadonlyArray<PrView>): ChangeView => ({
+  branch: "feature",
+  base: { ref: "main", sha: CommitSha.make("base") },
+  head,
+  chunker: { _tag: "PerFile" },
+  overview: null,
+  chunks: [],
+  totals: { files: 0, adds: 0, dels: 0 },
+  progress: { reviewed: 0, total: 0 },
+  review: { _tag: "Unreviewed" },
+  comments: [],
+  unsent: 0,
+  session: null,
+  prs,
+  verdict: { _tag: "Open" },
+  settings: { layout: "unified", whitespace: "show" }
+})
+
+const mounted = Effect.map(HtmlScene.make(PullRequestsNoDeps, {}), (s) =>
+  s.expectExact(CheckGitHub.make({})).resolve(CheckGitHub, PullRequestsMessage.Checked()))
+
+describe("PullRequests (S-23)", () => {
+  it.effect("S-23: shows each PR's number and GitHub status next to the branch, linked to GitHub, checked on load", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      s.loaded("change", viewWith([pr(1290, { _tag: "WaitingForChanges", comments: 3 }), pr(1291, null)]))
+        .expect(HtmlLocator.role("link", { name: "#1290 Waiting for changes · 3" }))
+        .toHaveAttribute("href", "https://github.invalid/pull/1290")
+        .expect(HtmlLocator.role("link", { name: "#1291 checking" })).toHaveAttribute("data-tone", "neutral")
+    }))
+
+  it.effect("section 14: says GitHub is unreachable and keeps the last status", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      s.loaded("change", viewWith([pr(1290, { _tag: "Draft" }, { _tag: "None" }, "error connecting to api.github.com")]))
+        .expect(Locator.className("prs-unreachable")).toHaveAttribute("title", "error connecting to api.github.com")
+        .expect(HtmlLocator.role("link", { name: "#1290 Draft" })).toExist()
+    }))
+})

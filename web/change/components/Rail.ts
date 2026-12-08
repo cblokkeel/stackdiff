@@ -5,6 +5,7 @@ import { Html, HtmlSubscription } from "effect/ui/html"
 import { ChunkId } from "../../../src/domain/ids"
 import { askedIn, type CommentView, openCommentsIn } from "../../../src/domain/comments"
 import { firstToReview } from "../../../src/domain/review"
+import { prOf, type PrView } from "../../../src/domain/ship"
 import { type ChangeView, type Chunker, type ChunkSummary, neighbour } from "../../../src/domain/view"
 import { ChunkRow, type ChunkRowState, fileCount } from "../../kit/ChunkRow"
 import { Kbd } from "../../kit/Kbd"
@@ -52,11 +53,30 @@ const commentNote = (comments: ReadonlyArray<CommentView>, chunk: ChunkId) => {
   return open === 1 ? "1 comment" : `${open} comments`
 }
 
-const Row = <M>(h: Html.H<M>, chunk: ChunkSummary, comments: ReadonlyArray<CommentView>, current: ChunkId | null) => {
+const prNote = (prs: ReadonlyArray<PrView>, chunk: ChunkId) => {
+  const pr = prOf(prs, chunk)
+  if (pr === undefined) return undefined
+  switch (pr.status?._tag) {
+    case "Merged":
+      return `merged in #${pr.number}`
+    case "Closed":
+      return `closed in #${pr.number}`
+    default:
+      return `in #${pr.number}`
+  }
+}
+
+const rowNote = (view: ChangeView, chunk: ChunkId) => {
+  const notes = [prNote(view.prs, chunk), commentNote(view.comments, chunk)].filter((note) => note !== undefined)
+  return notes.length === 0 ? undefined : notes.join(" · ")
+}
+
+const Row = <M>(h: Html.H<M>, chunk: ChunkSummary, view: ChangeView, current: ChunkId | null) => {
   const isCurrent = chunk.id === current
   const link = h.a.key(chunk.id).class("rail-link")
     .attr("href", AppRoute.Chunk.href({ params: { id: chunk.id } }))
     .attr("aria-current", isCurrent ? "page" : "false")
+    .attr("data-merged", String(prOf(view.prs, chunk.id)?.status?._tag === "Merged"))
   return (isCurrent ? link.onMount(ScrollIntoView()) : link)
     .children(
       ChunkRow(h, {
@@ -64,7 +84,7 @@ const Row = <M>(h: Html.H<M>, chunk: ChunkSummary, comments: ReadonlyArray<Comme
         num: chunk.num,
         title: chunk.title,
         meta: rowMeta(chunk),
-        note: commentNote(comments, chunk.id),
+        note: rowNote(view, chunk.id),
         adds: chunk.adds,
         dels: chunk.dels
       })
@@ -99,7 +119,7 @@ const chunkedBy = (chunker: Chunker) => chunker._tag === "Plan" ? `chunked by ${
 const Rows = <M>(h: Html.H<M>, view: ChangeView, at: RailAt) => [
   view.overview !== null && Overview(h, at),
   h.div.class("rail-label").children(h.span("Chunks"), h.span.class("rail-chunker").children(chunkedBy(view.chunker))),
-  h.div.class("rail-rows").children(view.chunks.map((chunk) => Row(h, chunk, view.comments, currentChunk(at)))),
+  h.div.class("rail-rows").children(view.chunks.map((chunk) => Row(h, chunk, view, currentChunk(at)))),
   Footer(h, view)
 ]
 

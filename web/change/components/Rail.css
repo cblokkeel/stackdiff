@@ -56,3 +56,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.rail-link[data-merged="true"] .cr {
+  opacity: 0.5;
+}

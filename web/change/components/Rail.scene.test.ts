@@ -3,7 +3,8 @@ import { Effect } from "effect"
 import { Router } from "effect/ui"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
-import { ChunkId, CommentId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
+import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, PrNumber } from "../../../src/domain/ids"
+import type { PrStatus, PrView } from "../../../src/domain/ship"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
 import { AppNavigation } from "../../routes"
 import { RailNoDeps, ScrollIntoView } from "./Rail"
@@ -166,5 +167,33 @@ describe("Rail", () => {
         .fireDocument("keydown", { key: "j" })
         .expectExact(goTo(second))
         .resolve(Router.Push, "navigated")
+    }))
+
+  it.effect("S-20: shipped chunks read \"in #1291\"; merged or closed ones say so, and merged ones are greyed (section 13)", () =>
+    Effect.gen(function*() {
+      const shipped = (number: number, chunks: ReadonlyArray<ChunkSummary>, status: PrStatus): PrView => ({
+        number: PrNumber.make(number),
+        url: "",
+        head: `feature-${number}`,
+        onto: "main",
+        commit: CommitSha.make("c"),
+        chunks: chunks.map((chunk) => chunk.id),
+        status,
+        unreachable: null,
+        next: { _tag: "None" }
+      })
+      const s = yield* HtmlScene.make(RailNoDeps, onOverview)
+      s.loaded("change", {
+        ...view,
+        prs: [
+          shipped(1290, [first], { _tag: "Merged" }),
+          shipped(1291, [second], { _tag: "Draft" }),
+          shipped(1292, [third], { _tag: "Closed" })
+        ]
+      })
+        .expect(rowOf(/a\.ts/, "cr-note")).toHaveText("merged in #1290")
+        .expect(HtmlLocator.role("link", { name: /a\.ts/ })).toHaveAttribute("data-merged", "true")
+        .expect(rowOf(/b\.ts/, "cr-note")).toHaveText("in #1291")
+        .expect(rowOf(/c\.ts/, "cr-note")).toHaveText("closed in #1292")
     }))
 })

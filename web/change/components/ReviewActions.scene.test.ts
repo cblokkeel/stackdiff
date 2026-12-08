@@ -198,4 +198,17 @@ describe("ReviewActions", () => {
         .fireDocument("keydown", { key: "a", editable: true })
         .expectIgnored()
     }))
+
+  it.effect("S-19: once the PR merged, Approve and Send comments are off, with the reason", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      s.loaded("change", { ...allReviewed, verdict: { _tag: "Locked", reason: "#1290 merged" } })
+        .expect(Locator.className("ra-locked")).toHaveAttribute("title", "#1290 merged: the review is read-only")
+        .expect(HtmlLocator.role("button", { name: /^Approve/ })).toHaveAttribute("aria-disabled", "true")
+        .expect(HtmlLocator.role("button", { name: /^Send comments/ })).toHaveAttribute("title", "#1290 merged: the review is read-only")
+        .fireDocument("keydown", { key: "a" })
+        .fireDocument("keydown", { key: "s" })
+        .expectExact()
+        .expect(HtmlLocator.role("dialog")).toHaveCount(0)
+    }))
 })

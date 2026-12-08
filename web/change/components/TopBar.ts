@@ -9,6 +9,7 @@ import { ApiClient } from "../services/ApiClient"
 import { Tag } from "../../kit/Tag"
 import { AgentSession } from "./AgentSession"
 import { DiffSettingsMenu } from "./DiffSettingsMenu"
+import { PullRequests } from "./PullRequests"
 import { chunkRowState } from "./Rail"
 import { plural, ReviewActions } from "./ReviewActions"
 import "./TopBar.css"
@@ -66,6 +67,7 @@ export const TopBarNoDeps = Html.component({
         Position(h, h.queries.change.value),
         ReviewState(h, h.queries.change.value)
       ],
+      PullRequests(h, { key: "pull-requests" }),
       h.span.class("top-space"),
       h.queries.change.waiting &&
         h.span.class("top-status").attr("role", "status").children("Reconnecting…"),
