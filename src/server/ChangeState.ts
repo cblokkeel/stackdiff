@@ -63,7 +63,9 @@ import {
   type Fetched,
   isClosedSelection,
   isFinished,
+  notClosed,
   PrActionFailed,
+  prsUnder,
   type PrView,
   shipBlocked,
   shipTarget,
@@ -489,14 +491,15 @@ export class ChangeState extends Context.Service<ChangeState, {
             const id = facts.shipped.find((candidate) => candidate.number === number)?.id
             return facts.pushes.findLast((push) => push.pr === id)!
           }
-          const below = current.view.prs.slice(0, index)
+          const last = lastOf(number)
+          const below = prsUnder(current.view.prs.slice(0, index), last.onto)
           const openBelow = below.findLast((candidate) => candidate.status?._tag !== "Merged")
           return {
             current,
             pr,
             shipped,
             stacked: [...below, pr],
-            last: lastOf(number),
+            last,
             openBelow: openBelow === undefined ? undefined : lastOf(openBelow.number),
             done: facts.pushes.some((push) => push.id === write.id)
           }
@@ -676,7 +679,8 @@ export class ChangeState extends Context.Service<ChangeState, {
               chunks: view.chunks.length,
               ticked: write.chunks.length
             })
-            const below = facts.shipped.at(-1)
+            const inStack = notClosed(view.prs)
+            const below = facts.shipped.find((shipped) => shipped.number === inStack.at(-1)?.number)
             const under = below === undefined ? undefined : facts.pushes.findLast((push) => push.pr === below.id)
             const message = `${write.title}\n\n${write.body}`
             const { commit, built } = target._tag === "WholeBranch"
@@ -684,14 +688,14 @@ export class ChangeState extends Context.Service<ChangeState, {
               : yield* Effect.gen(function*() {
                 const fresh = yield* buildSlice({
                   stack,
-                  chunks: [...view.prs.flatMap((pr) => pr.chunks), ...write.chunks],
+                  chunks: [...inStack.flatMap((pr) => pr.chunks), ...write.chunks],
                   base: position.base,
                   head: position.head,
                   parents: [target.on ?? position.base],
                   message
                 })
                 const landed = yield* keepingWhatLanded(fresh, under === undefined ? [] : [under], message)
-                if (under === undefined || view.prs.at(-1)?.head === target.onto) return { commit: landed, built: fresh }
+                if (under === undefined || inStack.at(-1)?.head === target.onto) return { commit: landed, built: fresh }
                 const tip = yield* git.fetch(target.onto)
                 return { commit: yield* restackOnto({ below: under.commit, onto: tip, top: landed, message }), built: fresh }
               }).pipe(Effect.provideService(Git, git), prFailure("open"))
@@ -715,7 +719,7 @@ export class ChangeState extends Context.Service<ChangeState, {
               pr: write.id,
               commit,
               onto: target.onto,
-              on: view.prs.findLast((pr) => pr.status?._tag !== "Merged")?.commit ?? position.base,
+              on: inStack.findLast((pr) => pr.status?._tag !== "Merged")?.commit ?? position.base,
               built,
               hashes: hashesOf(stack, write.chunks)
             }, yield* now)

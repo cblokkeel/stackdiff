@@ -25,6 +25,7 @@ import {
   sliceFiles,
   type StackToolSetting,
   type ToolSignals,
+  unshipped,
   verdict
 } from "./ship"
 import { chunkHash } from "./stack"
@@ -274,6 +275,11 @@ describe("prViews: what each PR needs next (S-21, S-22)", () => {
     }, [none, none]],
     ["whole branch: the head moved", { shipped: [shipped(1, "branch")], pushes: [pushed(1, "main", {}, "old")] }, [push]],
     ["whole branch: pushed at head", { shipped: [shipped(1, "branch")], pushes: [pushed(1, "main", {}, "head")] }, [none]],
+    ["#1290 closed, its chunk shipped again in #1291 off main: no retarget onto the closed branch", {
+      shipped: [shipped(1, [id("a")]), shipped(2, [id("a")])],
+      pushes: [pushed(1, "main", { a: "a1" }), pushed(2, "main", { a: "a1" })],
+      github: fetched([[1290, { state: "closed" }]])
+    }, [none, none]],
     ["merged PRs need nothing", {
       shipped: [shipped(1, "branch")],
       pushes: [pushed(1, "main", {}, "old")],
@@ -323,10 +329,30 @@ describe("verdict (S-19, section 13)", () => {
     ["the bottom merged, the rest in an open PR", [prView(1, ["a"], merged), prView(2, ["b", "c"], draft)], { _tag: "Open" }],
     ["both merged", [prView(1, ["a"], merged), prView(2, ["b", "c"], merged)], { _tag: "Locked", reason: "2 PRs merged" }],
     ["one merged, one closed", [prView(1, ["a"], merged), prView(2, ["b", "c"], closed)], { _tag: "Locked", reason: "2 PRs merged or closed" }],
-    ["status not known yet", [prView(1, ["a", "b", "c"], null)], { _tag: "Open" }]
+    ["status not known yet", [prView(1, ["a", "b", "c"], null)], { _tag: "Open" }],
+    ["closed, then shipped again in an open PR", [prView(1, ["a", "b", "c"], closed), prView(2, ["a", "b", "c"], draft)], {
+      _tag: "Open"
+    }]
   ]
   for (const [name, prs, expected] of cases) {
     it(name, () => assert.deepStrictEqual(verdict(prs, current), expected))
+  }
+})
+
+describe("unshipped (what the Open PR dialog offers)", () => {
+  const merged: PrStatus = { _tag: "Merged" }
+  const closed: PrStatus = { _tag: "Closed" }
+  const draft: PrStatus = { _tag: "Draft" }
+  const cases: ReadonlyArray<readonly [string, ReadonlyArray<PrView>, ReadonlyArray<string>]> = [
+    ["no PR", [], ["a", "b", "c"]],
+    ["in an open PR", [prView(1, ["a"], draft)], ["b", "c"]],
+    ["in a merged PR", [prView(1, ["a"], merged)], ["b", "c"]],
+    ["in a closed PR: free to ship again", [prView(1, ["a", "b"], closed)], ["a", "b", "c"]],
+    ["closed, then shipped again", [prView(1, ["a", "b"], closed), prView(2, ["a"], draft)], ["b", "c"]],
+    ["status not known yet", [prView(1, ["a"], null)], ["b", "c"]]
+  ]
+  for (const [name, prs, expected] of cases) {
+    it(name, () => assert.deepStrictEqual(unshipped(current, prs).map((chunk) => chunk.id), expected.map((chunk) => id(chunk))))
   }
 })
 
@@ -342,6 +368,18 @@ describe("shipTarget (S-20 all ticked, S-22 stacked)", () => {
     assert.deepStrictEqual(
       shipTarget({ ...input, prs: [prView(1, ["a"], { _tag: "Draft" })], ticked: 1 }),
       { _tag: "Slice", branch: "feature-2", onto: "feature-1", on: sha("c1") }
+    )
+  })
+  it("the last PR closed: on the PR under it, as if the closed one were not there", () => {
+    assert.deepStrictEqual(
+      shipTarget({ ...input, prs: [prView(1, ["a"], { _tag: "Draft" }), prView(2, ["b"], { _tag: "Closed" })], ticked: 1 }),
+      { _tag: "Slice", branch: "feature-3", onto: "feature-1", on: sha("c1") }
+    )
+  })
+  it("the only PR closed: a new branch off the base", () => {
+    assert.deepStrictEqual(
+      shipTarget({ ...input, prs: [prView(1, ["a", "b", "c", "d", "e"], { _tag: "Closed" })], ticked: 5 }),
+      { _tag: "Slice", branch: "feature-2", onto: "main", on: null }
     )
   })
   it("the last PR merged: onto the base, still built on its commit", () => {

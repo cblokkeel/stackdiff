@@ -265,6 +265,41 @@ describe("PR handlers (S-20 to S-23)", () => {
       })
     ))
 
+  it.effect("a PR closed without merge frees its chunks: they ship again in a new PR off the base", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const [a] = yield* markAll(first.head, 1)
+        yield* open("sh-1", [a!])
+        yield* Ref.update(github.prs, (prs) => new Map([...prs, [1290, pr(1290, { state: "closed" })]]))
+        yield* api.prs.refresh()
+        yield* open("sh-2", [a!])
+        const [, call] = (yield* Ref.get(github.calls)).open
+        const view = yield* latestView
+
+        assert.deepStrictEqual([call?.branch, call?.onto, call?.below], ["feature-2", "main", []])
+        assert.deepStrictEqual(view.prs.map((pr) => [pr.number, pr.status?._tag, pr.next._tag]), [
+          [PrNumber.make(1290), "Closed", "None"],
+          [PrNumber.make(1291), "Draft", "None"]
+        ])
+        assert.deepStrictEqual(view.verdict, { _tag: "Open" })
+      })
+    ))
+
+  it.effect("a merged PR keeps its chunks", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const [a] = yield* markAll(first.head, 1)
+        yield* open("sh-1", [a!])
+        yield* Ref.update(github.prs, (prs) => new Map([...prs, [1290, pr(1290, { state: "merged" })]]))
+        yield* api.prs.refresh()
+        const again = yield* Effect.flip(open("sh-2", [a!]))
+
+        assert.strictEqual(again._tag, "ShipBlocked")
+      })
+    ))
+
   it.effect("the PR merged with every chunk in it: the review turns read-only (S-19)", () =>
     withRepo((_, github) =>
       Effect.gen(function*() {

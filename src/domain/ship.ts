@@ -99,6 +99,16 @@ export const trunkOf = (baseRef: string) => baseRef.replace(/^(refs\/remotes\/)?
 
 const isMerged = (pr: { readonly status: PrStatus | null }) => pr.status?._tag === "Merged"
 
+const isClosed = (pr: { readonly status: PrStatus | null }) => pr.status?._tag === "Closed"
+
+export const notClosed = <P extends { readonly status: PrStatus | null }>(prs: ReadonlyArray<P>) =>
+  prs.filter((pr) => !isClosed(pr))
+
+export const prsUnder = <P extends { readonly status: PrStatus | null; readonly head: string }>(
+  below: ReadonlyArray<P>,
+  onto: string
+) => below.filter((pr) => !isClosed(pr) || pr.head === onto)
+
 export const isFinished = (pr: { readonly status: PrStatus | null }) =>
   pr.status?._tag === "Merged" || pr.status?._tag === "Closed"
 
@@ -127,9 +137,10 @@ export const prViews = (input: {
     if (last === undefined) continue
     const fetched = input.github.get(shipped.number)
     const status = fetched?.pr == null ? null : prStatus(fetched.pr)
-    const onBase = views.every(isMerged)
+    const under = prsUnder(views, last.onto)
+    const onBase = under.every(isMerged)
     const isBehind = behind(shipped.cover, last, input.chunks, input.head) || (onBase && last.on !== input.base)
-    const onto = ontoBelow(views, trunkOf(input.baseRef))
+    const onto = ontoBelow(under, trunkOf(input.baseRef))
     const lowerBehind = views.some((view) => view.behind && !isFinished(view))
     const next: NextStep = isFinished({ status })
       ? { _tag: "None" }
@@ -153,7 +164,7 @@ export const prViews = (input: {
   return views.map(({ behind: _, ...view }) => view)
 }
 
-export const prOf = (prs: ReadonlyArray<PrView>, chunk: ChunkId) => prs.find((pr) => pr.chunks.includes(chunk))
+export const prOf = (prs: ReadonlyArray<PrView>, chunk: ChunkId) => prs.findLast((pr) => pr.chunks.includes(chunk))
 
 export const verdict = (prs: ReadonlyArray<PrView>, chunks: ReadonlyArray<{ readonly id: ChunkId }>): Verdict => {
   const finished = prs.filter(isFinished)
@@ -177,7 +188,7 @@ interface Shippable {
 }
 
 export const unshipped = <C extends { readonly id: ChunkId }>(chunks: ReadonlyArray<C>, prs: ReadonlyArray<PrView>) =>
-  chunks.filter((chunk) => prOf(prs, chunk.id) === undefined)
+  chunks.filter((chunk) => prOf(notClosed(prs), chunk.id) === undefined)
 
 const closure = (
   chunks: ReadonlyArray<Pick<Shippable, "id" | "dependsOn">>,
@@ -282,13 +293,14 @@ export const shipTarget = (input: {
   readonly chunks: number
   readonly ticked: number
 }): ShipTarget => {
-  const onto = ontoBelow(input.prs, trunkOf(input.baseRef))
+  const stack = notClosed(input.prs)
+  const onto = ontoBelow(stack, trunkOf(input.baseRef))
   if (input.prs.length === 0 && input.ticked === input.chunks) return { _tag: "WholeBranch", branch: input.branch, onto }
   return {
     _tag: "Slice",
     branch: `${input.branch}-${input.prs.length + 1}`,
     onto,
-    on: input.prs.at(-1)?.commit ?? null
+    on: stack.at(-1)?.commit ?? null
   }
 }
 
