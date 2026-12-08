@@ -27,6 +27,29 @@
   line-height: 1.3;
   overflow-wrap: anywhere;
 }
+.chunk-summary {
+  margin-top: 6px;
+  max-width: 660px;
+  font-size: var(--text-md);
+  line-height: 1.55;
+  color: var(--color-ink-muted);
+  white-space: pre-line;
+}
+.chunk-summary code {
+  font: var(--text-sm) var(--font-mono);
+  color: var(--color-ink);
+}
+.chunk-relies {
+  margin-top: 6px;
+  font: var(--text-sm) / 1.5 var(--font-mono);
+  color: var(--color-ink-faint);
+}
+.chunk-relies a {
+  color: var(--color-ink-muted);
+}
+.chunk-relies a:hover {
+  color: var(--color-ink);
+}
 .chunk-meta {
   display: flex;
   gap: 14px;

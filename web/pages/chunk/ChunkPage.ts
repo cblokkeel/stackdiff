@@ -9,6 +9,7 @@ import { changeAt, type ChangeView, type ChunkSummary, neighbour } from "../../.
 import { ChunkDiff } from "../../change/components/ChunkDiff"
 import { LiveChange } from "../../change/queries/LiveChange"
 import { ApiClient, settleWrite, WriteFailure } from "../../change/services/ApiClient"
+import { CodeText } from "../../components/CodeText"
 import { EmptyState, NoChanges } from "../../components/EmptyState"
 import { Button, ButtonLink } from "../../kit/Button"
 import { twoDigits } from "../../kit/ChunkRow"
@@ -56,14 +57,29 @@ const failureNote = {
   Unsaved: "Couldn't save your review. Press M to try again."
 } satisfies Record<WriteFailure, string>
 
-const ChunkHeading = <M>(h: Html.H<M>, chunk: ChunkSummary, total: number) =>
+const ReliesOn = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary) => {
+  const earlier = view.chunks.filter((candidate) => chunk.dependsOn.includes(candidate.id))
+  return earlier.length > 0 &&
+    h.p.class("chunk-relies").children(
+      "Relies on ",
+      earlier.flatMap((dependency, index) => [
+        index > 0 && " · ",
+        h.a.key(dependency.id).attr("href", AppRoute.Chunk.href({ params: { id: dependency.id } }))
+          .children(`${twoDigits(dependency.num)} ${dependency.title}`)
+      ])
+    )
+}
+
+const ChunkHeading = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary) =>
   h.header.class("chunk-head").children(
     h.div.class("chunk-num").children(
       h.span.class("chunk-num-big").children(twoDigits(chunk.num)),
-      h.span.class("chunk-num-of").children(`/${twoDigits(total)}`)
+      h.span.class("chunk-num-of").children(`/${twoDigits(view.chunks.length)}`)
     ),
     h.div.class("chunk-titles").children(
       h.h1.class("chunk-title").children(chunk.title),
+      chunk.summary !== null && h.p.class("chunk-summary").children(CodeText(h, chunk.summary)),
+      ReliesOn(h, view, chunk),
       h.div.class("chunk-meta").children(
         h.span(chunk.files[0]?.path ?? ""),
         h.span(
@@ -190,7 +206,7 @@ export const ChunkPageNoDeps = Html.component({
         const chunk = chunkOf(view, h.props.id)
         if (chunk === undefined) return Missing(h, view)
         return h.article.class("chunk").children(
-          ChunkHeading(h, chunk, view.chunks.length),
+          ChunkHeading(h, view, chunk),
           chunk.review._tag === "Changed" &&
             ChangedBanner(h, chunk.review, model.showing, (showing) => ChunkPageMessage.ChoseShowing({ showing })),
           ChunkDiff(h, {

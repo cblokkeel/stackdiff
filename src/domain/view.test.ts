@@ -5,7 +5,7 @@ import type { Comment } from "./comments"
 import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, SendId } from "./ids"
 import { defaultDiffSettings, type ReviewFacts } from "./review"
 import { perFileStack } from "./stack"
-import { ChangeView, changeView, landing } from "./view"
+import { ChangeView, changeView, type Landing, landing } from "./view"
 
 const noFacts: ReviewFacts = { marks: [], comments: [], replies: [], resolved: [], outdated: [], sent: [], events: [] }
 
@@ -50,6 +50,12 @@ describe("changeView", () => {
       [1, "src/batch.ts"],
       [2, "src/commit.ts"]
     ])
+  })
+
+  it("counts a file split across chunks once in the totals", () => {
+    const [batchChunk] = input.stack.chunks
+    const split = changeView({ ...input, stack: { chunks: [batchChunk!, { ...batchChunk!, id: ChunkId.make("other") }] } })
+    assert.deepStrictEqual(split.totals, { files: 1, adds: 4, dels: 0 })
   })
 
   it("summarises each file with its counts, and keeps from only on renames", () => {
@@ -139,7 +145,25 @@ describe("changeView", () => {
     })
 
     it("S-24: lands on the first chunk with open comments, before an unreviewed one", () => {
-      assert.deepStrictEqual([landing(view), landing(withComments)], [batchChunk!.id, commitChunk!.id])
+      assert.deepStrictEqual([landing(view), landing(withComments)], [
+        { _tag: "Chunk", id: batchChunk!.id },
+        { _tag: "Chunk", id: commitChunk!.id }
+      ])
+    })
+
+    describe("S-06: first open lands on the Overview when the plan has one", () => {
+      const overview = { headline: "How it fits", paragraph: "", wiring: { nodes: [], edges: [] }, handoffs: [] }
+      const reviewed = { ...view, overview, chunks: view.chunks.map((chunk) => ({ ...chunk, review: { _tag: "Reviewed" as const } })) }
+      const cases: ReadonlyArray<{ name: string; view: ChangeView; lands: Landing | undefined }> = [
+        { name: "nothing marked or commented yet", view: { ...view, overview }, lands: { _tag: "Overview" } },
+        { name: "no overview (per-file or a small change, S-02)", view, lands: { _tag: "Chunk", id: batchChunk!.id } },
+        { name: "a chunk marked: coming back (S-07)", view: reviewed, lands: { _tag: "Chunk", id: batchChunk!.id } },
+        { name: "a comment written (S-24)", view: { ...withComments, overview }, lands: { _tag: "Chunk", id: commitChunk!.id } },
+        { name: "no chunks", view: { ...view, overview, chunks: [] }, lands: undefined }
+      ]
+      for (const { name, view, lands } of cases) {
+        it(name, () => assert.deepStrictEqual(landing(view), lands))
+      }
     })
   })
 

@@ -43,10 +43,23 @@ const rowOf = (name: RegExp, part: string) =>
 
 const goTo = (target: ChunkSummary) => AppNavigation.Chunk.push({ params: { id: target.id } })
 
+const at = (target: ChunkSummary) => ({ at: { _tag: "Chunk", id: target.id } }) as const
+
+const onOverview = { at: { _tag: "Overview" } } as const
+
+const planned: ChangeView = {
+  ...view,
+  chunker: { _tag: "Plan", agent: "Claude Code" },
+  overview: { headline: "How it fits", paragraph: "", wiring: { nodes: [], edges: [] }, handoffs: [] },
+  chunks: [{ ...first, review: { _tag: "Reviewed" } }, second, third]
+}
+
+const overviewLink = HtmlLocator.role("link", { name: /Overview/ })
+
 describe("Rail", () => {
   it.effect("marks the chunk on screen as the current page", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(RailNoDeps, { current: second.id })
+      const s = yield* HtmlScene.make(RailNoDeps, at(second))
       s.loaded("change", view).expectMount(ScrollIntoView())
         .expect(HtmlLocator.role("link", { name: /b\.ts/ })).toHaveAttribute("aria-current", "page")
         .expect(HtmlLocator.role("link", { name: /a\.ts/ })).toHaveAttribute("aria-current", "false")
@@ -55,7 +68,7 @@ describe("Rail", () => {
   for (const [key, target] of [["j", third], ["k", first]] as const) {
     it.effect(`goes from chunk 2 to chunk ${target.num} on ${key.toUpperCase()}`, () =>
       Effect.gen(function*() {
-        const s = yield* HtmlScene.make(RailNoDeps, { current: second.id })
+        const s = yield* HtmlScene.make(RailNoDeps, at(second))
         s.loaded("change", view).expectMount(ScrollIntoView())
           .fireDocument("keydown", { key })
           .expectExact(goTo(target))
@@ -65,7 +78,7 @@ describe("Rail", () => {
 
   it.effect("stays put at the ends of the stack", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(RailNoDeps, { current: third.id })
+      const s = yield* HtmlScene.make(RailNoDeps, at(third))
       s.loaded("change", view).expectMount(ScrollIntoView())
         .fireDocument("keydown", { key: "j" })
         .expectExact()
@@ -78,7 +91,7 @@ describe("Rail", () => {
         ...third,
         review: { _tag: "Changed" as const, since: CommitSha.make("old"), interdiff: { adds: 1, dels: 1 } }
       }
-      const s = yield* HtmlScene.make(RailNoDeps, { current: second.id })
+      const s = yield* HtmlScene.make(RailNoDeps, at(second))
       s.loaded("change", { ...view, chunks: [reviewed, second, changed] }).expectMount(ScrollIntoView())
         .expect(rowOf(/a\.ts/, "cr")).toHaveAttribute("data-state", "reviewed")
         .expect(rowOf(/b\.ts/, "cr")).toHaveAttribute("data-state", "current")
@@ -89,7 +102,7 @@ describe("Rail", () => {
 
   it.effect("ignores J while typing in a field", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(RailNoDeps, { current: first.id })
+      const s = yield* HtmlScene.make(RailNoDeps, at(first))
       s.loaded("change", view).expectMount(ScrollIntoView())
         .fireDocument("keydown", { key: "j", editable: true })
         .expectIgnored()
@@ -110,7 +123,7 @@ describe("Rail", () => {
         replies: [],
         state
       })
-      const s = yield* HtmlScene.make(RailNoDeps, { current: first.id })
+      const s = yield* HtmlScene.make(RailNoDeps, at(first))
       s.loaded("change", {
         ...view,
         comments: [
@@ -121,5 +134,31 @@ describe("Rail", () => {
       }).expectMount(ScrollIntoView())
         .expect(rowOf(/c\.ts/, "cr-note")).toHaveText("2 comments")
         .expect(Locator.className("cr-note")).toHaveCount(1)
+    }))
+
+  it.effect("pins the Overview on top and says who chunked when the plan has overview notes (S-34)", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(RailNoDeps, onOverview)
+      s.loaded("change", planned).expectMount(ScrollIntoView())
+        .expect(overviewLink).toHaveAttribute("aria-current", "page")
+        .expect(Locator.className("ov")).toHaveAttribute("data-state", "current")
+        .expect(Locator.className("rail-chunker")).toHaveText("chunked by Claude Code")
+    }))
+
+  it.effect("has no Overview row when there is no overview (S-02)", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(RailNoDeps, at(first))
+      s.loaded("change", view).expectMount(ScrollIntoView())
+        .expect(overviewLink).toHaveCount(0)
+        .expect(Locator.className("rail-chunker")).toHaveText("one per file")
+    }))
+
+  it.effect("goes from the Overview to the first chunk left to review on J", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(RailNoDeps, onOverview)
+      s.loaded("change", planned).expectMount(ScrollIntoView())
+        .fireDocument("keydown", { key: "j" })
+        .expectExact(goTo(second))
+        .resolve(Router.Push, "navigated")
     }))
 })

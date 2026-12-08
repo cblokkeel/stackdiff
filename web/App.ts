@@ -2,12 +2,23 @@ import { Schema } from "effect"
 import { Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import "./App.css"
-import { Rail } from "./change/components/Rail"
+import { Rail, type RailAt } from "./change/components/Rail"
 import { TopBar } from "./change/components/TopBar"
 import { EmptyState } from "./components/EmptyState"
 import { ChunkPage } from "./pages/chunk/ChunkPage"
 import { IndexPage } from "./pages/IndexPage"
+import { OverviewPage } from "./pages/overview/OverviewPage"
 import { AppRoute } from "./routes"
+
+const elsewhere: RailAt = { _tag: "Elsewhere" }
+
+const railAt = (route: typeof AppRoute.Type) =>
+  AppRoute.match(route, {
+    Index: () => elsewhere,
+    Overview: (): RailAt => ({ _tag: "Overview" }),
+    Chunk: (route): RailAt => ({ _tag: "Chunk", id: route.params.id }),
+    NotFound: () => elsewhere
+  })
 
 const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute }
@@ -32,10 +43,11 @@ export const App = Html.component({
     return h.div.class("app").children(
       TopBar(h, { key: "top", props: { current } }),
       h.div.class("app-body").children(
-        Rail(h, { key: "rail", props: { current } }),
+        Rail(h, { key: "rail", props: { at: railAt(route) } }),
         h.main.class("app-main").children(
           AppRoute.match(route, {
             Index: (route) => IndexPage(h, { key: AppRoute.printPath(route) }),
+            Overview: (route) => OverviewPage(h, { key: AppRoute.printPath(route) }),
             Chunk: (route) => ChunkPage(h, { key: AppRoute.printPath(route), props: { id: route.params.id } }),
             NotFound: () =>
               EmptyState(h, {

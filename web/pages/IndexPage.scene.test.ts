@@ -84,4 +84,13 @@ describe("IndexPage", () => {
         .expectExact(AppNavigation.Chunk.replace({ params: { id: second.id } }))
         .resolve(Router.Replace, "navigated")
     }))
+
+  it.effect("lands on the Overview on first open when the plan has one (S-06)", () =>
+    Effect.gen(function*() {
+      const overview = { headline: "How it fits", paragraph: "", wiring: { nodes: [], edges: [] }, handoffs: [] }
+      const s = yield* HtmlScene.make(IndexPageNoDeps, {})
+      s.loaded("change", { ...empty, overview, chunks: [first], totals: { files: 1, adds: 1, dels: 0 } })
+        .expectExact(AppNavigation.Overview.replace())
+        .resolve(Router.Replace, "navigated")
+    }))
 })

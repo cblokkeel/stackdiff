@@ -10,7 +10,8 @@ import { NoChanges } from "../components/EmptyState"
 import { AppNavigation } from "../routes"
 
 const IndexPageMessage = UiSchema.TaggedEnum({
-  FoundLanding: { id: ChunkId }
+  FoundOverview: {},
+  FoundChunk: { id: ChunkId }
 })
 
 export const IndexPageNoDeps = Html.component({
@@ -23,14 +24,16 @@ export const IndexPageNoDeps = Html.component({
       args: () => ({}),
       onChange: (result) => {
         const target = AsyncResult.isSuccess(result) ? landing(result.value) : undefined
-        return target === undefined ? undefined : IndexPageMessage.FoundLanding({ id: target })
+        if (target === undefined) return undefined
+        return target._tag === "Overview" ? IndexPageMessage.FoundOverview() : IndexPageMessage.FoundChunk({ id: target.id })
       }
     }
   }
 }).make({
   init: () => null,
   update: {
-    FoundLanding: ($, { id }) => $.run(AppNavigation.Chunk.replace({ params: { id } }).pipe(Command.asNoop))
+    FoundOverview: ($) => $.run(AppNavigation.Overview.replace().pipe(Command.asNoop)),
+    FoundChunk: ($, { id }) => $.run(AppNavigation.Chunk.replace({ params: { id } }).pipe(Command.asNoop))
   },
   head: () => [Head.title("Review")],
   view: (h) =>

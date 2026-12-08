@@ -1,0 +1,42 @@
+.ov {
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 16px 10px 14px;
+  border-left: 2px solid transparent;
+  cursor: pointer;
+  font-family: var(--font-sans);
+}
+.ov:hover {
+  background: var(--color-surface-raised);
+}
+.ov-ic {
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  background: var(--color-ink-muted);
+  mask: url(./icons/flowchart.svg) center / contain no-repeat;
+}
+.ov-body {
+  min-width: 0;
+}
+.ov-title {
+  font: 500 var(--text-base) / 16px var(--font-sans);
+  color: var(--color-ink);
+}
+.ov-meta {
+  margin-top: 2px;
+  font: var(--text-xs) / 16px var(--font-mono);
+  color: var(--color-ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ov[data-state="current"] {
+  background: var(--color-surface-raised);
+  border-left-color: var(--color-accent);
+}
+.ov[data-state="current"] .ov-ic {
+  background: var(--color-accent);
+}

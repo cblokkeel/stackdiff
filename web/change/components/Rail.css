@@ -5,7 +5,15 @@
   background: var(--color-surface);
   border-right: 1px solid var(--color-line);
 }
+.rail-overview {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-line);
+}
 .rail-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
   padding: 16px 16px 10px;
   font: var(--text-xs) / 1.5 var(--font-mono);
   color: var(--color-ink-faint);
@@ -40,4 +48,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.rail-chunker {
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

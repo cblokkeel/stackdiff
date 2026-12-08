@@ -4,13 +4,24 @@ import { Command, Component, Mount, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { ChunkId } from "../../../src/domain/ids"
 import { type CommentView, openCommentsIn } from "../../../src/domain/comments"
-import { type ChangeView, type ChunkSummary, neighbour } from "../../../src/domain/view"
+import { firstToReview } from "../../../src/domain/review"
+import { type ChangeView, type Chunker, type ChunkSummary, neighbour } from "../../../src/domain/view"
 import { ChunkRow, type ChunkRowState, fileCount } from "../../kit/ChunkRow"
 import { Kbd } from "../../kit/Kbd"
+import { OverviewRow } from "../../kit/OverviewRow"
 import { AppNavigation, AppRoute } from "../../routes"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
 import "./Rail.css"
+
+export const RailAt = Schema.Union([
+  Schema.TaggedStruct("Overview", {}),
+  Schema.TaggedStruct("Chunk", { id: ChunkId }),
+  Schema.TaggedStruct("Elsewhere", {})
+])
+export type RailAt = typeof RailAt.Type
+
+const currentChunk = (at: RailAt) => at._tag === "Chunk" ? at.id : null
 
 const RailMessage = UiSchema.TaggedEnum({
   PressedNext: {},
@@ -69,14 +80,30 @@ const Footer = <M>(h: Html.H<M>, view: ChangeView) =>
     h.span.class("rail-keys").children(Kbd(h, "J"), Kbd(h, "K"), " move")
   )
 
-const Rows = <M>(h: Html.H<M>, view: ChangeView, current: ChunkId | null) => [
-  h.div.class("rail-rows").children(view.chunks.map((chunk) => Row(h, chunk, view.comments, current))),
+const Overview = <M>(h: Html.H<M>, at: RailAt) => {
+  const isCurrent = at._tag === "Overview"
+  const link = h.a.key("overview").class("rail-link")
+    .attr("href", AppRoute.Overview.href())
+    .attr("aria-current", isCurrent ? "page" : "false")
+  return h.div.class("rail-overview").children(
+    (isCurrent ? link.onMount(ScrollIntoView()) : link).children(
+      OverviewRow(h, { state: isCurrent ? "current" : "default", title: "Overview", meta: "How the chunks connect" })
+    )
+  )
+}
+
+const chunkedBy = (chunker: Chunker) => chunker._tag === "Plan" ? `chunked by ${chunker.agent}` : "one per file"
+
+const Rows = <M>(h: Html.H<M>, view: ChangeView, at: RailAt) => [
+  view.overview !== null && Overview(h, at),
+  h.div.class("rail-label").children(h.span("Chunks"), h.span.class("rail-chunker").children(chunkedBy(view.chunker))),
+  h.div.class("rail-rows").children(view.chunks.map((chunk) => Row(h, chunk, view.comments, currentChunk(at)))),
   Footer(h, view)
 ]
 
 export const RailNoDeps = Html.component({
   name: "Rail",
-  props: Schema.Struct({ current: Schema.NullOr(ChunkId) }),
+  props: Schema.Struct({ at: RailAt }),
   model: Schema.Null,
   message: RailMessage,
   queries: { change: { query: LiveChange, args: () => ({}) } }
@@ -84,9 +111,12 @@ export const RailNoDeps = Html.component({
   init: () => null,
   update: ($, message) => {
     const chunks = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value.chunks : []
-    const target = neighbour(chunks, $.props.current, message._tag === "PressedNext" ? 1 : -1)
+    const current = currentChunk($.props.at)
+    const target = current === null && message._tag === "PressedNext"
+      ? firstToReview(chunks)
+      : neighbour(chunks, current, message._tag === "PressedNext" ? 1 : -1)?.id
     if (target === undefined) return $.model
-    return $.run(AppNavigation.Chunk.push({ params: { id: target.id } }).pipe(Command.asNoop))
+    return $.run(AppNavigation.Chunk.push({ params: { id: target } }).pipe(Command.asNoop))
   },
   subscriptions: () => [
     HtmlSubscription.shortcuts([
@@ -96,8 +126,9 @@ export const RailNoDeps = Html.component({
   ],
   view: (h) =>
     h.nav.class("rail").attr("aria-label", "Chunks").children(
-      h.div.class("rail-label").children("Chunks"),
-      AsyncResult.isSuccess(h.queries.change) && Rows(h, h.queries.change.value, h.props.current)
+      AsyncResult.isSuccess(h.queries.change)
+        ? Rows(h, h.queries.change.value, h.props.at)
+        : h.div.class("rail-label").children(h.span("Chunks"))
     )
 })
 

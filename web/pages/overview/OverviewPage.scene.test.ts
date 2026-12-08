@@ -1,0 +1,81 @@
+import { describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
+import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
+import type { Overview } from "../../../src/domain/plan"
+import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
+import { DrawWiring, toMermaid } from "../../change/components/WiringDiagram"
+import { OverviewPageNoDeps } from "./OverviewPage"
+
+const chunk = (num: number, id: string, reviewed = false): ChunkSummary => ({
+  id: ChunkId.make(id),
+  hash: ContentHash.make(`hash-${id}`),
+  num,
+  title: id,
+  summary: null,
+  dependsOn: [],
+  files: [{ _tag: "Added", path: FilePath.make(`${id}.ts`), adds: 1, dels: 0 }],
+  review: reviewed ? { _tag: "Reviewed" } : { _tag: "Unreviewed" },
+  adds: 1,
+  dels: 0
+})
+
+const overview: Overview = {
+  headline: "How a frame write is committed",
+  paragraph: "The writer queues a `WriteBatch` and commits it.",
+  wiring: {
+    nodes: [
+      { id: "write", kind: "chunk", chunk: ChunkId.make("writer"), name: "write()" },
+      { id: "store", kind: "outside", name: "store" }
+    ],
+    edges: [{ from: "write", to: "store" }]
+  },
+  handoffs: [{ symbol: "WriteBatch", from: ChunkId.make("batch"), to: [ChunkId.make("commit"), ChunkId.make("writer")], note: "Passed on." }]
+}
+
+const view: ChangeView = {
+  branch: "feature",
+  base: { ref: "main", sha: CommitSha.make("base") },
+  head: CommitSha.make("head"),
+  chunker: { _tag: "Plan", agent: "Claude Code" },
+  overview,
+  chunks: [chunk(1, "batch", true), chunk(2, "commit"), chunk(3, "writer")],
+  totals: { files: 3, adds: 3, dels: 0 },
+  progress: { reviewed: 1, total: 3 },
+  review: { _tag: "Unreviewed" },
+  comments: [],
+  unsent: 0,
+  settings: { layout: "unified", whitespace: "show" }
+}
+
+const numberOf = (id: ChunkId) => ({ batch: "01", commit: "02", writer: "03" } as Record<string, string>)[id] ?? null
+
+describe("OverviewPage (S-06)", () => {
+  it.effect("shows the headline, the paragraph, the write path and the handoffs from the plan", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(OverviewPageNoDeps, {})
+      s.loaded("change", view)
+        .expectMount(DrawWiring({ source: toMermaid(overview.wiring, numberOf) }))
+        .expect(HtmlLocator.role("heading", { name: "How a frame write is committed" })).toExist()
+        .expect(Locator.inside(Locator.className("overview-paragraph"), Locator.tag("code"))).toHaveText("WriteBatch")
+        .expect(Locator.className("ho-sym")).toHaveText("WriteBatch")
+        .expect(Locator.className("ho-from")).toHaveText("01")
+        .expect(Locator.className("ho-to")).toHaveText("02 · 03")
+    }))
+
+  it.effect("continues with the first chunk left to review", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(OverviewPageNoDeps, {})
+      s.loaded("change", view)
+        .expectMount(DrawWiring({ source: toMermaid(overview.wiring, numberOf) }))
+        .expect(HtmlLocator.role("link", { name: /Continue with chunk 02/ })).toHaveAttribute("href", "/chunk/commit")
+    }))
+
+  it.effect("says there is no overview when the plan has none", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(OverviewPageNoDeps, {})
+      s.loaded("change", { ...view, overview: null })
+        .expect(HtmlLocator.role("heading", { name: "No overview for this change" })).toExist()
+    }))
+})

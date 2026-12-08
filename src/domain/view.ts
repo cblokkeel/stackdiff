@@ -106,7 +106,7 @@ export const changeView = (input: {
     chunker: input.plan === null ? { _tag: "PerFile" } : { _tag: "Plan", agent: agentOf(input.plan) },
     overview: input.plan?.overview ?? null,
     chunks,
-    totals: { files: files.length, ...lineCounts(files) },
+    totals: { files: new Set(files.map((file) => file.path)).size, ...lineCounts(files) },
     progress: progress(chunks),
     review: reviewState(input.content, facts.events, open.length),
     comments,
@@ -115,8 +115,16 @@ export const changeView = (input: {
   }
 }
 
-export const landing = (view: ChangeView): ChunkId | undefined =>
-  view.chunks.find((chunk) => openCommentsIn(view.comments, chunk.id) > 0)?.id ?? firstToReview(view.chunks)
+export type Landing = { readonly _tag: "Overview" } | { readonly _tag: "Chunk"; readonly id: ChunkId }
+
+const untouched = (view: ChangeView) =>
+  view.comments.length === 0 && view.chunks.every((chunk) => chunk.review._tag === "Unreviewed")
+
+export const landing = (view: ChangeView): Landing | undefined => {
+  const id = view.chunks.find((chunk) => openCommentsIn(view.comments, chunk.id) > 0)?.id ?? firstToReview(view.chunks)
+  if (id === undefined) return undefined
+  return view.overview !== null && untouched(view) ? { _tag: "Overview" } : { _tag: "Chunk", id }
+}
 
 export const changeAt = (view: ChangeView) => ({ branch: view.branch, base: view.base.ref, head: view.head })
 

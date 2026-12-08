@@ -1,0 +1,38 @@
+.wiring {
+  --pele-bg: var(--color-ground);
+  --pele-fg: var(--color-ink);
+  --pele-muted: var(--color-ink-muted);
+  --pele-line: var(--color-line-strong);
+  --pele-surface: var(--color-surface);
+  --pele-surface-alt: var(--color-surface-raised);
+  --pele-border: var(--color-line-strong);
+  --pele-accent: var(--color-accent);
+  --pele-font: var(--font-mono);
+  --pele-radius: 0px;
+  max-width: 720px;
+}
+.wiring .pele-label {
+  fill: var(--color-ink-muted);
+}
+.wiring .pele-label tspan[font-weight] {
+  fill: var(--color-ink);
+  font-weight: 500;
+}
+.wiring .pele-edge-label text {
+  fill: var(--color-ink-faint);
+}
+.wiring .pele-node.outside rect {
+  fill: transparent;
+  stroke-dasharray: 4 3;
+}
+.wiring .pele-node.outside .pele-label tspan[font-weight] {
+  fill: var(--color-ink-muted);
+}
+.wiring .pele-node.removed rect {
+  fill: var(--color-del-soft);
+  stroke: var(--color-del-soft);
+}
+.wiring .pele-node.removed .pele-label tspan[font-weight] {
+  fill: var(--color-del);
+  text-decoration: line-through;
+}

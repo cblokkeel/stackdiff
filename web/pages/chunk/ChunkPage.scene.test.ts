@@ -46,6 +46,21 @@ const change = { branch: "feature", base: "main", head: view.head }
 const markOf = (target: ChunkSummary) => ({ write: { change, chunk: target.id, hash: target.hash } })
 
 describe("ChunkPage", () => {
+  it.effect("shows the plan's summary under the title and links what it relies on (S-09)", () =>
+    Effect.gen(function*() {
+      const planned = {
+        ...third,
+        summary: "Retries a failed `commitDraft()`.\nRelies on the batch.",
+        dependsOn: [first.id, reviewedSecond.id]
+      }
+      const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: planned.id })
+      s.loaded("change", viewOf(first, reviewedSecond, planned))
+        .expect(Locator.className("chunk-summary")).toHaveText("Retries a failed commitDraft(). Relies on the batch.")
+        .expect(Locator.inside(Locator.className("chunk-summary"), Locator.tag("code"))).toHaveText("commitDraft()")
+        .expect(HtmlLocator.role("link", { name: "01 src/a.ts" })).toHaveAttribute("href", AppRoute.Chunk.href({ params: { id: first.id } }))
+        .expect(Locator.className("chunk-relies")).toHaveText("Relies on 01 src/a.ts · 02 src/b.ts")
+    }))
+
   it.effect("shows the chunk's number, title and counts", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: first.id })

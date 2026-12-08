@@ -1,0 +1,32 @@
+.ho {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+  font-family: var(--font-sans);
+  min-width: 0;
+}
+.ho-sym {
+  font: 500 var(--text-sm) / 16px var(--font-mono);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.ho-route {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--text-xs) / 16px var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.ho-arrow {
+  width: 12px;
+  height: 12px;
+  background: var(--color-ink-faint);
+  mask: url(./icons/arrow-right.svg) center / contain no-repeat;
+}
+.ho-note {
+  font: var(--text-sm) / 1.45 var(--font-sans);
+  color: var(--color-ink-muted);
+}
