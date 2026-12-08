@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { pathOnSide } from "./comments"
 import type { FileDiff, Hunk } from "./diff"
 import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, ShipId } from "./ids"
 import type { ChunkReview } from "./review"
@@ -332,18 +333,6 @@ export type SliceFile =
     readonly hunks: ReadonlyArray<Hunk>
   }
 
-const baseSide = (file: FileDiff): FilePath | null => {
-  switch (file._tag) {
-    case "Added":
-      return null
-    case "Renamed":
-      return file.from
-    case "Modified":
-    case "Deleted":
-      return file.path
-  }
-}
-
 const dropped = (file: FileDiff): FilePath | null => file._tag === "Renamed" ? file.from : null
 
 const byPosition = (a: Hunk, b: Hunk) => a.oldStart - b.oldStart || a.newStart - b.newStart
@@ -361,7 +350,7 @@ export const sliceFiles = (chunks: ReadonlyArray<Chunk>, shipping: ReadonlyArray
     return {
       _tag: "Applied",
       path,
-      from: baseSide(file),
+      from: pathOnSide(file, "old"),
       drop: dropped(file),
       hunks: shipped.flatMap((piece) => piece.file.hunks).toSorted(byPosition)
     }
