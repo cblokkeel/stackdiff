@@ -105,6 +105,18 @@ describe("Git", () => {
     }).pipe(Effect.provide(Git.layerAt(directory)))
   })
 
+  it.effect("resolves a short sha to its full commit, and fails for one that doesn't exist", () => {
+    const directory = repoWithFeatureBranch()
+    return Effect.gen(function*() {
+      const git = yield* Git
+      const head = yield* git.head
+      const found = yield* git.commit(head.slice(0, 7))
+      const missing = yield* Effect.flip(git.commit("0000000"))
+
+      assert.deepStrictEqual([found, missing._tag], [head, "GitCommandFailed"])
+    }).pipe(Effect.provide(Git.layerAt(directory)))
+  })
+
   it.effect("reads the current branch, and null when HEAD is detached", () => {
     const directory = repoWithFeatureBranch()
     return Effect.gen(function*() {

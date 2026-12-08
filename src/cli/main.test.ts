@@ -62,9 +62,109 @@ describe("stackdiff open --plan (S-34, S-35)", () => {
     }])
   }, 30_000)
 
-  it("exits 0 and prints the review's address for a plan that obeys the rules", () => {
+  it("exits 0 and prints the session and the review's address for a plan that obeys the rules", () => {
     const result = stackdiff("open", "--no-browser", "--plan", writePlan("good.json", planOwning(["a.ts", "b.ts"])))
 
-    expect([result.exitCode, result.stdout]).toEqual([0, expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/\n$/)])
+    expect([result.exitCode, result.stdout]).toEqual([
+      0,
+      expect.stringMatching(/^session s_\w+ · 1 chunk · opened in stackdiff\nhttp:\/\/127\.0\.0\.1:\d+\/\n$/)
+    ])
+    expect(stackdiff("close").exitCode).toBe(0)
   }, 30_000)
+})
+
+const serverPort = () => {
+  const status = stackdiff("open", "--no-browser")
+  return new URL(status.stdout.trim()).port
+}
+
+const post = async (path: string, body: unknown) => {
+  const response = await fetch(`http://127.0.0.1:${serverPort()}/api${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body)
+  })
+  if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`)
+}
+
+const waitInBackground = (...args: ReadonlyArray<string>) => {
+  const child = Bun.spawn([process.execPath, cli, "wait", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" })
+  return child.exited.then(async (exitCode) => ({ exitCode, stdout: await new Response(child.stdout).text() }))
+}
+
+const statusJson = () => JSON.parse(stackdiff("status").stdout)
+
+const untilAgent = async (status: string) => {
+  while (statusJson().session?.status._tag !== status) await Bun.sleep(50)
+}
+
+const untilWaiting = () => untilAgent("Waiting")
+
+describe("the agent loop (section 11)", () => {
+  it("open -> wait -> comments -> reply --commit -> approved -> session over; timeout, a killed wait and close in the next one", async () => {
+    const opened = stackdiff("open", "--no-browser", "--plan", writePlan("loop.json", planOwning(["a.ts", "b.ts"])))
+    const [sessionLine] = opened.stdout.split("\n")
+    expect([opened.exitCode, sessionLine]).toEqual([0, expect.stringMatching(/^session s_\w+ · 1 chunk · opened in stackdiff$/)])
+    const session = sessionLine!.split(" ")[1]
+
+    const head = git("rev-parse", "HEAD").stdout.trim()
+    const change = { branch: "feature", base: "main", head }
+    const firstWait = waitInBackground("--timeout", "60s")
+    await untilWaiting()
+    await post("/comments", {
+      change,
+      id: "c-loop",
+      chunk: "greeting",
+      path: "b.ts",
+      range: { side: "new", start: 1, end: 1 },
+      body: "Say it louder"
+    })
+    await post("/review/send", { change, id: "s-loop", summary: null })
+    const sent = await firstWait
+    expect([sent.exitCode, JSON.parse(sent.stdout)]).toEqual([0, {
+      type: "review_comments",
+      id: "s-loop",
+      session,
+      summary: null,
+      comments: [{
+        id: "c-loop",
+        chunk: "greeting",
+        file: "b.ts",
+        side: "new",
+        lines: "1",
+        body: "Say it louder",
+        code: ["export const hello = \"hello\""]
+      }]
+    }])
+
+    writeFileSync(join(repo, "b.ts"), "export const hello = \"HELLO\"\n")
+    git("commit", "--quiet", "--all", "--message", "louder")
+    const fix = git("rev-parse", "HEAD").stdout.trim()
+    const replied = stackdiff("reply", "c-loop", "--commit", fix.slice(0, 7), "Uppercased it")
+    expect([replied.exitCode, replied.stderr]).toEqual([0, ""])
+    expect(stackdiff("reply", "c-none", "Which one?").exitCode).toBe(5)
+    expect(stackdiff("reply", "c-loop", "--commit", fix, "--question", "Both?").exitCode).toBe(1)
+    expect(statusJson()).toEqual({
+      session: { id: session, agent: "Claude Code", status: { _tag: "Working", comments: 1 } },
+      head: fix,
+      comments: { open: 0, sent: 0, addressed: 1 }
+    })
+
+    const secondWait = waitInBackground("--timeout", "60s")
+    await untilWaiting()
+    await post("/review/approve", { change: { ...change, head: fix }, id: "a-loop", approved: fix, summary: null })
+    const approved = await secondWait
+    expect([approved.exitCode, JSON.parse(approved.stdout)]).toEqual([0, { type: "approved", id: "a-loop", session, head: fix }])
+    expect(stackdiff("wait").exitCode).toBe(4)
+
+    const reopened = stackdiff("open", "--no-browser", "--plan", writePlan("loop.json", planOwning(["a.ts", "b.ts"])))
+    expect(reopened.stdout.split(" ")[1]).not.toBe(session)
+    expect(stackdiff("wait", "--timeout", "1s").exitCode).toBe(3)
+    const killed = Bun.spawn([process.execPath, cli, "wait"], { cwd: repo })
+    await untilWaiting()
+    killed.kill()
+    await untilAgent("Offline")
+    expect(stackdiff("close").exitCode).toBe(0)
+    expect(stackdiff("wait").exitCode).toBe(4)
+  }, 60_000)
 })

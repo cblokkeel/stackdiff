@@ -3,6 +3,7 @@ import {
   ChangeMoved,
   type ChunkDiffQuery,
   ChunkNotFound,
+  type CloseSession,
   CommentNotFound,
   CommentResolved,
   type OpenSession,
@@ -100,7 +101,7 @@ export class ChangeState extends Context.Service<ChangeState, {
     write: WriteAgentReply
   ) => Effect.Effect<void, ChangeMoved | SessionEnded | CommentNotFound | CommentResolved>
   readonly status: Effect.Effect<SessionStatus>
-  readonly close: (write: WriteToAgent) => Effect.Effect<void, ChangeMoved>
+  readonly close: (write: CloseSession) => Effect.Effect<void, ChangeMoved>
 }>()("stackdiff/server/ChangeState") {
   static readonly layer = (options: { readonly baseRef: string }) =>
     Layer.effect(
@@ -501,6 +502,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             const session = openSessionIn(yield* against(write.change))
             if (session === null) return
             yield* store.tell(yield* toAgent({ type: "closed", id: write.id, session: session.id }, []))
+            if (write.by === "agent") yield* store.deliver([write.id])
             yield* refresh
           })
         })

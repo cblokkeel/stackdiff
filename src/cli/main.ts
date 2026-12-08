@@ -1,21 +1,32 @@
 #!/usr/bin/env bun
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Data, Effect, Layer, Option, Runtime, Schema } from "effect"
-import { CliError, CliOutput, Command, Flag } from "effect/cli"
+import { Argument, CliError, CliOutput, Command, Flag } from "effect/cli"
 import { FetchHttpClient } from "effect/http"
 import type { ServeError } from "effect/http/HttpServerError"
 import { HttpApiClient } from "effect/http-api"
 import type { PlatformError } from "effect/PlatformError"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import packageJson from "../../package.json" with { type: "json" }
-import { Api, type ChangeMoved } from "../api/Api"
-import { PlanId } from "../domain/ids"
+import { Api, type ChangeMoved, SessionStatus } from "../api/Api"
+import type { AgentReply } from "../domain/comments"
+import { CommentId, EventId, PlanId, ReplyId } from "../domain/ids"
 import { type Plan, PlanJson, PlanProblem } from "../domain/plan"
+import { SessionEventJson } from "../domain/session"
 import { Git, type GitError, type NoBaseBranch } from "../services/git/Git"
-import { ensureServer, type ServerInfo, type ServerStartTimeout, stopServer } from "../server/daemon"
+import { ensureServer, runningServer, type ServerInfo, type ServerStartTimeout, stopServer } from "../server/daemon"
 import { serve as serveForeground } from "../server/main"
 
-type Failure = GitError | NoBaseBranch | ServerStartTimeout | ServeError | PlatformError | ChangeMoved | PlanNotSent
+type Failure =
+  | GitError
+  | NoBaseBranch
+  | ServerStartTimeout
+  | ServeError
+  | PlatformError
+  | ChangeMoved
+  | PlanNotSent
+  | ServerUnreachable
+  | ReplyKindsClash
 
 const describe = (error: Failure): string => {
   switch (error._tag) {
@@ -35,11 +46,18 @@ const describe = (error: Failure): string => {
       return "the branch moved while the plan was checked; run open --plan again"
     case "PlanNotSent":
       return `could not send the plan: ${error.reason}`
+    case "ServerUnreachable":
+      return `could not reach the review server: ${error.reason}`
+    case "ReplyKindsClash":
+      return "use --commit or --question, not both"
   }
 }
 
-const reportFailures = Effect.mapError((error: Failure | PlanNotOpened) =>
-  error._tag === "PlanNotOpened"
+type Stopped = PlanNotOpened | WaitTimedOut | SessionOver | CommentClosed
+
+const reportFailures = Effect.mapError((error: Failure | Stopped) =>
+  error._tag === "PlanNotOpened" || error._tag === "WaitTimedOut" || error._tag === "SessionOver" ||
+    error._tag === "CommentClosed"
     ? error
     : new CliError.UserError({ cause: error, userMessage: `stackdiff: ${describe(error)}` })
 )
@@ -66,6 +84,28 @@ class PlanNotOpened extends Data.TaggedError("PlanNotOpened") {
 
 class PlanNotSent extends Data.TaggedError("PlanNotSent")<{ readonly reason: string }> {}
 
+class WaitTimedOut extends Data.TaggedError("WaitTimedOut") {
+  override readonly [Runtime.errorExitCode] = 3
+  override readonly [Runtime.errorReported] = false
+}
+
+class SessionOver extends Data.TaggedError("SessionOver") {
+  override readonly [Runtime.errorExitCode] = 4
+  override readonly [Runtime.errorReported] = false
+}
+
+class CommentClosed extends Data.TaggedError("CommentClosed") {
+  override readonly [Runtime.errorExitCode] = 5
+  override readonly [Runtime.errorReported] = false
+}
+
+class ServerUnreachable extends Data.TaggedError("ServerUnreachable")<{ readonly reason: string }> {}
+
+const exitWith = <E>(error: E, message: string) =>
+  Console.error(`stackdiff: ${message}`).pipe(Effect.andThen(Effect.fail(error)))
+
+class ReplyKindsClash extends Data.TaggedError("ReplyKindsClash") {}
+
 const PlanRefusal = Schema.Union([
   Schema.Struct({ malformed: Schema.String }),
   Schema.Struct({ problems: Schema.Array(PlanProblem) })
@@ -81,17 +121,41 @@ const refuse = (refusal: typeof PlanRefusal.Type) =>
 const readPlan = (text: string) =>
   Schema.decodeEffect(PlanJson)(text).pipe(Effect.catch((error) => refuse({ malformed: error.message })))
 
-const sendPlan = Effect.fnUntraced(function*(server: ServerInfo, plan: Plan) {
+const untimed: BunFetchRequestInit = { timeout: false }
+
+const withoutFetchTimeout = Layer.provide(FetchHttpClient.layer, Layer.succeed(FetchHttpClient.RequestInit)(untimed))
+
+const clientFor = (server: ServerInfo) =>
+  HttpApiClient.make(Api, { baseUrl: `http://127.0.0.1:${server.port}` }).pipe(Effect.provide(withoutFetchTimeout))
+
+const changeOf = Effect.fnUntraced(function*(server: ServerInfo) {
   const git = yield* Git
-  const change = { branch: yield* git.branch, base: server.base, head: yield* git.head }
-  const client = yield* HttpApiClient.make(Api, { baseUrl: `http://127.0.0.1:${server.port}` })
+  return { branch: yield* git.branch, base: server.base, head: yield* git.head }
+})
+
+const unreachable = (error: { readonly message: string }) => new ServerUnreachable({ reason: error.message })
+
+const openSession = Effect.fnUntraced(function*(server: ServerInfo, plan: Plan) {
+  const change = yield* changeOf(server)
+  const client = yield* clientFor(server)
   yield* client.change.plan({ payload: { change, id: PlanId.make(crypto.randomUUID()), plan } }).pipe(
     Effect.mapError((error) =>
       error._tag === "ChangeMoved" || error._tag === "PlanRefused" ? error : new PlanNotSent({ reason: error.message })
     ),
     Effect.catchTag("PlanRefused", ({ problems }) => refuse({ problems }))
   )
-}, Effect.provide(FetchHttpClient.layer))
+  return yield* client.session.open({ payload: { change, agent: plan.agent ?? "agent" } }).pipe(
+    Effect.mapError((error) => error._tag === "ChangeMoved" ? error : unreachable(error))
+  )
+})
+
+const inSession = Effect.gen(function*() {
+  const server = yield* runningServer
+  if (Option.isNone(server)) return yield* exitWith(new SessionOver(), "no review server for this worktree; run stackdiff open")
+  return { client: yield* clientFor(server.value), change: yield* changeOf(server.value) }
+})
+
+const sessionEnded = () => exitWith(new SessionOver(), "the session has ended")
 
 const open = Command.make(
   "open",
@@ -109,12 +173,100 @@ const open = Command.make(
   Effect.fnUntraced(function*({ base, browser, plan: planText }) {
     const plan = Option.isSome(planText) ? yield* readPlan(planText.value) : undefined
     const server = yield* ensureServer(base)
-    if (plan !== undefined) yield* sendPlan(server, plan)
+    if (plan !== undefined) {
+      const { session, chunks } = yield* openSession(server, plan)
+      yield* Console.log(`session ${session} · ${chunks === 1 ? "1 chunk" : `${chunks} chunks`} · opened in stackdiff`)
+    }
     const url = `http://127.0.0.1:${server.port}/`
     yield* Console.log(url)
     if (browser) yield* openBrowser(url)
   }, inWorktree, reportFailures)
-).pipe(Command.withDescription("Start this worktree's review server if needed and open it"))
+).pipe(Command.withDescription("Start this worktree's review server if needed and open it; with --plan, start a session"))
+
+const durations = { s: 1_000, m: 60_000, h: 3_600_000 } as const
+
+const millisOf = (text: string) => {
+  const match = /^(\d+)(s|m|h)$/.exec(text)
+  const amount = Number(match?.[1])
+  const unit = match?.[2] as keyof typeof durations | undefined
+  return unit === undefined || amount === 0 ? Option.none() : Option.some(amount * durations[unit])
+}
+
+const wait = Command.make(
+  "wait",
+  {
+    timeout: Flag.String("timeout").pipe(
+      Flag.withDescription("Give up after this long: 90s, 30m, 2h (exit 3)"),
+      Flag.withDefault("30m"),
+      Flag.filterMap(millisOf, (text) => `write the timeout as 90s, 30m or 2h, not ${text}`)
+    )
+  },
+  Effect.fnUntraced(function*({ timeout }) {
+    const { client, change } = yield* inSession
+    const { events } = yield* client.session.wait({ payload: { change, timeout } }).pipe(
+      Effect.catchTag("SessionEnded", sessionEnded),
+      Effect.mapError((error) => error._tag === "ChangeMoved" || error._tag === "SessionOver" ? error : unreachable(error))
+    )
+    if (events.length === 0) return yield* exitWith(new WaitTimedOut(), "wait timed out")
+    for (const event of events) yield* Console.log(yield* Schema.encodeEffect(SessionEventJson)(event).pipe(Effect.orDie))
+  }, inWorktree, reportFailures)
+).pipe(Command.withDescription("Block until the reviewer sends something, print it as JSON lines (exit 3 timeout, 4 ended)"))
+
+const reply = Command.make(
+  "reply",
+  {
+    comment: Argument.String("comment").pipe(Argument.withDescription("The comment's id, from the event")),
+    text: Argument.String("text").pipe(Argument.withDescription("Your reply")),
+    commit: Flag.String("commit").pipe(Flag.withDescription("The commit that fixes it: marks it Addressed"), Flag.optional),
+    question: Flag.Boolean("question").pipe(
+      Flag.withDescription("Ask the reviewer; their answer comes back through wait"),
+      Flag.withDefault(false)
+    )
+  },
+  Effect.fnUntraced(function*({ comment, text, commit, question }) {
+    if (Option.isSome(commit) && question) {
+      return yield* new ReplyKindsClash()
+    }
+    const git = yield* Git
+    const kind: AgentReply = Option.isSome(commit)
+      ? { _tag: "Fix", commit: yield* git.commit(commit.value) }
+      : question
+      ? { _tag: "Question" }
+      : { _tag: "Note" }
+    const { client, change } = yield* inSession
+    yield* client.session.reply({
+      params: { comment: CommentId.make(comment) },
+      payload: { change, id: ReplyId.make(crypto.randomUUID()), body: text, reply: kind }
+    }).pipe(
+      Effect.catchTag("SessionEnded", sessionEnded),
+      Effect.catchTag(["CommentNotFound", "CommentResolved"], () =>
+        exitWith(new CommentClosed(), `no open comment ${comment} (unknown or resolved)`)),
+      Effect.mapError((error) => error._tag === "ChangeMoved" || error._tag === "SessionOver" || error._tag === "CommentClosed" ? error : unreachable(error))
+    )
+  }, inWorktree, reportFailures)
+).pipe(Command.withDescription("Reply under a comment: --commit <sha> addressed it, --question asks (exit 5 unknown or resolved)"))
+
+const status = Command.make(
+  "status",
+  {},
+  Effect.fnUntraced(function*() {
+    const { client } = yield* inSession
+    const current = yield* client.session.status().pipe(Effect.mapError(unreachable))
+    yield* Console.log(yield* Schema.encodeEffect(Schema.fromJsonString(SessionStatus))(current).pipe(Effect.orDie))
+  }, inWorktree, reportFailures)
+).pipe(Command.withDescription("Print the session, head and comment counts as JSON"))
+
+const close = Command.make(
+  "close",
+  {},
+  Effect.fnUntraced(function*() {
+    const { client, change } = yield* inSession
+    yield* client.session.close({ payload: { change, id: EventId.make(crypto.randomUUID()), by: "agent" } }).pipe(
+      Effect.mapError((error) => error._tag === "ChangeMoved" ? error : unreachable(error))
+    )
+    yield* Console.log("session closed")
+  }, inWorktree, reportFailures)
+).pipe(Command.withDescription("End the session; the review stays as a normal local review"))
 
 const stop = Command.make(
   "stop",
@@ -145,7 +297,7 @@ const serve = Command.make(
 
 Command.make("stackdiff").pipe(
   Command.withDescription("Review a branch's diff as a stack of chunks"),
-  Command.withSubcommands([open, stop, serve]),
+  Command.withSubcommands([open, wait, reply, status, close, stop, serve]),
   Command.run({ version: packageJson.version }),
   Effect.provide(Layer.merge(BunServices.layer, oneLineErrors)),
   BunRuntime.runMain

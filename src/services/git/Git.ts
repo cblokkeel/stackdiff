@@ -42,6 +42,7 @@ export class Git extends Context.Service<Git, {
   readonly branch: Effect.Effect<string | null, GitError>
   readonly defaultBase: Effect.Effect<string, GitError | NoBaseBranch>
   readonly mergeBase: (ref: string) => Effect.Effect<CommitSha, GitError>
+  readonly commit: (ref: string) => Effect.Effect<CommitSha, GitError>
   readonly diff: (range: DiffRange) => Effect.Effect<Diff, GitError>
   readonly worktreeRoot: Effect.Effect<string, GitError>
   readonly commonDir: Effect.Effect<string, GitError>
@@ -104,6 +105,7 @@ export class Git extends Context.Service<Git, {
             Effect.catchTag("GitCommandFailed", () => localDefaultBase)
           ),
           mergeBase: (ref) => sha(["merge-base", ref, "HEAD"]),
+          commit: (ref) => sha(["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]),
           diff: (range) =>
             run([
               "diff",
@@ -128,6 +130,7 @@ export class Git extends Context.Service<Git, {
       branch: Ref.get(repo).pipe(Effect.map((current) => current.branch)),
       defaultBase: Effect.succeed("main"),
       mergeBase: () => Ref.get(repo).pipe(Effect.map((current) => current.mergeBase)),
+      commit: (ref) => Effect.succeed(CommitSha.make(ref)),
       diff: (range) =>
         Ref.get(repo).pipe(
           Effect.flatMap((current) => {

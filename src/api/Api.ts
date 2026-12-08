@@ -73,6 +73,9 @@ export type WriteAgentReply = typeof WriteAgentReply.Type
 export const WriteToAgent = Schema.Struct({ change: ChangeAt, id: EventId })
 export type WriteToAgent = typeof WriteToAgent.Type
 
+export const CloseSession = Schema.Struct({ change: ChangeAt, id: EventId, by: Schema.Literals(["agent", "reviewer"]) })
+export type CloseSession = typeof CloseSession.Type
+
 export const CommentCounts = Schema.Struct({ open: Schema.Int, sent: Schema.Int, addressed: Schema.Int })
 
 export const SessionStatus = Schema.Struct({ session: Schema.NullOr(SessionView), head: CommitSha, comments: CommentCounts })
@@ -132,7 +135,7 @@ class SessionGroup extends HttpApiGroup.make("session")
       error: [ChangeMoved, SessionEnded, CommentNotFound, CommentResolved]
     }),
     HttpApiEndpoint.get("status", "/session/status", { success: SessionStatus }),
-    HttpApiEndpoint.post("close", "/session/close", { payload: WriteToAgent, error: ChangeMoved })
+    HttpApiEndpoint.post("close", "/session/close", { payload: CloseSession, error: ChangeMoved })
   )
 {}
 

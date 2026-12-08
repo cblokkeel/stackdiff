@@ -144,10 +144,16 @@ export const ensureServer = Effect.fnUntraced(function*(requestedBase: Option.Op
   return yield* waitUntilServing(files, wanted)
 })
 
+const liveServer = Effect.fnUntraced(function*(files: ServerFiles) {
+  const { running, health } = yield* inspect(files)
+  return Option.isSome(health) ? running : Option.none<ServerInfo>()
+})
+
+export const runningServer = Effect.flatMap(serverFiles, liveServer)
+
 export const stopServer = Effect.gen(function*() {
   const files = yield* serverFiles
-  const { running, health } = yield* inspect(files)
-  const live = Option.isSome(health) ? running : Option.none<ServerInfo>()
+  const live = yield* liveServer(files)
   if (Option.isSome(live)) yield* terminate(live.value.pid)
   yield* removeInfo(files)
   return live

@@ -768,13 +768,27 @@ describe("Agent sessions over the api (section 11)", () => {
         const { session } = yield* opened()
         const waiting = yield* Effect.forkChild(waitFor())
         yield* statusIs("Waiting")
-        const close = { change: changeAt(written.head), id: EventId.make("e-close") }
+        const close = { change: changeAt(written.head), id: EventId.make("e-close"), by: "reviewer" as const }
         yield* api.session.close({ payload: close })
         yield* api.session.close({ payload: close })
         const { events } = yield* Fiber.join(waiting)
 
         assert.deepStrictEqual([events, (yield* Effect.flip(waitFor()))._tag], [
           [{ type: "closed", id: EventId.make("e-close"), session }],
+          "SessionEnded"
+        ])
+      })
+    ))
+
+  it.effect("the agent's own close ends the session with nothing left to hear", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        yield* opened()
+        yield* api.session.close({ payload: { change: changeAt(written.head), id: EventId.make("e-close"), by: "agent" } })
+
+        assert.deepStrictEqual([(yield* latestView).session?.status, (yield* Effect.flip(waitFor()))._tag], [
+          { _tag: "Ended" },
           "SessionEnded"
         ])
       })
