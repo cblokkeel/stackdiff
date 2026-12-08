@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll } from "vitest"
@@ -105,5 +105,34 @@ describe("Git", () => {
 
       assert.strictEqual(error._tag, "NoBaseBranch")
     }).pipe(Effect.provide(Git.layerAt(directory)))
+  })
+
+  it.effect("finds the worktree root from a subdirectory", () => {
+    const directory = repoWithFeatureBranch()
+    const subdirectory = join(directory, "nested")
+    mkdirSync(subdirectory)
+    return Effect.gen(function*() {
+      const git = yield* Git
+
+      assert.strictEqual(yield* git.worktreeRoot, realpathSync(directory))
+    }).pipe(Effect.provide(Git.layerAt(subdirectory)))
+  })
+
+  it.effect("shares the common dir between a repo and its linked worktree", () => {
+    const directory = repoWithFeatureBranch()
+    const linked = join(tempDirectory(), "linked")
+    git(directory, "worktree", "add", "-q", linked, "main")
+    const paths = (at: string) =>
+      Effect.flatMap(Git, (git) => Effect.all([git.worktreeRoot, git.commonDir])).pipe(
+        Effect.provide(Git.layerAt(at))
+      )
+    const commonDir = join(realpathSync(directory), ".git")
+    return Effect.gen(function*() {
+      const [mainRoot, mainCommonDir] = yield* paths(directory)
+      const [linkedRoot, linkedCommonDir] = yield* paths(linked)
+
+      assert.deepStrictEqual([mainRoot, linkedRoot], [realpathSync(directory), realpathSync(linked)])
+      assert.deepStrictEqual([mainCommonDir, linkedCommonDir], [commonDir, commonDir])
+    })
   })
 })

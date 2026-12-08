@@ -34,6 +34,8 @@ export class Git extends Context.Service<Git, {
   readonly defaultBase: Effect.Effect<string, GitError | NoBaseBranch>
   readonly mergeBase: (ref: string) => Effect.Effect<CommitSha, GitError>
   readonly diff: (base: CommitSha, head: CommitSha) => Effect.Effect<Diff, GitError>
+  readonly worktreeRoot: Effect.Effect<string, GitError>
+  readonly commonDir: Effect.Effect<string, GitError>
 }>()("stackdiff/services/Git") {
   static readonly layerAt = (directory: string) =>
     Layer.effect(
@@ -70,6 +72,8 @@ export class Git extends Context.Service<Git, {
 
         const sha = (args: ReadonlyArray<string>) => run(args).pipe(Effect.map((out) => CommitSha.make(out.trim())))
 
+        const line = (args: ReadonlyArray<string>) => run(args).pipe(Effect.map((out) => out.trim()))
+
         const refExists = (ref: string) =>
           run(["rev-parse", "--verify", "--quiet", ref]).pipe(
             Effect.as(true),
@@ -92,7 +96,9 @@ export class Git extends Context.Service<Git, {
           ),
           mergeBase: (ref) => sha(["merge-base", ref, "HEAD"]),
           diff: (base, head) =>
-            run(["diff", "--no-color", "--no-ext-diff", "--find-renames", base, head]).pipe(Effect.map(parseDiff))
+            run(["diff", "--no-color", "--no-ext-diff", "--find-renames", base, head]).pipe(Effect.map(parseDiff)),
+          worktreeRoot: line(["rev-parse", "--show-toplevel"]),
+          commonDir: line(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         })
       })
     ).pipe(Layer.provide(BunServices.layer))
@@ -103,6 +109,8 @@ export class Git extends Context.Service<Git, {
       branch: Ref.get(repo).pipe(Effect.map((current) => current.branch)),
       defaultBase: Effect.succeed("main"),
       mergeBase: () => Ref.get(repo).pipe(Effect.map((current) => current.mergeBase)),
-      diff: () => Ref.get(repo).pipe(Effect.map((current) => current.diff))
+      diff: () => Ref.get(repo).pipe(Effect.map((current) => current.diff)),
+      worktreeRoot: Effect.succeed("/repo"),
+      commonDir: Effect.succeed("/repo/.git")
     })
 }
