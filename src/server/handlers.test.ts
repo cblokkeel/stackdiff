@@ -628,7 +628,8 @@ describe("Agent sessions over the api (section 11)", () => {
             side: "new",
             lines: { start: 2, end: 3 },
             body: "VersionConflict should carry frameId",
-            code: ["if (stale) {", "  throw new VersionConflict()"]
+            code: ["if (stale) {", "  throw new VersionConflict()"],
+            replies: []
           }]
         }])
         assert.deepStrictEqual([view.comments[0]?.state._tag, view.session?.status, view.review._tag], [
@@ -695,7 +696,10 @@ describe("Agent sessions over the api (section 11)", () => {
           [addressed.comments[0]?.state._tag, addressed.comments[0]?.replies[0]?.author, reopened.comments[0]?.state._tag, reopened.unsent],
           ["Addressed", { _tag: "Agent", name: "Claude Code", reply: { _tag: "Fix", commit: fix } }, "Open", 1]
         )
-        assert.deepStrictEqual(events.map((event) => event.type === "review_comments" ? event.comments.map((c) => c.id) : []), [[commentId]])
+        assert.deepStrictEqual(
+          events.map((event) => event.type === "review_comments" ? event.comments.map((c) => [c.id, c.replies]) : []),
+          [[[commentId, [{ from: "agent", body: "Added frameId" }, { from: "you", body: "Still missing in the retry log" }]]]]
+        )
       })
     ))
 

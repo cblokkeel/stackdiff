@@ -3,6 +3,8 @@ import { type CommentView, placeOf, Side } from "./comments"
 import { ChunkId, CommentId, CommitSha, EventId, FilePath, SessionId } from "./ids"
 import { LineSpan } from "./plan"
 
+export const EventReply = Schema.Struct({ from: Schema.Literals(["you", "agent"]), body: Schema.String })
+
 export const EventComment = Schema.Struct({
   id: CommentId,
   chunk: ChunkId,
@@ -10,7 +12,8 @@ export const EventComment = Schema.Struct({
   side: Side,
   lines: LineSpan,
   body: Schema.String,
-  code: Schema.Array(Schema.String)
+  code: Schema.Array(Schema.String),
+  replies: Schema.Array(EventReply)
 })
 export type EventComment = typeof EventComment.Type
 
@@ -98,7 +101,8 @@ export const eventComment = (comment: CommentView, code: ReadonlyArray<string> |
     side,
     lines: { start, end },
     body: comment.body,
-    code: code ?? comment.lines
+    code: code ?? comment.lines,
+    replies: comment.replies.map((reply) => ({ from: reply.author._tag === "You" ? "you" : "agent", body: reply.body }))
   }
 }
 

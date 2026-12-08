@@ -133,7 +133,8 @@ describe("the agent loop (section 11)", () => {
         side: "new",
         lines: "1",
         body: "Say it louder",
-        code: ["export const hello = \"hello\""]
+        code: ["export const hello = \"hello\""],
+        replies: []
       }]
     }])
 

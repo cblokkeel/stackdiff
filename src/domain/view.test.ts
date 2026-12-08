@@ -137,9 +137,9 @@ describe("changeView", () => {
         events: [{ _tag: "Send", id: SendId.make("s1"), head: CommitSha.make("bbb"), content: input.content, summary: null }]
       },
       places: new Map([
-        [CommentId.make("c1"), placed(commitChunk!.id)],
-        [CommentId.make("c2"), null],
-        [CommentId.make("c3"), placed(commitChunk!.id)]
+        [CommentId.make("c1"), { exact: placed(commitChunk!.id), near: placed(commitChunk!.id) }],
+        [CommentId.make("c2"), { exact: null, near: null }],
+        [CommentId.make("c3"), { exact: placed(commitChunk!.id), near: placed(commitChunk!.id) }]
       ])
     })
 

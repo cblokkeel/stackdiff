@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { type FileDiff, lineCounts } from "./diff"
-import { commentState, CommentView, isOpen, needsSend, openCommentsIn, type Place, shownIn } from "./comments"
+import { commentState, CommentView, isOpen, needsSend, openCommentsIn, type Placement, shownIn } from "./comments"
 import { ChunkId, type CommentId, CommitSha, ContentHash, FilePath } from "./ids"
 import {
   ChunkReview,
@@ -77,7 +77,7 @@ export const changeView = (input: {
   readonly content: ContentHash
   readonly facts: ReviewFacts
   readonly interdiffs: ReadonlyMap<ChunkId, Counts | null>
-  readonly places: ReadonlyMap<CommentId, Place | null>
+  readonly places: ReadonlyMap<CommentId, Placement>
   readonly presence: Presence
   readonly settings: DiffSettings
 }): ChangeView => {
@@ -98,7 +98,8 @@ export const changeView = (input: {
   const outdated = new Set(facts.outdated)
   const threads = facts.comments.map((comment): CommentView => {
     const thread = {
-      place: input.places.get(comment.id) ?? null,
+      place: input.places.get(comment.id)?.exact ?? null,
+      near: input.places.get(comment.id)?.near ?? null,
       outdated: outdated.has(comment.id),
       resolved: resolved.has(comment.id),
       replies: facts.replies.filter((reply) => reply.comment === comment.id),
@@ -142,6 +143,9 @@ export const landing = (view: ChangeView): Landing | undefined => {
 
 export const fromRemovedChunks = (view: ChangeView): ReadonlyArray<CommentView> =>
   view.comments.filter((comment) => !view.chunks.some((chunk) => chunk.id === shownIn(comment)))
+
+export const listeningAgent = (view: ChangeView) =>
+  view.session !== null && view.session.status._tag !== "Ended" ? view.session.agent : null
 
 export const changeAt = (view: ChangeView) => ({ branch: view.branch, base: view.base.ref, head: view.head })
 

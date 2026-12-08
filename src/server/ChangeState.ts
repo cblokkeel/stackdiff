@@ -22,7 +22,7 @@ import {
   type WriteToAgent,
   type WriteUnmark
 } from "../api/Api"
-import { type Comment, type CommentView, linesIn, type Place, placeComment, placeOf, type Side } from "../domain/comments"
+import { type Comment, type CommentView, linesIn, type Placement, placeComment, placeOf, type Side } from "../domain/comments"
 import { type Diff, type FileDiff, lineCounts, pathsOf } from "../domain/diff"
 import { type CommentId, type CommitSha, type ContentHash, EventId, SessionId } from "../domain/ids"
 import { type Change, type ChangeAt, changedSinceReview, type DiffSettings, sameChange } from "../domain/review"
@@ -165,7 +165,7 @@ export class ChangeState extends Context.Service<ChangeState, {
                 )
               ))).flat()
           )
-          return new Map(comments.flatMap((comment): ReadonlyArray<readonly [CommentId, Place | null]> => {
+          return new Map(comments.flatMap((comment): ReadonlyArray<readonly [CommentId, Placement]> => {
             if (!moving.includes(comment)) return [[comment.id, placeComment(comment, undefined, stack.chunks)]]
             const diff = moves.get(moveKey(comment))
             return diff === undefined ? [] : [[comment.id, placeComment(comment, diff, stack.chunks)]]
@@ -173,7 +173,10 @@ export class ChangeState extends Context.Service<ChangeState, {
         })
 
         const lastPlaces = (view: ChangeView | null) =>
-          (view?.comments ?? []).map((comment) => [comment.id, placeOf(comment.state)] as const)
+          (view?.comments ?? []).map((comment) => {
+            const place = placeOf(comment.state)
+            return [comment.id, { exact: place, near: place }] as const
+          })
 
         const listeners = yield* Ref.make<ReadonlyMap<SessionId, Listeners>>(new Map())
 
@@ -198,7 +201,7 @@ export class ChangeState extends Context.Service<ChangeState, {
           )
           const placed = yield* placeComments(snapshot, facts.comments)
           const goneNow = facts.comments
-            .filter((comment) => placed.get(comment.id) === null && !facts.outdated.includes(comment.id))
+            .filter((comment) => placed.get(comment.id)?.exact === null && !facts.outdated.includes(comment.id))
             .map((comment) => comment.id)
           yield* store.outdate(goneNow, position.head)
           const { session } = facts

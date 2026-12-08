@@ -121,12 +121,23 @@ describe("placeComment", () => {
   const place = (start: number, end: number): Place => ({ chunk: chunk.id, path, range: { side: "new", start, end } })
 
   it("places a comment where its lines are now, in the chunk that holds them", () => {
-    const twoAbove = { files: [modified(hunk(1, 1, ["+x", " y"]))] }
-    assert.deepStrictEqual(placeComment(comment, twoAbove, [chunk]), place(48, 50))
+    const oneAbove = { files: [modified(hunk(1, 1, ["+x", " y"]))] }
+    assert.deepStrictEqual(placeComment(comment, oneAbove, [chunk]), { exact: place(48, 50), near: place(48, 50) })
   })
 
   it("gives no place when the lines left every chunk's hunks", () => {
-    assert.deepStrictEqual(placeComment({ ...comment, range: { side: "new", start: 20, end: 21 } }, undefined, [chunk]), null)
+    assert.deepStrictEqual(
+      placeComment({ ...comment, range: { side: "new", start: 20, end: 21 } }, undefined, [chunk]),
+      { exact: null, near: null }
+    )
+  })
+
+  it("when a commit replaced its lines, has no exact place but sits at the lines that replaced them", () => {
+    const fixed = { ...chunk, files: [modified(hunk(48, 48, [" a", "+b2", " e"]))] }
+    const fix = { files: [modified(hunk(48, 48, [" a", "-b", "-c", "-d", "+b2", " e"]))] }
+    const written = { ...comment, range: { side: "new" as const, start: 49, end: 51 } }
+
+    assert.deepStrictEqual(placeComment(written, fix, [fixed]), { exact: null, near: place(49, 49) })
   })
 })
 
@@ -134,6 +145,7 @@ describe("commentState (section 03, S-37–S-40, R15)", () => {
   const comment = CommentId.make("c1")
   const place: Place = { chunk: ChunkId.make("file:a.ts"), path, range: { side: "new", start: 1, end: 2 } }
   const fix = CommitSha.make("b7d1e00")
+  const replaced = { place: null, near: { ...place, range: { side: "new" as const, start: 2, end: 2 } }, outdated: true }
   const you: Reply["author"] = { _tag: "You" }
   const agent = (reply: AgentReply): Reply["author"] => ({ _tag: "Agent", name: "Claude Code", reply })
   const reply = (author: Reply["author"], index: number): Reply => ({
@@ -146,9 +158,10 @@ describe("commentState (section 03, S-37–S-40, R15)", () => {
   const thread = (
     authors: ReadonlyArray<Reply["author"]>,
     handed: ReadonlyArray<readonly [after: number, toAgent: boolean]> = [],
-    facts: Partial<Pick<Thread, "place" | "outdated" | "resolved">> = {}
+    facts: Partial<Pick<Thread, "place" | "near" | "outdated" | "resolved">> = {}
   ): Thread => ({
     place,
+    near: place,
     outdated: false,
     resolved: false,
     replies: authors.map(reply),
@@ -164,13 +177,14 @@ describe("commentState (section 03, S-37–S-40, R15)", () => {
     ["sent with no session: still Open, not unsent", thread([], [[0, false]]), { _tag: "Open", place }, false],
     ["your reply after a send with no session: unsent again", thread([you], [[0, false]]), { _tag: "Open", place }, true],
     ["handed to the agent (S-37)", thread([], [[0, true]]), { _tag: "Sent", place }, false],
-    ["handed, then its lines changed: stays Sent, without a line", thread([], [[0, true]], { outdated: true }), { _tag: "Sent", place: null }, false],
+    ["handed, then its lines changed: stays Sent, at the lines that replaced them", thread([], [[0, true]], replaced), { _tag: "Sent", place: replaced.near }, false],
+    ["handed, then its file went: stays Sent, without a line", thread([], [[0, true]], { place: null, near: null, outdated: true }), { _tag: "Sent", place: null }, false],
     ["agent replied with a fix commit (S-39)", thread([agent({ _tag: "Fix", commit: fix })], [[0, true]]), { _tag: "Addressed", place, commit: fix }, false],
-    ["addressed by a fix that changed its lines", thread([agent({ _tag: "Fix", commit: fix })], [[0, true]], { outdated: true }), { _tag: "Addressed", place: null, commit: fix }, false],
+    ["addressed by a fix that replaced its lines: sits at the fix (stNQwzWqEa)", thread([agent({ _tag: "Fix", commit: fix })], [[0, true]], replaced), { _tag: "Addressed", place: replaced.near, commit: fix }, false],
     ["agent asked (S-40)", thread([agent({ _tag: "Question" })], [[0, true]]), { _tag: "Asked", place }, false],
     ["agent replied without a commit: stays Open with its reasoning (S-40)", thread([agent({ _tag: "Note" })], [[0, true]]), { _tag: "Open", place }, false],
     ["you reply on an Addressed thread: Open, goes with the next send", thread([agent({ _tag: "Fix", commit: fix }), you], [[0, true]]), { _tag: "Open", place }, true],
-    ["reopened after the fix changed its lines: Open without a line", thread([agent({ _tag: "Fix", commit: fix }), you], [[0, true]], { outdated: true }), { _tag: "Open", place: null }, true],
+    ["reopened after the fix replaced its lines: Open at the fix", thread([agent({ _tag: "Fix", commit: fix }), you], [[0, true]], replaced), { _tag: "Open", place: replaced.near }, true],
     ["you answered the agent's question: the answer went out at once", thread([agent({ _tag: "Question" }), you], [[0, true], [2, true]]), { _tag: "Sent", place }, false],
     ["you reply on a Sent thread: Open, goes with the next send (R06)", thread([you], [[0, true]]), { _tag: "Open", place }, true],
     ["reopened then sent again", thread([agent({ _tag: "Fix", commit: fix }), you], [[0, true], [2, true]]), { _tag: "Sent", place }, false],

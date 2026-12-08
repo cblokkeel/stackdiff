@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
-import { ChunkId, CommentId, CommitSha, EventId, FilePath, SessionId } from "./ids"
+import { ChunkId, CommentId, CommitSha, EventId, FilePath, ReplyId, SessionId } from "./ids"
 import {
   agentStatus,
   commentCounts,
@@ -107,9 +107,22 @@ describe("events on the wire", () => {
         side: "new",
         lines: "55-57",
         body: "VersionConflict should carry frameId",
-        code: ["x", "y", "z"]
+        code: ["x", "y", "z"],
+        replies: []
       }]
     })
+  })
+
+  it("carries the thread's replies, so a reopened comment says what changed", () => {
+    const replied = eventComment({
+      ...comment,
+      replies: [
+        { id: ReplyId.make("r1"), comment: comment.id, author: { _tag: "Agent", name: "Claude Code", reply: { _tag: "Note" } }, body: "It can't throw", createdAt: 1 },
+        { id: ReplyId.make("r2"), comment: comment.id, author: { _tag: "You" }, body: "It can, on an empty batch", createdAt: 2 }
+      ]
+    }, null)
+
+    assert.deepStrictEqual(replied.replies, [{ from: "agent", body: "It can't throw" }, { from: "you", body: "It can, on an empty batch" }])
   })
 
   it("falls back to the written range and lines when the comment has no place now", () => {

@@ -113,8 +113,9 @@ interface Owned {
 export const ownerOf = (chunks: ReadonlyArray<Owned>, anchor: Anchor): ChunkId | undefined =>
   chunks.find((chunk) => linesIn(chunk.files, anchor) !== null)?.id
 
-export const lineMover = (hunks: ReadonlyArray<Hunk>) => {
-  const inHunks = new Map<number, number | null>()
+const walk = (hunks: ReadonlyArray<Hunk>) => {
+  const kept = new Map<number, number>()
+  const deletedAt = new Map<number, number>()
   const shifts: Array<{ readonly from: number; readonly by: number }> = []
   for (const hunk of hunks) {
     let before = hunk.oldLines === 0 ? hunk.oldStart + 1 : hunk.oldStart
@@ -124,21 +125,30 @@ export const lineMover = (hunks: ReadonlyArray<Hunk>) => {
         after++
         continue
       }
-      inHunks.set(before, line.kind === "del" ? null : after)
+      if (line.kind === "del") deletedAt.set(before, after)
+      else kept.set(before, after++)
       before++
-      if (line.kind === "context") after++
     }
     shifts.push({ from: before, by: after - before })
   }
-  return (line: number): number | null => {
-    const moved = inHunks.get(line)
-    if (moved !== undefined) return moved
-    return line + (shifts.findLast((shift) => shift.from <= line)?.by ?? 0)
-  }
+  const shifted = (line: number) => line + (shifts.findLast((shift) => shift.from <= line)?.by ?? 0)
+  return { kept, deletedAt, shifted }
 }
 
+export const lineMover = (hunks: ReadonlyArray<Hunk>) => {
+  const { kept, deletedAt, shifted } = walk(hunks)
+  return (line: number): number | null => deletedAt.has(line) ? null : kept.get(line) ?? shifted(line)
+}
+
+const nearLineMover = (hunks: ReadonlyArray<Hunk>) => {
+  const { kept, deletedAt, shifted } = walk(hunks)
+  return (line: number): number => kept.get(line) ?? deletedAt.get(line) ?? shifted(line)
+}
+
+const fileAt = (anchor: Anchor, diff: Diff) => diff.files.find((candidate) => pathOnSide(candidate, "old") === anchor.path)
+
 export const relocate = (anchor: Anchor, diff: Diff): Anchor | null => {
-  const file = diff.files.find((candidate) => pathOnSide(candidate, "old") === anchor.path)
+  const file = fileAt(anchor, diff)
   if (file === undefined) return anchor
   if (file._tag === "Deleted") return null
   const move = lineMover(file.hunks)
@@ -150,20 +160,40 @@ export const relocate = (anchor: Anchor, diff: Diff): Anchor | null => {
   return { path: file.path, range: { ...anchor.range, start: first, end: last } }
 }
 
+export const relocateNear = (anchor: Anchor, diff: Diff): Anchor | null => {
+  const file = fileAt(anchor, diff)
+  if (file === undefined) return anchor
+  if (file._tag === "Deleted") return null
+  const move = nearLineMover(file.hunks)
+  const start = move(anchor.range.start)
+  return { path: file.path, range: { ...anchor.range, start, end: Math.max(start, move(anchor.range.end)) } }
+}
+
+export interface Placement {
+  readonly exact: Place | null
+  readonly near: Place | null
+}
+
 export const placeComment = (
   comment: Comment,
   moves: Diff | undefined,
   chunks: ReadonlyArray<Owned>
-): Place | null => {
+): Placement => {
   const written = { path: comment.path, range: comment.range }
-  const anchor = moves === undefined ? written : relocate(written, moves)
-  if (anchor === null) return null
-  const chunk = ownerOf(chunks, anchor)
-  return chunk === undefined ? null : { chunk, ...anchor }
+  const inChunk = (anchor: Anchor | null): Place | null => {
+    const chunk = anchor === null ? undefined : ownerOf(chunks, anchor)
+    return anchor === null || chunk === undefined ? null : { chunk, ...anchor }
+  }
+  if (moves === undefined) {
+    const place = inChunk(written)
+    return { exact: place, near: place }
+  }
+  return { exact: inChunk(relocate(written, moves)), near: inChunk(relocateNear(written, moves)) }
 }
 
 export interface Thread {
   readonly place: Place | null
+  readonly near: Place | null
   readonly outdated: boolean
   readonly resolved: boolean
   readonly replies: ReadonlyArray<Reply>
@@ -199,7 +229,7 @@ const conversationState = (move: Move | undefined, place: Place | null): Comment
 export const commentState = (thread: Thread): CommentState => {
   const live = thread.outdated ? null : thread.place
   if (thread.resolved) return { _tag: "Resolved", place: live }
-  if (withAgent(thread)) return conversationState(lastMove(thread), live)
+  if (withAgent(thread)) return conversationState(lastMove(thread), thread.place ?? thread.near)
   return live === null ? { _tag: "Outdated" } : { _tag: "Open", place: live }
 }
 
