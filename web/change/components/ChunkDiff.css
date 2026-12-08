@@ -11,11 +11,11 @@
   --diffs-line-height: var(--leading-code);
   --diffs-addition-color-override: var(--color-add);
   --diffs-deletion-color-override: var(--color-del);
-  --diffs-bg-addition-override: color-mix(in srgb, var(--color-add) 20%, var(--color-ground));
-  --diffs-bg-addition-number-override: color-mix(in srgb, var(--color-add) 20%, var(--color-ground));
+  --diffs-bg-addition-override: var(--color-add);
+  --diffs-bg-addition-number-override: var(--color-add);
   --diffs-bg-addition-emphasis-override: color-mix(in srgb, var(--color-add) 34%, var(--color-ground));
-  --diffs-bg-deletion-override: color-mix(in srgb, var(--color-del) 20%, var(--color-ground));
-  --diffs-bg-deletion-number-override: color-mix(in srgb, var(--color-del) 20%, var(--color-ground));
+  --diffs-bg-deletion-override: var(--color-del);
+  --diffs-bg-deletion-number-override: var(--color-del);
   --diffs-bg-deletion-emphasis-override: color-mix(in srgb, var(--color-del) 34%, var(--color-ground));
   --diffs-header-font-family: var(--font-mono);
   --diffs-bg-context-override: var(--color-ground);

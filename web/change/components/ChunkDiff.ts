@@ -10,8 +10,7 @@ import { ChunkFiles } from "../queries/ChunkFiles"
 import { ApiClient } from "../services/ApiClient"
 import "./ChunkDiff.css"
 import { toPatch } from "./patch"
-
-const onOurGround = ":host { --diffs-dark-bg: var(--color-ground); }"
+import { syntaxTheme } from "./syntaxTheme"
 
 const RenderDiff = Mount.make(
   "RenderDiff",
@@ -21,13 +20,12 @@ const RenderDiff = Mount.make(
       const view = yield* Effect.acquireRelease(
         Effect.sync(() =>
           new DiffView({
-            theme: "pierre-dark",
+            theme: syntaxTheme,
             themeType: "dark",
             diffStyle: "unified",
             diffIndicators: "classic",
             hunkSeparators: "metadata",
-            disableFileHeader: true,
-            unsafeCSS: onOurGround
+            disableFileHeader: true
           })
         ),
         (view) => Effect.sync(() => view.cleanUp())
