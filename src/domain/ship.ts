@@ -399,3 +399,8 @@ export const pickTool = (setting: StackToolSetting, signals: ToolSignals): Tool 
   if (signals.graphiteRepo) return "graphite"
   return signals.ghStackInstalled && signals.ghStackRepo ? "gh-stack" : "git"
 }
+
+export class PrActionFailed extends Schema.TaggedError<PrActionFailed>()("PrActionFailed", {
+  action: Schema.Literals(["open", "push", "retarget", "status"]),
+  reason: Schema.String
+}, { httpApiStatus: 502 }) {}

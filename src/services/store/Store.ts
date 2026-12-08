@@ -7,6 +7,7 @@ import { type ChunkId, CommentId, type CommitSha, type EventId, SessionId } from
 import { PlanFact, PlanJson } from "../../domain/plan"
 import { type Change, defaultDiffSettings, DiffSettings, Mark, ReviewEvent, type ReviewFacts } from "../../domain/review"
 import { type SessionEvent, SessionEventJson } from "../../domain/session"
+import { StackToolSetting } from "../../domain/ship"
 import { Git } from "../git/Git"
 
 const migrations = SqliteMigrator.layer({
@@ -135,6 +136,8 @@ const changeRow = (change: Change) => ({ branch: change.branch ?? "", base: chan
 
 const DiffSettingsJson = Schema.fromJsonString(DiffSettings)
 
+const StackToolSettingJson = Schema.fromJsonString(StackToolSetting)
+
 const CommentRow = Schema.Struct({
   ...Comment.fields,
   range: Schema.fromJsonString(LineRange),
@@ -198,6 +201,8 @@ export class Store extends Context.Service<Store, {
   readonly savePlan: (change: Change, plan: PlanFact) => Effect.Effect<void>
   readonly diffSettings: Effect.Effect<DiffSettings>
   readonly setDiffSettings: (settings: DiffSettings) => Effect.Effect<void>
+  readonly stackTool: Effect.Effect<StackToolSetting>
+  readonly setStackTool: (setting: StackToolSetting) => Effect.Effect<void>
 }>()("stackdiff/services/Store") {
   private static readonly make = Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
@@ -308,6 +313,18 @@ export class Store extends Context.Service<Store, {
       Result: Schema.Struct({ value: DiffSettingsJson }),
       execute: () => sql`SELECT value FROM settings WHERE name = 'diff'`
     })
+
+    const findStackTool = SqlSchema.findOneOption({
+      Request: Schema.Void,
+      Result: Schema.Struct({ value: StackToolSettingJson }),
+      execute: () => sql`SELECT value FROM settings WHERE name = 'stack-tool'`
+    })
+
+    const saveSetting = (name: string, value: string) =>
+      sql`
+        INSERT INTO settings ${sql.insert({ name, value })}
+        ON CONFLICT (name) DO UPDATE SET value = excluded.value
+      `.pipe(Effect.asVoid)
 
     const insertEvent = (change: Change, event: ReviewEvent) =>
       sql`
@@ -463,13 +480,16 @@ export class Store extends Context.Service<Store, {
       ),
       setDiffSettings: (settings) =>
         Schema.encodeEffect(DiffSettingsJson)(settings).pipe(
-          Effect.flatMap((value) =>
-            sql`
-              INSERT INTO settings ${sql.insert({ name: "diff", value })}
-              ON CONFLICT (name) DO UPDATE SET value = excluded.value
-            `
-          ),
-          Effect.asVoid,
+          Effect.flatMap((value) => saveSetting("diff", value)),
+          Effect.orDie
+        ),
+      stackTool: findStackTool(undefined).pipe(
+        Effect.map(Option.match({ onNone: () => "detect" as const, onSome: (row) => row.value })),
+        Effect.orDie
+      ),
+      setStackTool: (setting) =>
+        Schema.encodeEffect(StackToolSettingJson)(setting).pipe(
+          Effect.flatMap((value) => saveSetting("stack-tool", value)),
           Effect.orDie
         )
     })

@@ -1,8 +1,8 @@
 import { BunServices } from "@effect/platform-bun"
-import { Context, Effect, Layer, Ref, Schema, Stream } from "effect"
+import { Context, Effect, FileSystem, Layer, Ref, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { type Diff, pathsOf } from "../../domain/diff"
-import { CommitSha, type FilePath } from "../../domain/ids"
+import { CommitSha, FilePath } from "../../domain/ids"
 import type { DiffSettings } from "../../domain/review"
 import { parseDiff } from "./parseDiff"
 
@@ -25,7 +25,36 @@ export class NotABranchCommit extends Schema.TaggedError<NotABranchCommit>()("No
   base: Schema.String
 }) {}
 
+export class MergeConflict extends Schema.TaggedError<MergeConflict>()("MergeConflict", {
+  paths: Schema.Array(FilePath)
+}) {}
+
 export type GitError = NotAGitRepository | GitCommandFailed
+
+export const TreeSha = Schema.String.pipe(Schema.brand("TreeSha"))
+export type TreeSha = typeof TreeSha.Type
+
+export interface TreeEntry {
+  readonly mode: string
+  readonly blob: string
+}
+
+export interface TreeChange {
+  readonly path: FilePath
+  readonly entry: TreeEntry | null
+}
+
+export interface NewCommit {
+  readonly tree: TreeSha
+  readonly parents: ReadonlyArray<CommitSha>
+  readonly message: string
+}
+
+export interface BranchMove {
+  readonly branch: string
+  readonly commit: CommitSha
+  readonly lease: CommitSha | null
+}
 
 export interface DiffRange {
   readonly from: CommitSha
@@ -42,6 +71,11 @@ export interface TestRepo {
   readonly diffsSince?: ReadonlyMap<CommitSha, Diff>
 }
 
+interface GitOptions {
+  readonly env?: Record<string, string>
+  readonly input?: string
+}
+
 export class Git extends Context.Service<Git, {
   readonly head: Effect.Effect<CommitSha, GitError>
   readonly branch: Effect.Effect<string | null, GitError>
@@ -51,17 +85,34 @@ export class Git extends Context.Service<Git, {
   readonly diff: (range: DiffRange) => Effect.Effect<Diff, GitError>
   readonly worktreeRoot: Effect.Effect<string, GitError>
   readonly commonDir: Effect.Effect<string, GitError>
+  readonly entryAt: (commit: CommitSha, path: FilePath) => Effect.Effect<TreeEntry | null, GitError>
+  readonly readFile: (commit: CommitSha, path: FilePath) => Effect.Effect<string, GitError>
+  readonly writeBlob: (text: string) => Effect.Effect<string, GitError>
+  readonly writeTree: (base: CommitSha, changes: ReadonlyArray<TreeChange>) => Effect.Effect<TreeSha, GitError>
+  readonly commitTree: (commit: NewCommit) => Effect.Effect<CommitSha, GitError>
+  readonly mergeTree: (
+    merge: { readonly base: CommitSha; readonly ours: CommitSha; readonly theirs: CommitSha }
+  ) => Effect.Effect<TreeSha, GitError | MergeConflict>
+  readonly fetch: (branch: string) => Effect.Effect<CommitSha, GitError>
+  readonly push: (move: BranchMove) => Effect.Effect<void, GitError>
+  readonly setBranch: (move: BranchMove) => Effect.Effect<void, GitError>
 }>()("stackdiff/services/Git") {
   static readonly layerAt = (directory: string) =>
     Layer.effect(
       Git,
       Effect.gen(function*() {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+        const fs = yield* FileSystem.FileSystem
 
-        const spawnGit = (args: ReadonlyArray<string>) =>
+        const spawnGit = (args: ReadonlyArray<string>, options: GitOptions = {}) =>
           Effect.gen(function*() {
             const handle = yield* spawner.spawn(
-              ChildProcess.make("git", ["-c", "core.quotePath=false", ...args], { cwd: directory })
+              ChildProcess.make("git", ["-c", "core.quotePath=false", ...args], {
+                cwd: directory,
+                extendEnv: true,
+                env: options.env,
+                stdin: options.input === undefined ? "ignore" : Stream.make(new TextEncoder().encode(options.input))
+              })
             )
             const [stdout, stderr, exitCode] = yield* Effect.all([
               handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -74,8 +125,8 @@ export class Git extends Context.Service<Git, {
             Effect.mapError((cause) => new GitCommandFailed({ args, exitCode: -1, stderr: cause.message }))
           )
 
-        const run = Effect.fnUntraced(function*(args: ReadonlyArray<string>) {
-          const { stdout, stderr, exitCode } = yield* spawnGit(args)
+        const run = Effect.fnUntraced(function*(args: ReadonlyArray<string>, options: GitOptions = {}) {
+          const { stdout, stderr, exitCode } = yield* spawnGit(args, options)
           if (stderr.includes("not a git repository")) {
             return yield* new NotAGitRepository({ directory })
           }
@@ -85,9 +136,30 @@ export class Git extends Context.Service<Git, {
           return stdout
         })
 
-        const sha = (args: ReadonlyArray<string>) => run(args).pipe(Effect.map((out) => CommitSha.make(out.trim())))
+        const sha = (args: ReadonlyArray<string>, options: GitOptions = {}) =>
+          run(args, options).pipe(Effect.map((out) => CommitSha.make(out.trim())))
 
-        const line = (args: ReadonlyArray<string>) => run(args).pipe(Effect.map((out) => out.trim()))
+        const lease = (move: BranchMove) => `--force-with-lease=refs/heads/${move.branch}:${move.lease ?? ""}`
+
+        const writeTree = Effect.fnUntraced(function*(base: CommitSha, changes: ReadonlyArray<TreeChange>) {
+          const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "stackdiff-index-" })
+          const env = { GIT_INDEX_FILE: `${scratch}/index` }
+          yield* run(["read-tree", base], { env })
+          const info = changes.map((change) =>
+            change.entry === null
+              ? `0 0000000000000000000000000000000000000000\t${change.path}`
+              : `${change.entry.mode} ${change.entry.blob}\t${change.path}`
+          )
+          if (info.length > 0) yield* run(["update-index", "--index-info"], { env, input: `${info.join("\n")}\n` })
+          return TreeSha.make((yield* run(["write-tree"], { env })).trim())
+        }, Effect.scoped, Effect.mapError((error) =>
+          error._tag === "PlatformError"
+            ? new GitCommandFailed({ args: ["write-tree"], exitCode: -1, stderr: error.message })
+            : error
+        ))
+
+        const line = (args: ReadonlyArray<string>, options: GitOptions = {}) =>
+          run(args, options).pipe(Effect.map((out) => out.trim()))
 
         const refExists = (ref: string) =>
           run(["rev-parse", "--verify", "--quiet", ref]).pipe(
@@ -132,7 +204,42 @@ export class Git extends Context.Service<Git, {
               ...(range.paths ?? [])
             ]).pipe(Effect.map(parseDiff)),
           worktreeRoot: line(["rev-parse", "--show-toplevel"]),
-          commonDir: line(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+          commonDir: line(["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+          entryAt: (commit, path) =>
+            run(["ls-tree", "--full-tree", commit, "--", path]).pipe(Effect.map((out) => {
+              const [mode, , blob] = out.split("\t")[0]?.split(" ") ?? []
+              return mode === undefined || blob === undefined ? null : { mode, blob }
+            })),
+          readFile: (commit, path) => run(["cat-file", "blob", `${commit}:${path}`]),
+          writeBlob: (text) => line(["hash-object", "-w", "--stdin"], { input: text }),
+          writeTree,
+          commitTree: (commit) =>
+            sha(["commit-tree", commit.tree, ...commit.parents.flatMap((parent) => ["-p", parent]), "-F", "-"], {
+              input: commit.message
+            }),
+          mergeTree: Effect.fnUntraced(function*(merge) {
+            const args = ["merge-tree", "--write-tree", "--name-only", "--merge-base", merge.base, merge.ours, merge.theirs]
+            const { stdout, stderr, exitCode } = yield* spawnGit(args)
+            const [tree = "", ...rest] = stdout.trim().split("\n")
+            if (exitCode === 0) return TreeSha.make(tree)
+            if (exitCode !== 1) return yield* new GitCommandFailed({ args, exitCode, stderr: stderr.trim() })
+            const end = rest.indexOf("")
+            return yield* new MergeConflict({ paths: rest.slice(0, end === -1 ? undefined : end).map((path) => FilePath.make(path)) })
+          }),
+          fetch: (branch) =>
+            run(["fetch", "--quiet", "origin", `refs/heads/${branch}`]).pipe(
+              Effect.andThen(sha(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]))
+            ),
+          push: (move) =>
+            run(["push", "--quiet", lease(move), "origin", `${move.commit}:refs/heads/${move.branch}`]).pipe(Effect.asVoid),
+          setBranch: Effect.fnUntraced(function*(move) {
+            const ref = `refs/heads/${move.branch}`
+            const tip = yield* run(["rev-parse", "--verify", "--quiet", ref]).pipe(
+              Effect.map((out) => out.trim()),
+              Effect.catchTag("GitCommandFailed", () => Effect.succeed(""))
+            )
+            if (tip !== move.commit) yield* run(["update-ref", ref, move.commit, move.lease ?? ""])
+          })
         })
       })
     ).pipe(Layer.provide(BunServices.layer))
@@ -160,6 +267,15 @@ export class Git extends Context.Service<Git, {
           })
         ),
       worktreeRoot: Effect.succeed("/repo"),
-      commonDir: Effect.succeed("/repo/.git")
+      commonDir: Effect.succeed("/repo/.git"),
+      entryAt: () => Effect.succeed(null),
+      readFile: () => Effect.succeed(""),
+      writeBlob: () => Effect.succeed("blob"),
+      writeTree: () => Effect.succeed(TreeSha.make("tree")),
+      commitTree: (commit) => Effect.succeed(CommitSha.make(`commit-of-${commit.tree}`)),
+      mergeTree: () => Effect.succeed(TreeSha.make("merged")),
+      fetch: (branch) => Effect.succeed(CommitSha.make(`tip-of-${branch}`)),
+      push: () => Effect.void,
+      setBranch: () => Effect.void
     })
 }

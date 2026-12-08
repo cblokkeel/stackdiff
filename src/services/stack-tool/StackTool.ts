@@ -1,0 +1,219 @@
+import { BunServices } from "@effect/platform-bun"
+import { Context, Effect, FileSystem, Layer, Schema, Stream } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { join } from "node:path"
+import type { CommitSha } from "../../domain/ids"
+import { PrNumber } from "../../domain/ids"
+import { type GitHubPr, pickTool, PrActionFailed, type Tool } from "../../domain/ship"
+import { Git } from "../git/Git"
+import { Store } from "../store/Store"
+
+export interface NewPr {
+  readonly branch: string
+  readonly commit: CommitSha
+  readonly onto: string
+  readonly trunk: string
+  readonly title: string
+  readonly body: string
+  readonly below: ReadonlyArray<PrNumber>
+}
+
+export interface OpenedPr {
+  readonly number: PrNumber
+  readonly url: string
+}
+
+export interface PushTo {
+  readonly branch: string
+  readonly commit: CommitSha
+  readonly lease: CommitSha
+}
+
+export interface Retarget extends PushTo {
+  readonly number: PrNumber
+  readonly onto: string
+}
+
+type Action = PrActionFailed["action"]
+
+const GhPr = Schema.Struct({
+  number: PrNumber,
+  state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]),
+  isDraft: Schema.Boolean,
+  reviewDecision: Schema.String,
+  comments: Schema.Array(Schema.Unknown),
+  reviews: Schema.Array(Schema.Struct({ state: Schema.String })),
+  baseRefName: Schema.String
+})
+
+const GhPrJson = Schema.fromJsonString(GhPr)
+
+const OpenedPrJson = Schema.fromJsonString(Schema.Struct({ number: PrNumber, url: Schema.String }))
+
+const decisions: Record<string, GitHubPr["decision"]> = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested" }
+
+const asks = new Set(["COMMENTED", "CHANGES_REQUESTED"])
+
+const fromGh = (pr: typeof GhPr.Type): GitHubPr => ({
+  number: pr.number,
+  state: pr.state === "OPEN" ? "open" : pr.state === "MERGED" ? "merged" : "closed",
+  draft: pr.isDraft,
+  decision: decisions[pr.reviewDecision] ?? "none",
+  comments: pr.comments.length + pr.reviews.filter((review) => asks.has(review.state)).length,
+  base: pr.baseRefName
+})
+
+const prFields = "number,state,isDraft,reviewDecision,comments,reviews,baseRefName"
+
+const graphite = ["--no-interactive", "--no-edit", "--no-ai"]
+
+export class StackTool extends Context.Service<StackTool, {
+  readonly tool: Effect.Effect<Tool>
+  readonly open: (pr: NewPr) => Effect.Effect<OpenedPr, PrActionFailed>
+  readonly push: (push: PushTo) => Effect.Effect<void, PrActionFailed>
+  readonly retarget: (move: Retarget) => Effect.Effect<void, PrActionFailed>
+  readonly status: (numbers: ReadonlyArray<PrNumber>) => Effect.Effect<ReadonlyArray<GitHubPr>, PrActionFailed>
+}>()("stackdiff/services/StackTool") {
+  static readonly layer = Layer.effect(
+    StackTool,
+    Effect.gen(function*() {
+      const git = yield* Git
+      const store = yield* Store
+      const fs = yield* FileSystem.FileSystem
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const cwd = yield* git.worktreeRoot.pipe(Effect.orDie)
+      const commonDir = yield* git.commonDir.pipe(Effect.orDie)
+
+      const run = (action: Action) => (command: string, args: ReadonlyArray<string>) =>
+        Effect.gen(function*() {
+          const handle = yield* spawner.spawn(ChildProcess.make(command, args, { cwd, stdin: "ignore" }))
+          const [stdout, stderr, exitCode] = yield* Effect.all([
+            handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
+            handle.stderr.pipe(Stream.decodeText(), Stream.mkString),
+            handle.exitCode
+          ], { concurrency: "unbounded" })
+          if (exitCode !== 0) {
+            return yield* new PrActionFailed({ action, reason: stderr.trim() || `${command} exited with ${exitCode}` })
+          }
+          return stdout
+        }).pipe(
+          Effect.scoped,
+          Effect.catchTag("PlatformError", () => Effect.fail(new PrActionFailed({ action, reason: `${command} is not installed` })))
+        )
+
+      const gitFailed = (action: Action) =>
+        Effect.mapError((error: { readonly _tag: string; readonly message: string; readonly stderr?: string }) =>
+          new PrActionFailed({ action, reason: error.stderr ?? error.message })
+        )
+
+      const exists = (name: string) => fs.exists(join(commonDir, name)).pipe(Effect.orElseSucceed(() => false))
+
+      const ghStackInstalled = run("status")("gh", ["extension", "list"]).pipe(
+        Effect.map((out) => out.includes("gh-stack")),
+        Effect.orElseSucceed(() => false)
+      )
+
+      const tool = Effect.gen(function*() {
+        const ghStackRepo = yield* exists("gh-stack")
+        return pickTool(yield* store.stackTool, {
+          graphiteRepo: yield* exists(".graphite_repo_config"),
+          ghStackRepo,
+          ghStackInstalled: ghStackRepo && (yield* ghStackInstalled)
+        })
+      })
+
+      const openedFrom = (url: string): Effect.Effect<OpenedPr, PrActionFailed> => {
+        const match = /\/pull\/(\d+)/.exec(url)
+        return match === null
+          ? Effect.fail(new PrActionFailed({ action: "open", reason: `gh printed no pull request url: ${url.trim()}` }))
+          : Effect.succeed({ number: PrNumber.make(Number(match[1])), url: url.trim().split("\n").at(-1) ?? url })
+      }
+
+      const createWithGh = Effect.fnUntraced(function*(pr: NewPr) {
+        yield* git.push({ branch: pr.branch, commit: pr.commit, lease: null }).pipe(gitFailed("open"))
+        const out = yield* run("open")("gh", [
+          "pr",
+          "create",
+          "--draft",
+          "--head",
+          pr.branch,
+          "--base",
+          pr.onto,
+          "--title",
+          pr.title,
+          "--body",
+          pr.body
+        ])
+        return yield* openedFrom(out)
+      })
+
+      const openWithGraphite = Effect.fnUntraced(function*(pr: NewPr) {
+        yield* git.setBranch({ branch: pr.branch, commit: pr.commit, lease: null }).pipe(gitFailed("open"))
+        yield* run("open")("gt", ["track", pr.branch, "--parent", pr.onto, "--no-interactive"])
+        yield* run("open")("gt", ["submit", "--branch", pr.branch, ...graphite, "--draft"])
+        const out = yield* run("open")("gh", ["pr", "view", pr.branch, "--json", "number,url"])
+        return yield* Schema.decodeEffect(OpenedPrJson)(out).pipe(
+          Effect.mapError(() => new PrActionFailed({ action: "open", reason: `gh pr view printed ${out.trim()}` }))
+        )
+      })
+
+      const pushWithGit = (action: Action) => (push: PushTo) => git.push(push).pipe(gitFailed(action))
+
+      const submitWithGraphite = (action: Action) => (push: PushTo) =>
+        git.setBranch(push).pipe(
+          gitFailed(action),
+          Effect.andThen(run(action)("gt", ["submit", "--branch", push.branch, ...graphite, "--update-only"]))
+        )
+
+      return StackTool.of({
+        tool,
+        open: Effect.fn("StackTool.open")(function*(pr) {
+          switch (yield* tool) {
+            case "git":
+              return yield* createWithGh(pr)
+            case "gh-stack": {
+              const opened = yield* createWithGh(pr)
+              yield* run("open")("gh", ["stack", "link", "--base", pr.trunk, ...[...pr.below, opened.number].map(String)])
+              return opened
+            }
+            case "graphite":
+              return yield* openWithGraphite(pr)
+          }
+        }),
+        push: Effect.fn("StackTool.push")(function*(push) {
+          if ((yield* tool) === "graphite") return yield* submitWithGraphite("push")(push)
+          yield* pushWithGit("push")(push)
+        }),
+        retarget: Effect.fn("StackTool.retarget")(function*(move) {
+          if ((yield* tool) === "graphite") {
+            yield* git.setBranch(move).pipe(gitFailed("retarget"))
+            yield* run("retarget")("gt", ["track", move.branch, "--parent", move.onto, "--no-interactive"])
+            return yield* submitWithGraphite("retarget")(move)
+          }
+          yield* pushWithGit("retarget")(move)
+          yield* run("retarget")("gh", ["pr", "edit", String(move.number), "--base", move.onto])
+        }),
+        status: (numbers) =>
+          Effect.forEach(numbers, (number) =>
+            run("status")("gh", ["pr", "view", String(number), "--json", prFields]).pipe(
+              Effect.flatMap((out) =>
+                Schema.decodeEffect(GhPrJson)(out).pipe(
+                  Effect.mapError(() => new PrActionFailed({ action: "status", reason: `gh pr view printed ${out.trim()}` }))
+                )
+              ),
+              Effect.map(fromGh)
+            ))
+      })
+    })
+  ).pipe(Layer.provide(BunServices.layer))
+
+  static readonly layerTest = (impl: Partial<StackTool["Service"]>) =>
+    Layer.succeed(StackTool)({
+      tool: Effect.succeed("git"),
+      open: () => Effect.die("open is not part of this test"),
+      push: () => Effect.die("push is not part of this test"),
+      retarget: () => Effect.die("retarget is not part of this test"),
+      status: () => Effect.succeed([]),
+      ...impl
+    })
+}
