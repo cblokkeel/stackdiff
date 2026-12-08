@@ -94,6 +94,15 @@ const waitInBackground = (...args: ReadonlyArray<string>) => {
 
 const statusJson = () => JSON.parse(stackdiff("status").stdout)
 
+const viewJson = async () => {
+  const response = await fetch(`http://127.0.0.1:${serverPort()}/api/change/view`)
+  const reader = response.body!.getReader()
+  let text = ""
+  while (!text.includes("\n\n")) text += new TextDecoder().decode((await reader.read()).value)
+  await reader.cancel()
+  return JSON.parse(text.split("\n").find((line) => line.startsWith("data:"))!.slice(5))
+}
+
 const untilAgent = async (status: string) => {
   while (statusJson().session?.status._tag !== status) await Bun.sleep(50)
 }
@@ -145,6 +154,10 @@ describe("the agent loop (section 11)", () => {
     expect([replied.exitCode, replied.stderr]).toEqual([0, ""])
     expect(stackdiff("reply", "c-none", "Which one?").exitCode).toBe(5)
     expect(stackdiff("reply", "c-loop", "--commit", fix, "--question", "Both?").exitCode).toBe(1)
+    const fromBase = stackdiff("reply", "c-loop", "--commit", git("rev-parse", "main").stdout.trim(), "Done")
+    expect([fromBase.exitCode, fromBase.stderr]).toEqual([1, expect.stringContaining("is not a commit of this branch")])
+    expect(stackdiff("reply", "c-loop", "--commit", fix.slice(0, 7), "Uppercased it").exitCode).toBe(0)
+    expect((await viewJson()).comments[0].replies.map((reply: { body: string }) => reply.body)).toEqual(["Uppercased it"])
     expect(statusJson()).toEqual({
       session: { id: session, agent: "Claude Code", status: { _tag: "Working", comments: 1, since: expect.any(Number) } },
       head: fix,
@@ -167,5 +180,21 @@ describe("the agent loop (section 11)", () => {
     await untilAgent("Offline")
     expect(stackdiff("close").exitCode).toBe(0)
     expect(stackdiff("wait").exitCode).toBe(4)
+  }, 60_000)
+
+  it("wait outlives a server restart: it starts the server again and keeps listening", async () => {
+    const opened = stackdiff("open", "--no-browser", "--plan", writePlan("restart.json", planOwning(["a.ts", "b.ts"])))
+    const session = opened.stdout.split(" ")[1]
+    const waiting = waitInBackground("--timeout", "60s")
+    await untilWaiting()
+
+    expect(stackdiff("stop").exitCode).toBe(0)
+    await Bun.sleep(3_000)
+    await untilWaiting()
+    const head = git("rev-parse", "HEAD").stdout.trim()
+    await post("/review/approve", { change: { branch: "feature", base: "main", head }, id: "a-restart", approved: head, summary: null })
+
+    const heard = await waiting
+    expect([heard.exitCode, JSON.parse(heard.stdout)]).toEqual([0, { type: "approved", id: "a-restart", session, head }])
   }, 60_000)
 })

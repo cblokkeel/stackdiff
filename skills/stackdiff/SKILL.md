@@ -88,7 +88,9 @@ stackdiff open --plan .stackdiff/plan.json --no-browser
 - Exit 1 "the branch moved": you committed while it checked; run it again.
 
 Drop `--no-browser` when the user sits at the same machine. Without `--plan`
-there is no session and stackdiff shows one chunk per file.
+there is no session and stackdiff shows one chunk per file. If you passed
+`--base` to `open`, pass the same `--base` to `wait`, `reply`, `status` and
+`close`.
 
 ## 4. Wait for the review, answer, repeat
 
@@ -105,9 +107,9 @@ and exits. If your shell kills long commands, run it in the background, or pass
 | 0 | events printed | handle each one, then run `stackdiff wait` again |
 | 3 | timed out | run `stackdiff wait` again |
 | 4 | the session ended | stop; tell the user in one line |
-| 1 | no review server (it stopped or restarted) | run step 3 again: it rejoins the open session |
 
-The same event can come twice: skip an `id` you already handled.
+If the review server stops or restarts, `wait` starts it again and keeps
+listening. The same event can come twice: skip an `id` you already handled.
 
 ```json
 {"type":"review_comments","id":"…","session":"s_7f3a09c1","summary":"two nits","comments":[{"id":"c-8f2","chunk":"commit-draft","file":"src/frames/commit.ts","side":"new","lines":"53-55","body":"VersionConflict should carry frameId","code":["…"],"replies":[{"from":"agent","body":"…"},{"from":"you","body":"…"}]}]}
@@ -128,14 +130,21 @@ The same event can come twice: skip an `id` you already handled.
 - `approved`: the user approved `head`. Tell them in one line and stop. Do not
   push or open a PR unless they ask.
 - `closed`: the user ended the session. Stop.
+- `--commit` takes a commit of this branch (a short sha is fine); any other
+  is refused with exit 1.
 - `reply` exit 5: the comment is unknown or the user resolved it; skip it.
-  Only the user resolves comments.
+  Only the user resolves comments. Exit 4: the session ended; stop.
+- Running the same `reply` twice posts it once, so retry a failed one as is.
 - A fix that adds lines no chunk owns lands in "New changes"; send an updated
   plan (same ids) with step 3 if they belong to a chunk.
 
 Other session commands: `stackdiff status` prints the session, `HEAD` and counts
 of open, sent and addressed comments as JSON. `stackdiff close` ends the
 session when you have to stop before the user approves.
+
+Exit codes of every command: 0 done, 2 plan refused, 3 wait timed out, 4 the
+session ended, 5 unknown or resolved comment, 1 anything else (the reason is on
+stderr).
 
 ## Other commands
 

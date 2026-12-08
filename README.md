@@ -111,7 +111,7 @@ stackdiff wait                               # … until approved or closed
 | Command | Does | Exits |
 |---|---|---|
 | `wait [--timeout 30m]` | Blocks until you send something and prints it: `review_comments`, `comment`, `answer`, `approved`, `closed` | 0 events · 3 timeout · 4 session ended |
-| `reply <comment> "<text>" [--commit <sha> \| --question]` | The agent's reply under a comment: a fix, a note, or a question | 0 · 5 unknown or resolved comment |
+| `reply <comment> "<text>" [--commit <sha> \| --question]` | The agent's reply under a comment: a fix (a commit of this branch), a note, or a question. The same reply twice posts once | 0 · 4 session ended · 5 unknown or resolved comment |
 | `status` | The session, `HEAD`, and counts of open, sent and addressed comments, as JSON | 0 |
 | `close` | Ends the session; the review carries on as a normal local review | 0 |
 
@@ -124,8 +124,13 @@ sign-off), or Agent asked (the rail marks the chunk). Your reply on an Addressed
 or Sent thread reopens it for your next send. Only you resolve. Approve ends the
 session; stackdiff never tells the agent to push.
 
+Any other failure exits 1 with the reason on stderr. These commands start the
+review server when none runs, and `wait` keeps listening across a server restart.
+
 The top bar shows the agent: waiting (a `wait` is running), working · N comments
-(a `wait` returned your comments and no new `wait` has run yet), offline · N
+· since 14:32 (a `wait` returned your comments at 14:32 and no new `wait` has
+run yet; an agent that died while fixing stays here, so the time tells you how
+long it has been), offline · N
 queued (no `wait` running: what you send is kept and goes out in order on the
 next one), or session ended. Click it to end the session from stackdiff.
 Every event has an id and counts as delivered once the next `wait` runs, so an

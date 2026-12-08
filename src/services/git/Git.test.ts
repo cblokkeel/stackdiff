@@ -105,15 +105,16 @@ describe("Git", () => {
     }).pipe(Effect.provide(Git.layerAt(directory)))
   })
 
-  it.effect("resolves a short sha to its full commit, and fails for one that doesn't exist", () => {
+  it.effect("resolves a short sha to a commit of the branch, and refuses an unknown one or one from the base", () => {
     const directory = repoWithFeatureBranch()
     return Effect.gen(function*() {
       const git = yield* Git
       const head = yield* git.head
-      const found = yield* git.commit(head.slice(0, 7))
-      const missing = yield* Effect.flip(git.commit("0000000"))
+      const found = yield* git.branchCommit(head.slice(0, 7), "main")
+      const missing = yield* Effect.flip(git.branchCommit("0000000", "main"))
+      const onBase = yield* Effect.flip(git.branchCommit(yield* git.mergeBase("main"), "main"))
 
-      assert.deepStrictEqual([found, missing._tag], [head, "GitCommandFailed"])
+      assert.deepStrictEqual([found, missing._tag, onBase._tag], [head, "NotABranchCommit", "NotABranchCommit"])
     }).pipe(Effect.provide(Git.layerAt(directory)))
   })
 
