@@ -75,14 +75,15 @@ describe("OverviewPage (S-06)", () => {
 
   it.effect("says which chunks left the stack, and keeps comments from removed chunks reachable (§12)", () =>
     Effect.gen(function*() {
-      const gone = commentAt("c-gone", { _tag: "Outdated" })
+      const gone = { ...commentAt("c-gone", { _tag: "Outdated" }), chunk: ChunkId.make("retry-commit") }
       const s = yield* HtmlScene.make(OverviewPageNoDeps, {})
       const writerGone = (id: ChunkId) => id === "writer" ? "not in the stack" : numberOf(id)
       s.loaded("change", { ...view, chunks: view.chunks.slice(0, 2), comments: [gone] })
         .expectMount(DrawWiring({ source: toMermaid(overview.wiring, writerGone) }))
         .expect(Locator.className("ho-to")).toHaveText("02 · not in the stack")
-      const region = s.get(HtmlLocator.role("region", { name: "Comments from removed chunks" }))
-      assert.deepStrictEqual(region.children?.flatMap((child) => "key" in child ? [child.key] : []), ["c-gone"])
+        .expect(HtmlLocator.role("heading", { name: "from removed chunk retry-commit" })).toExist()
+      const fromRetry = s.get(HtmlLocator.role("region", { name: "From removed chunk retry-commit" }))
+      assert.deepStrictEqual(fromRetry.children?.flatMap((child) => "key" in child ? [child.key] : []), ["c-gone"])
     }))
 
   it.effect("says there is no overview when the plan has none", () =>
