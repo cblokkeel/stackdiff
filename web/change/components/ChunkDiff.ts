@@ -97,7 +97,7 @@ const DiffsContainer = Html.customElement({ tag: "diffs-container" })
 const Composer = Schema.Struct({ path: FilePath, range: LineRange })
 type Composer = typeof Composer.Type
 
-export const ChunkDiffMessage = UiSchema.TaggedEnum({
+const ChunkDiffMessage = UiSchema.TaggedEnum({
   SelectedLines: { path: FilePath, range: LineRange },
   ClosedComposer: {}
 })

@@ -43,7 +43,7 @@ export type WriteMark = typeof WriteMark.Type
 export const WriteUnmark = Schema.Struct({ change: ChangeAt, chunk: ChunkId })
 export type WriteUnmark = typeof WriteUnmark.Type
 
-export const WriteOnComment = Schema.Struct({ change: ChangeAt })
+const WriteOnComment = Schema.Struct({ change: ChangeAt })
 
 const OnComment = { params: { comment: CommentId }, error: [ChangeMoved, CommentNotFound] }
 
