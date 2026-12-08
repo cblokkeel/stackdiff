@@ -43,11 +43,16 @@ export class WriteComment extends Command.Service<WriteComment>()("stackdiff/web
   }))
 }
 
-export const FocusOnMount = Mount.make("FocusOnMount", {}, (node: HTMLTextAreaElement) =>
-  Effect.sync(() => {
-    node.focus()
-    return Component.noop
-  }))
+const nextFrame = Effect.callback<void>((resume) => {
+  const frame = requestAnimationFrame(() => resume(Effect.void))
+  return Effect.sync(() => cancelAnimationFrame(frame))
+})
+
+export const FocusOnceShown = Mount.make("FocusOnceShown", {}, (node: HTMLTextAreaElement) =>
+  nextFrame.pipe(
+    Effect.andThen(Effect.sync(() => node.focus())),
+    Effect.as(Component.noop)
+  ))
 
 const failureNote = {
   ChangeMoved: "The branch changed before your comment was saved. Nothing was saved.",
@@ -90,7 +95,7 @@ export const CommentComposerNoDeps = Html.component({
         h.textarea.class("composer-input").attr("aria-label", "Comment").attr("rows", "3")
           .attr("placeholder", "Leave a comment on these lines…")
           .value(model.body)
-          .onMount(FocusOnMount())
+          .onMount(FocusOnceShown())
           .on("input", ({ value }) => CommentComposerMessage.ChangedBody({ text: value }))
           .on(
             "keydown",

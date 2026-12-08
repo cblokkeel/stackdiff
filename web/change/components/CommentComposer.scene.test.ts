@@ -6,7 +6,7 @@ import {
   CommentComposerEvents,
   CommentComposerMessage,
   CommentComposerNoDeps,
-  FocusOnMount,
+  FocusOnceShown,
   WriteComment
 } from "./CommentComposer"
 
@@ -23,7 +23,7 @@ describe("CommentComposer (S-11)", () => {
   it.effect("saves the comment on ⌘↵ with the range and the change on screen, then closes", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(CommentComposerNoDeps, props)
-      s.expectMount(FocusOnMount())
+      s.expectMount(FocusOnceShown())
         .expect(HtmlLocator.role("form", { name: "Comment on L53–55" })).toExist()
         .type(box, "  VersionConflict should carry frameId ")
         .keydown(box, "Enter", { meta: true })
@@ -35,7 +35,7 @@ describe("CommentComposer (S-11)", () => {
   it.effect("closes on Esc without saving", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(CommentComposerNoDeps, props)
-      s.expectMount(FocusOnMount())
+      s.expectMount(FocusOnceShown())
         .type(box, "never mind")
         .keydown(box, "Escape")
         .emitted(CommentComposerEvents.Closed())
@@ -44,7 +44,7 @@ describe("CommentComposer (S-11)", () => {
   it.effect("does nothing for an empty comment", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(CommentComposerNoDeps, props)
-      s.expectMount(FocusOnMount())
+      s.expectMount(FocusOnceShown())
         .type(box, "   ")
         .click(HtmlLocator.role("button", { name: /Comment/ }))
         .expectExact()
@@ -53,7 +53,7 @@ describe("CommentComposer (S-11)", () => {
   it.effect("keeps the draft and says nothing was saved when the branch changed", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(CommentComposerNoDeps, props)
-      s.expectMount(FocusOnMount())
+      s.expectMount(FocusOnceShown())
         .type(box, "A nit")
         .submit(box)
         .resolve(WriteComment, CommentComposerMessage.FailedComment({ failure: "ChangeMoved" }))

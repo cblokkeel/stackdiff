@@ -50,4 +50,20 @@ describe("TopBar", () => {
         .expect(segment("current")).toHaveCount(1)
         .expect(segment("unreviewed")).toHaveCount(1)
     }))
+
+  const states: ReadonlyArray<readonly [ChangeView["review"], string]> = [
+    [{ _tag: "Unreviewed" }, "Unreviewed"],
+    [{ _tag: "ReviewedWithComments", since: CommitSha.make("0123456789") }, "Reviewed with comments"],
+    [{ _tag: "Approved", head: CommitSha.make("a1c9e2f000"), openComments: 0 }, "Approved a1c9e2f"],
+    [{ _tag: "Approved", head: CommitSha.make("a1c9e2f000"), openComments: 2 }, "Approved a1c9e2f · 2 open comments"]
+  ]
+
+  for (const [review, label] of states) {
+    it.effect(`shows the review state: ${label}`, () =>
+      Effect.gen(function*() {
+        const s = yield* HtmlScene.make(TopBarNoDeps, { current: null })
+        s.loaded("change", { ...view, review })
+          .expect(Locator.className("tag")).toHaveText(label)
+      }))
+  }
 })
