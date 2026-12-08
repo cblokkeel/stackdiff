@@ -251,7 +251,8 @@ Imports point one way:
 - `domain` imports nothing from the app.
 - `services` and `api` import `domain`.
 - `server` imports `api`, `services` and `domain`.
-- `cli` imports `api` and `domain`, plus `server/daemon` to start the server.
+- `cli` imports `api` and `domain`, plus `server/daemon` and `server/main` to start and run the
+  server, and `services/git` to read the worktree's branch and head and resolve `reply --commit`.
 - `web` imports `api` and `domain` types.
 
 Tests sit next to the file they test, as `*.test.ts`.

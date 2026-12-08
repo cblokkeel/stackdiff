@@ -8,8 +8,8 @@ an ordered stack of chunks. You chunk your own change with a plan; stackdiff
 checks it and refuses a bad one, it never fixes it. It only reads git: never
 commit, branch or stage anything for it.
 
-If `stackdiff` is not found, tell the user to run `bun link` in the stackdiff
-repo, then stop.
+If `stackdiff` is not found, tell the user to install it (the Install section
+of the stackdiff README), then stop.
 
 ## 1. Commit, then read the diff
 
@@ -82,7 +82,8 @@ stackdiff open --plan .stackdiff/plan.json --no-browser
 - Exit 2: the plan was refused and nothing changed. Stdout is JSON:
   `{"malformed": "..."}` (fix the JSON or the field it names), or
   `{"problems": [...]}`, each with a `_tag`: `Unowned` and `OwnedTwice` (with
-  `path`, the `hunk` header and the `new`/`old` lines), `UnknownFile`,
+  `path`, the `hunk` header or `null` for a whole file, and the `new`/`old`
+  lines; `OwnedTwice` also lists the `chunks` that both own them), `UnknownFile`,
   `EmptyChunk`, `DuplicateChunk`, `UnknownDependency`, `LaterDependency`,
   `UnknownChunk`, `UnknownNode`, `DuplicateNode`. Fix the plan and run it again.
 - Exit 1 "the branch moved": you committed while it checked; run it again.
