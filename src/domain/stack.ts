@@ -7,6 +7,8 @@ export const Chunk = Schema.Struct({
   id: ChunkId,
   hash: ContentHash,
   title: Schema.String,
+  summary: Schema.NullOr(Schema.String),
+  dependsOn: Schema.Array(ChunkId),
   files: Schema.Array(FileDiff)
 })
 export type Chunk = typeof Chunk.Type
@@ -21,6 +23,8 @@ export const perFileStack = (diff: Diff): Stack => ({
     id: ChunkId.make(`file:${file.path}`),
     hash: chunkHash([file]),
     title: file.path,
+    summary: null,
+    dependsOn: [],
     files: [file]
   }))
 })

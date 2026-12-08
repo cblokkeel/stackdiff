@@ -85,7 +85,7 @@ interface Owned {
 export const ownerOf = (chunks: ReadonlyArray<Owned>, anchor: Anchor): ChunkId | undefined =>
   chunks.find((chunk) => linesIn(chunk.files, anchor) !== null)?.id
 
-const lineMover = (hunks: ReadonlyArray<Hunk>) => {
+export const lineMover = (hunks: ReadonlyArray<Hunk>) => {
   const inHunks = new Map<number, number | null>()
   const shifts: Array<{ readonly from: number; readonly by: number }> = []
   for (const hunk of hunks) {
