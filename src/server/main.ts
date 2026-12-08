@@ -4,6 +4,7 @@ import { HttpRouter, HttpServer } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { Api } from "../api/Api"
 import { Git } from "../services/git/Git"
+import { Store } from "../services/store/Store"
 import { registerServer } from "./daemon"
 import { Handlers } from "./handlers"
 import { HostGuard } from "./HostGuard"
@@ -20,6 +21,7 @@ const ApiRoutes = HttpApiBuilder.layer(Api).pipe(Layer.provide(Handlers))
 const serverLayer = (options: { readonly baseRef: string; readonly port: number }) =>
   HttpRouter.serve(Layer.mergeAll(ApiRoutes, WebApp, HostGuard), { disableListenLog: true, disableLogger: true }).pipe(
     Layer.provide(SyncedChangeState(options)),
+    Layer.provide(Store.layer),
     Layer.provideMerge(BunHttpServer.layer({ hostname: "127.0.0.1", port: options.port }))
   )
 

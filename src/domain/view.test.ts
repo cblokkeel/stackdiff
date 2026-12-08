@@ -1,7 +1,8 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { Added, type Hunk, Renamed } from "./diff"
-import { CommitSha, FilePath } from "./ids"
+import { CommitSha, ContentHash, FilePath } from "./ids"
+import { defaultDiffSettings } from "./review"
 import { perFileStack } from "./stack"
 import { ChangeView, changeView } from "./view"
 
@@ -30,7 +31,10 @@ const view = changeView({
   branch: "feature",
   base: { ref: "main", sha: CommitSha.make("aaa") },
   head: CommitSha.make("bbb"),
-  stack: perFileStack({ files: [commit, batch] })
+  stack: perFileStack({ files: [commit, batch] }),
+  marks: [],
+  interdiffs: new Map(),
+  settings: defaultDiffSettings
 })
 
 describe("changeView", () => {
@@ -53,9 +57,37 @@ describe("changeView", () => {
   })
 
   it("has no chunks and zero totals for an empty diff", () => {
-    const empty = changeView({ ...view, stack: perFileStack({ files: [] }) })
+    const empty = changeView({
+      ...view,
+      stack: perFileStack({ files: [] }),
+      marks: [],
+      interdiffs: new Map(),
+      settings: defaultDiffSettings
+    })
 
     assert.deepStrictEqual([empty.chunks, empty.totals], [[], { files: 0, adds: 0, dels: 0 }])
+  })
+
+  it("derives each chunk's review and the progress from the marks", () => {
+    const stack = perFileStack({ files: [commit, batch] })
+    const [first, second] = stack.chunks
+    const head = CommitSha.make("bbb")
+    const reviewed = changeView({
+      ...view,
+      stack,
+      marks: [
+        { chunk: first!.id, hash: first!.hash, head },
+        { chunk: second!.id, hash: ContentHash.make("old"), head: CommitSha.make("aaa1") }
+      ],
+      interdiffs: new Map([[second!.id, { adds: 1, dels: 1 }]]),
+      settings: defaultDiffSettings
+    })
+
+    assert.deepStrictEqual(reviewed.chunks.map((chunk) => chunk.review), [
+      { _tag: "Reviewed" },
+      { _tag: "Changed", since: CommitSha.make("aaa1"), interdiff: { adds: 1, dels: 1 } }
+    ])
+    assert.deepStrictEqual(reviewed.progress, { reviewed: 1, total: 2 })
   })
 
   it("round-trips through its schema as JSON", () => {

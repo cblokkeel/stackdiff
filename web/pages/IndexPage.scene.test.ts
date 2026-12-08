@@ -13,7 +13,9 @@ const empty: ChangeView = {
   base: { ref: "main", sha: CommitSha.make("base") },
   head: CommitSha.make("0123456789abcdef"),
   chunks: [],
-  totals: { files: 0, adds: 0, dels: 0 }
+  totals: { files: 0, adds: 0, dels: 0 },
+  progress: { reviewed: 0, total: 0 },
+  settings: { layout: "unified", whitespace: "show" }
 }
 
 const first = {
@@ -23,6 +25,7 @@ const first = {
   title: "a.ts",
   files: [{ _tag: "Added" as const, path: FilePath.make("a.ts"), adds: 1, dels: 0 }],
   adds: 1,
+  review: { _tag: "Unreviewed" as const },
   dels: 0
 }
 

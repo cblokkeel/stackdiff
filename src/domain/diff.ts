@@ -40,3 +40,6 @@ export const lineCounts = (files: ReadonlyArray<FileDiff>) => {
     dels: lines.filter((line) => line.kind === "del").length
   }
 }
+
+export const pathsOf = (files: ReadonlyArray<FileDiff>) =>
+  files.flatMap((file) => file._tag === "Renamed" ? [file.from, file.path] : [file.path])

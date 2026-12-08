@@ -1,49 +1,120 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Ref, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { Added, type FileDiff } from "../domain/diff"
+import { Added, type FileDiff, Modified } from "../domain/diff"
 import { CommitSha, FilePath } from "../domain/ids"
 import { Git, type TestRepo } from "../services/git/Git"
+import { Store } from "../services/store/Store"
 import { ChangeState } from "./ChangeState"
 import { SyncedChangeState } from "./Sync"
 
-const addedFile = (path: string): FileDiff =>
+const file = (path: string, text: string): FileDiff =>
   Added.make({
     path: FilePath.make(path),
-    hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, section: "", lines: [{ kind: "add", text: path }] }]
+    hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, section: "", lines: [{ kind: "add", text }] }]
   })
 
 const before: TestRepo = {
   head: CommitSha.make("one"),
   mergeBase: CommitSha.make("base"),
   branch: "feature",
-  diff: { files: [addedFile("a.ts")] }
+  diff: { files: [file("a.ts", "a"), file("b.ts", "b")] }
 }
+
+const fixOfA = Modified.make({
+  path: FilePath.make("a.ts"),
+  hunks: [{
+    oldStart: 1,
+    oldLines: 1,
+    newStart: 1,
+    newLines: 1,
+    section: "",
+    lines: [{ kind: "del", text: "a" }, { kind: "add", text: "a2" }]
+  }]
+})
 
 const after: TestRepo = {
   ...before,
   head: CommitSha.make("two"),
-  diff: { files: [addedFile("a.ts"), addedFile("b.ts")] }
+  diff: { files: [file("a.ts", "a2"), file("b.ts", "b")] },
+  diffsSince: new Map([[before.head, { files: [fixOfA] }]])
 }
+
+const live = (repo: Ref.Ref<TestRepo>) =>
+  SyncedChangeState({ baseRef: "main" }).pipe(Layer.provide([Git.layerTest(repo), Store.layerMemory]))
+
+const commit = (repo: Ref.Ref<TestRepo>, next: TestRepo) =>
+  Ref.set(repo, next).pipe(Effect.andThen(TestClock.adjust("1 second")))
 
 describe("SyncedChangeState", () => {
   it.effect("publishes a new view when a new commit lands", () =>
     Effect.gen(function*() {
       const repo = yield* Ref.make(before)
-      const commitThenTick = Ref.set(repo, after).pipe(Effect.andThen(TestClock.adjust("1 second")))
+      const changed = { ...after, diff: { files: [...after.diff.files, file("c.ts", "c")] } }
 
       const views = yield* Effect.gen(function*() {
         const state = yield* ChangeState
         return yield* state.views.pipe(
-          Stream.tap((view) => view.head === before.head ? commitThenTick : Effect.void),
+          Stream.tap((view) => view.head === before.head ? commit(repo, changed) : Effect.void),
           Stream.take(2),
           Stream.runCollect
         )
-      }).pipe(Effect.provide(SyncedChangeState({ baseRef: "main" }).pipe(Layer.provide(Git.layerTest(repo)))))
+      }).pipe(Effect.provide(live(repo)))
 
       assert.deepStrictEqual(views.map((view) => [view.base.ref, view.head, view.chunks.length]), [
-        ["main", "one", 1],
-        ["main", "two", 2]
+        ["main", "one", 2],
+        ["main", "two", 3]
       ])
+    }))
+
+  it.effect("flips a reviewed chunk to changed with its interdiff, and keeps the others reviewed (S-26)", () =>
+    Effect.gen(function*() {
+      const repo = yield* Ref.make(before)
+
+      const view = yield* Effect.gen(function*() {
+        const state = yield* ChangeState
+        const first = yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
+        for (const chunk of first.chunks) yield* state.mark({ chunk: chunk.id, hash: chunk.hash, head: first.head })
+        yield* commit(repo, after)
+        return yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
+      }).pipe(Effect.provide(live(repo)))
+
+      assert.deepStrictEqual(view.chunks.map((chunk) => [chunk.title, chunk.review]), [
+        ["a.ts", { _tag: "Changed", since: before.head, interdiff: { adds: 1, dels: 1 } }],
+        ["b.ts", { _tag: "Reviewed" }]
+      ])
+      assert.deepStrictEqual(view.progress, { reviewed: 1, total: 2 })
+    }))
+
+  it.effect("keeps a chunk reviewed when a rebase leaves its content as it was (R04)", () =>
+    Effect.gen(function*() {
+      const repo = yield* Ref.make(before)
+      const rebased = { ...before, head: CommitSha.make("rebased"), mergeBase: CommitSha.make("newer-main") }
+
+      const view = yield* Effect.gen(function*() {
+        const state = yield* ChangeState
+        const first = yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
+        for (const chunk of first.chunks) yield* state.mark({ chunk: chunk.id, hash: chunk.hash, head: first.head })
+        yield* commit(repo, rebased)
+        return yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
+      }).pipe(Effect.provide(live(repo)))
+
+      assert.deepStrictEqual([view.head, view.progress], [rebased.head, { reviewed: 2, total: 2 }])
+    }))
+
+  it.effect("says the interdiff is unknown when the reviewed commit is gone", () =>
+    Effect.gen(function*() {
+      const repo = yield* Ref.make(before)
+
+      const view = yield* Effect.gen(function*() {
+        const state = yield* ChangeState
+        const first = yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
+        const a = first.chunks[0]!
+        yield* state.mark({ chunk: a.id, hash: a.hash, head: CommitSha.make("gone") })
+        yield* commit(repo, after)
+        return yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
+      }).pipe(Effect.provide(live(repo)))
+
+      assert.deepStrictEqual(view.chunks[0]?.review, { _tag: "Changed", since: CommitSha.make("gone"), interdiff: null })
     }))
 })

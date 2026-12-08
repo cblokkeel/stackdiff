@@ -13,6 +13,7 @@ const chunk = (num: number, path: string): ChunkSummary => ({
   num,
   title: path,
   files: [{ _tag: "Modified", path: FilePath.make(path), adds: 1, dels: 0 }],
+  review: { _tag: "Unreviewed" },
   adds: 1,
   dels: 0
 })
@@ -24,7 +25,9 @@ const view: ChangeView = {
   base: { ref: "main", sha: CommitSha.make("base") },
   head: CommitSha.make("head"),
   chunks: [first, second, third],
-  totals: { files: 3, adds: 3, dels: 0 }
+  totals: { files: 3, adds: 3, dels: 0 },
+  progress: { reviewed: 0, total: 3 },
+  settings: { layout: "unified", whitespace: "show" }
 }
 
 const goTo = (target: ChunkSummary) => AppNavigation.Chunk.push({ params: { id: target.id } })

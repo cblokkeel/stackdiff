@@ -4,6 +4,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll } from "vitest"
+import type { Diff } from "../../domain/diff"
+import { FilePath } from "../../domain/ids"
 import { Git } from "./Git"
 
 const directories: Array<string> = []
@@ -43,13 +45,53 @@ describe("Git", () => {
       const git = yield* Git
       const head = yield* git.head
       const base = yield* git.mergeBase("main")
-      const diff = yield* git.diff(base, head)
+      const diff = yield* git.diff({ from: base, to: head, whitespace: "show" })
 
       assert.notStrictEqual(head, base)
       assert.deepStrictEqual(
         diff.files.map((file) => [file._tag, file.path]),
         [["Added", "batch.ts"], ["Modified", "commit.ts"]]
       )
+    }).pipe(Effect.provide(Git.layerAt(directory)))
+  })
+
+  it.effect("limits a diff to the given paths", () => {
+    const directory = repoWithFeatureBranch()
+    return Effect.gen(function*() {
+      const git = yield* Git
+      const diff = yield* git.diff({
+        from: yield* git.mergeBase("main"),
+        to: yield* git.head,
+        whitespace: "show",
+        paths: [FilePath.make("commit.ts")]
+      })
+
+      assert.deepStrictEqual(diff.files.map((file) => file.path), ["commit.ts"])
+    }).pipe(Effect.provide(Git.layerAt(directory)))
+  })
+
+  it.effect("leaves out lines that only change spacing when whitespace is hidden", () => {
+    const directory = repoWithFeatureBranch()
+    writeFileSync(join(directory, "commit.ts"), "const a  =  1\nconst b = 3\n")
+    git(directory, "commit", "-q", "-am", "reformat a")
+    return Effect.gen(function*() {
+      const git = yield* Git
+      const range = { from: yield* git.mergeBase("main"), to: yield* git.head, paths: [FilePath.make("commit.ts")] }
+      const changedLines = (diff: Diff) =>
+        diff.files.flatMap((file) => file.hunks.flatMap((hunk) => hunk.lines))
+          .filter((line) => line.kind !== "context")
+          .map((line) => line.text)
+
+      assert.deepStrictEqual(changedLines(yield* git.diff({ ...range, whitespace: "show" })), [
+        "const a = 1",
+        "const b = 2",
+        "const a  =  1",
+        "const b = 3"
+      ])
+      assert.deepStrictEqual(changedLines(yield* git.diff({ ...range, whitespace: "hide" })), [
+        "const b = 2",
+        "const b = 3"
+      ])
     }).pipe(Effect.provide(Git.layerAt(directory)))
   })
 

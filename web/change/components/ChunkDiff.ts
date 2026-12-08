@@ -50,7 +50,7 @@ const ChunkDiffNoDeps = Html.component({
   model: Schema.Null,
   message: Schema.Never,
   queries: {
-    files: { query: ChunkFiles, args: ({ props }) => ({ params: { hash: props.hash } }) }
+    files: { query: ChunkFiles, args: ({ props }) => ({ params: { hash: props.hash }, query: { whitespace: "show" as const } }) }
   }
 }).make({
   init: () => null,

@@ -1,13 +1,14 @@
 import { Schema } from "effect"
 import { type FileDiff, lineCounts } from "./diff"
 import { ChunkId, CommitSha, ContentHash, FilePath } from "./ids"
-import type { Chunk, Stack } from "./stack"
+import { ChunkReview, chunkReview, Counts, DiffSettings, type Mark, progress } from "./review"
+import type { Stack } from "./stack"
 
-const Counts = { adds: Schema.Int, dels: Schema.Int }
+const CountFields = Counts.fields
 
 export const FileSummary = Schema.Union([
-  Schema.Struct({ _tag: Schema.Literals(["Added", "Deleted", "Modified"]), path: FilePath, ...Counts }),
-  Schema.TaggedStruct("Renamed", { from: FilePath, path: FilePath, ...Counts })
+  Schema.Struct({ _tag: Schema.Literals(["Added", "Deleted", "Modified"]), path: FilePath, ...CountFields }),
+  Schema.TaggedStruct("Renamed", { from: FilePath, path: FilePath, ...CountFields })
 ])
 export type FileSummary = typeof FileSummary.Type
 
@@ -17,7 +18,8 @@ export const ChunkSummary = Schema.Struct({
   num: Schema.Int,
   title: Schema.String,
   files: Schema.Array(FileSummary),
-  ...Counts
+  review: ChunkReview,
+  ...CountFields
 })
 export type ChunkSummary = typeof ChunkSummary.Type
 
@@ -26,7 +28,9 @@ export const ChangeView = Schema.Struct({
   base: Schema.Struct({ ref: Schema.String, sha: CommitSha }),
   head: CommitSha,
   chunks: Schema.Array(ChunkSummary),
-  totals: Schema.Struct({ files: Schema.Int, ...Counts })
+  totals: Schema.Struct({ files: Schema.Int, ...CountFields }),
+  progress: Schema.Struct({ reviewed: Schema.Int, total: Schema.Int }),
+  settings: DiffSettings
 })
 export type ChangeView = typeof ChangeView.Type
 
@@ -37,27 +41,32 @@ const fileSummary = (file: FileDiff): FileSummary => {
     : { _tag: file._tag, path: file.path, ...counts }
 }
 
-const chunkSummary = (chunk: Chunk, index: number): ChunkSummary => ({
-  id: chunk.id,
-  hash: chunk.hash,
-  num: index + 1,
-  title: chunk.title,
-  files: chunk.files.map(fileSummary),
-  ...lineCounts(chunk.files)
-})
-
 export const changeView = (input: {
   readonly branch: string | null
   readonly base: { readonly ref: string; readonly sha: CommitSha }
   readonly head: CommitSha
   readonly stack: Stack
+  readonly marks: ReadonlyArray<Mark>
+  readonly interdiffs: ReadonlyMap<ChunkId, Counts | null>
+  readonly settings: DiffSettings
 }): ChangeView => {
   const files = input.stack.chunks.flatMap((chunk) => chunk.files)
+  const chunks = input.stack.chunks.map((chunk, index): ChunkSummary => ({
+    id: chunk.id,
+    hash: chunk.hash,
+    num: index + 1,
+    title: chunk.title,
+    files: chunk.files.map(fileSummary),
+    review: chunkReview(chunk, input.marks, input.interdiffs),
+    ...lineCounts(chunk.files)
+  }))
   return {
     branch: input.branch,
     base: input.base,
     head: input.head,
-    chunks: input.stack.chunks.map(chunkSummary),
-    totals: { files: files.length, ...lineCounts(files) }
+    chunks,
+    totals: { files: files.length, ...lineCounts(files) },
+    progress: progress(chunks),
+    settings: input.settings
   }
 }

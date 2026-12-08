@@ -1,8 +1,9 @@
 import { BunServices } from "@effect/platform-bun"
 import { Context, Effect, Layer, Ref, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import type { Diff } from "../../domain/diff"
-import { CommitSha } from "../../domain/ids"
+import { type Diff, pathsOf } from "../../domain/diff"
+import { CommitSha, type FilePath } from "../../domain/ids"
+import type { DiffSettings } from "../../domain/review"
 import { parseDiff } from "./parseDiff"
 
 export class NotAGitRepository extends Schema.TaggedError<NotAGitRepository>()("NotAGitRepository", {
@@ -21,11 +22,19 @@ export class NoBaseBranch extends Schema.TaggedError<NoBaseBranch>()("NoBaseBran
 
 export type GitError = NotAGitRepository | GitCommandFailed
 
+export interface DiffRange {
+  readonly from: CommitSha
+  readonly to: CommitSha
+  readonly whitespace: DiffSettings["whitespace"]
+  readonly paths?: ReadonlyArray<FilePath>
+}
+
 export interface TestRepo {
   readonly head: CommitSha
   readonly mergeBase: CommitSha
   readonly branch: string | null
   readonly diff: Diff
+  readonly diffsSince?: ReadonlyMap<CommitSha, Diff>
 }
 
 export class Git extends Context.Service<Git, {
@@ -33,7 +42,7 @@ export class Git extends Context.Service<Git, {
   readonly branch: Effect.Effect<string | null, GitError>
   readonly defaultBase: Effect.Effect<string, GitError | NoBaseBranch>
   readonly mergeBase: (ref: string) => Effect.Effect<CommitSha, GitError>
-  readonly diff: (base: CommitSha, head: CommitSha) => Effect.Effect<Diff, GitError>
+  readonly diff: (range: DiffRange) => Effect.Effect<Diff, GitError>
   readonly worktreeRoot: Effect.Effect<string, GitError>
   readonly commonDir: Effect.Effect<string, GitError>
 }>()("stackdiff/services/Git") {
@@ -95,8 +104,18 @@ export class Git extends Context.Service<Git, {
             Effect.catchTag("GitCommandFailed", () => localDefaultBase)
           ),
           mergeBase: (ref) => sha(["merge-base", ref, "HEAD"]),
-          diff: (base, head) =>
-            run(["diff", "--no-color", "--no-ext-diff", "--find-renames", base, head]).pipe(Effect.map(parseDiff)),
+          diff: (range) =>
+            run([
+              "diff",
+              "--no-color",
+              "--no-ext-diff",
+              "--find-renames",
+              ...(range.whitespace === "hide" ? ["--ignore-all-space"] : []),
+              range.from,
+              range.to,
+              "--",
+              ...(range.paths ?? [])
+            ]).pipe(Effect.map(parseDiff)),
           worktreeRoot: line(["rev-parse", "--show-toplevel"]),
           commonDir: line(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         })
@@ -109,7 +128,21 @@ export class Git extends Context.Service<Git, {
       branch: Ref.get(repo).pipe(Effect.map((current) => current.branch)),
       defaultBase: Effect.succeed("main"),
       mergeBase: () => Ref.get(repo).pipe(Effect.map((current) => current.mergeBase)),
-      diff: () => Ref.get(repo).pipe(Effect.map((current) => current.diff)),
+      diff: (range) =>
+        Ref.get(repo).pipe(
+          Effect.flatMap((current) => {
+            const diff = range.from === current.mergeBase ? current.diff : current.diffsSince?.get(range.from)
+            if (diff === undefined) {
+              return Effect.fail(
+                new GitCommandFailed({ args: ["diff", range.from], exitCode: 128, stderr: "bad object" })
+              )
+            }
+            const paths = range.paths
+            return Effect.succeed(
+              paths === undefined ? diff : { files: diff.files.filter((file) => pathsOf([file]).some((path) => paths.includes(path))) }
+            )
+          })
+        ),
       worktreeRoot: Effect.succeed("/repo"),
       commonDir: Effect.succeed("/repo/.git")
     })

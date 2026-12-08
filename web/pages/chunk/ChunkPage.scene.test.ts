@@ -14,6 +14,7 @@ const first = {
   title: "src/a.ts",
   files: [{ _tag: "Modified" as const, path: FilePath.make("src/a.ts"), adds: 3, dels: 1 }],
   adds: 3,
+  review: { _tag: "Unreviewed" as const },
   dels: 1
 }
 
@@ -22,7 +23,9 @@ const view: ChangeView = {
   base: { ref: "main", sha: CommitSha.make("base") },
   head: CommitSha.make("head"),
   chunks: [first],
-  totals: { files: 1, adds: 3, dels: 1 }
+  totals: { files: 1, adds: 3, dels: 1 },
+  progress: { reviewed: 0, total: 1 },
+  settings: { layout: "unified", whitespace: "show" }
 }
 
 describe("ChunkPage", () => {
