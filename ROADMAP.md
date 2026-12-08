@@ -23,11 +23,23 @@ state (Unreviewed, Reviewed with comments, Approved · N open comments) is deriv
 verdict covered, so a rebase that keeps the content keeps it (S-13–S-18, §12).
 Every write carries the change it was made against and gets 409 when the branch or base moved.
 
+**4a. Chunk plans + Overview** — the agent writes `plan.json` (ordered chunks with ids, titles, two-line
+summaries, dependencies and the lines each owns per file, plus Overview notes) and runs
+`stackdiff open --plan`. `checkPlan` refuses, never repairs: unowned or twice-owned lines, unknown files,
+empty chunks, dependencies on later or unknown chunks, broken overview references (R01, R02, R14, S-35:
+exit 2 with the problems as JSON). The accepted plan is stored as a fact with the head and merge base it was
+checked at; `planStack` chunks every later head by tracing each changed line back to the plan's head through
+`git diff`: lines keep their chunk, new lines join the nearest planned line in their hunk, other hunks go to
+"New changes", reverted chunks leave the rail (R03, S-27). A file can be split across chunks; interdiff and
+hide-whitespace keep only the chunk's own hunks. The Overview (headline, paragraph, write path drawn with pele,
+handoffs) is pinned in the rail and is where the first open lands (S-06); chunk pages show the summary and
+what it relies on (S-09). Chunk files are fetched by hash and head; a draft keeps one id until it is saved.
+
 ## Next
 
 | # | Feature | Spec | Scope |
 |---|---|---|---|
-| 4 | Agent sessions + chunk plans + Overview | R01–R03, R11, R13–R15, S-34–S-42, sections 11 and 12 | `open --plan`, `wait`, `reply`, `status`, `close`; the agent chunks its own change in `plan.json` and stackdiff only checks it (R01–R02) and refuses a bad plan; new commits keep hunks in their chunks by content match, new hunks land in a "new changes" chunk or an updated plan; the Overview (wiring nodes, handoffs) comes from the plan as typed data, drawn with `pele` |
+| 4b | Agent sessions | R13, R15, S-36–S-42, section 11 | `wait`, `reply`, `status`, `close`: events with ids, delivered at least once; Sent to agent, Addressed, Agent asked |
 | 5 | Chat per chunk | S-10 | open question, see below |
 | 6 | PR management | section 08, S-20–S-23, section 13 | Open PR dialog (ship some chunks, dependencies ticked), stacked PRs, PR status read from GitHub; code only, never review data (R12) |
 
@@ -58,8 +70,12 @@ A setting overrides the detection. The backend is the service's secret: the dial
 - Packaging: `bun build --compile` per platform, GitHub releases, install script, Homebrew tap.
 - Server restarts in dev when the code changed, not only the version.
 - Clean up old daemon log files in `.git/stackdiff/servers/`.
-- Interdiff once a file is split across chunks (feature 4): `git diff` by path covers the whole file.
-- An Outdated comment whose chunk left the stack shows nowhere until the Overview exists (feature 4).
+- An Outdated comment whose chunk left the stack shows nowhere (spec: in the Overview chat, "from removed
+  chunk 05"; chat is undecided).
+- In a file split across chunks, an interdiff or hide-whitespace hunk that touches two chunks' lines shows in both.
+- R11 (the Overview follows the stack) is the agent's job: a new plan replaces the Overview. Nodes whose chunk
+  left the rail show without a number.
+- §12 "chunk splits in two / two chunks merge" only happen through a new plan; review marks follow the id.
 - S-19 (verdict disabled once the PR is merged or closed) waits for PR status (feature 6).
 - Comments can't be edited or deleted yet.
 - pierre tints the thread row with the line selection while the comment box is open.
