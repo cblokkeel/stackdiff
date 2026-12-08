@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@effect/platform-bun": "4.2.1",
+    "@effect/sql-sqlite-bun": "4.2.1",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
     "@pierre/diffs": "^1.7.3",
