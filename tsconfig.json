@@ -1,15 +1,19 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "jsx": "react-jsx",
-    "strict": true,
-    "noEmit": true,
-    "skipLibCheck": true,
-    "allowImportingTsExtensions": true,
+    "target": "ES2024",
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
-    "types": ["bun"]
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "types": ["bun", "vite/client"],
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "noEmit": true
   },
-  "include": ["src", "web", "test", "vite.config.ts"]
+  "include": ["src", "web", "vite.config.ts", "vitest.config.ts"]
 }
