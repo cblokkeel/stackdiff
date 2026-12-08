@@ -3,10 +3,11 @@ import { AsyncResult } from "effect/reactivity"
 import { Component } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ChunkId } from "../../../src/domain/ids"
-import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
+import type { ChangeView } from "../../../src/domain/view"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
 import { DiffSettingsMenu } from "./DiffSettingsMenu"
+import { chunkRowState } from "./Rail"
 import "./TopBar.css"
 
 const shortSha = (sha: string) => sha.slice(0, 7)
@@ -18,17 +19,12 @@ const Position = <M>(h: Html.H<M>, view: ChangeView) =>
     h.span.class("top-sha").children(shortSha(view.head))
   )
 
-const segmentState = (chunk: ChunkSummary, current: ChunkId | null) => {
-  if (chunk.id === current) return "current"
-  return chunk.review._tag === "Reviewed" ? "reviewed" : "unreviewed"
-}
-
 const Progress = <M>(h: Html.H<M>, view: ChangeView, current: ChunkId | null) =>
   h.span.class("top-progress").children(
     `${view.progress.reviewed}/${view.progress.total} reviewed`,
     h.span.class("top-segments").attr("aria-hidden", "true").children(
       view.chunks.map((chunk) =>
-        h.span.key(chunk.id).class("top-segment").attr("data-state", segmentState(chunk, current))
+        h.span.key(chunk.id).class("top-segment").attr("data-state", chunkRowState(chunk, current))
       )
     )
   )

@@ -169,7 +169,7 @@ export const ChunkPageNoDeps = Html.component({
     SucceededUnmark: ($) => $.model,
     FailedReviewWrite: ($) => $.evolve({ failed: true })
   },
-  subscriptions: () => [HtmlSubscription.keySequences([{ key: "m", message: ChunkPageMessage.PressedMark() }])],
+  subscriptions: () => [HtmlSubscription.shortcuts([{ key: "m", message: ChunkPageMessage.PressedMark() }])],
   head: ({ props, queries }) => [
     Head.title(
       AsyncResult.isSuccess(queries.change)

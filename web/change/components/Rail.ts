@@ -22,8 +22,8 @@ export const ScrollIntoView = Mount.make("ScrollIntoView", {}, (node: HTMLElemen
     return Component.noop
   }))
 
-const rowState = (chunk: ChunkSummary, isCurrent: boolean): ChunkRowState => {
-  if (isCurrent) return "current"
+export const chunkRowState = (chunk: ChunkSummary, current: ChunkId | null): ChunkRowState => {
+  if (chunk.id === current) return "current"
   return chunk.review._tag === "Reviewed" ? "reviewed" : "unreviewed"
 }
 
@@ -41,7 +41,7 @@ const Row = <M>(h: Html.H<M>, chunk: ChunkSummary, current: ChunkId | null) => {
   return (isCurrent ? link.onMount(ScrollIntoView()) : link)
     .children(
       ChunkRow(h, {
-        state: rowState(chunk, isCurrent),
+        state: chunkRowState(chunk, current),
         num: chunk.num,
         title: chunk.title,
         meta: rowMeta(chunk),
@@ -77,7 +77,7 @@ export const RailNoDeps = Html.component({
     return $.run(AppNavigation.Chunk.push({ params: { id: target.id } }).pipe(Command.asNoop))
   },
   subscriptions: () => [
-    HtmlSubscription.keySequences([
+    HtmlSubscription.shortcuts([
       { key: "j", message: RailMessage.PressedNext() },
       { key: "k", message: RailMessage.PressedPrevious() }
     ])
