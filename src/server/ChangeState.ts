@@ -12,8 +12,8 @@ import {
   type WriteSend,
   type WriteUnmark
 } from "../api/Api"
-import { type Comment, isOpen, linesIn, type Place, placeComment, type Side } from "../domain/comments"
-import { type Diff, type FileDiff, lineCounts, pathsOf } from "../domain/diff"
+import { type Comment, isOpen, linesIn, type Place, placeComment, placeOf, type Side } from "../domain/comments"
+import { type FileDiff, lineCounts, pathsOf } from "../domain/diff"
 import type { CommentId, CommitSha, ContentHash } from "../domain/ids"
 import { type Change, type ChangeAt, changedSinceReview, type DiffSettings, sameChange } from "../domain/review"
 import { perFileStack, type Stack } from "../domain/stack"
@@ -81,25 +81,30 @@ export class ChangeState extends Context.Service<ChangeState, {
 
         const placeComments = Effect.fnUntraced(function*(snapshot: Snapshot, comments: ReadonlyArray<Comment>) {
           const { position, stack } = snapshot
-          const rangeOf = (comment: Comment) => ({ from: comment.commit, to: versionOf(position, comment.range.side) })
-          const moveKey = (comment: Comment) => `${comment.commit}..${rangeOf(comment).to}`
-          const moving = comments.filter((comment) => comment.commit !== rangeOf(comment).to)
-          const ranges = new Map(moving.map((comment) => [moveKey(comment), rangeOf(comment)]))
+          const targetOf = (comment: Comment) => versionOf(position, comment.range.side)
+          const moveKey = (comment: Comment) => `${comment.commit}..${targetOf(comment)}`
+          const moving = comments.filter((comment) => comment.commit !== targetOf(comment))
+          const ranges = new Map(moving.map((comment) => [moveKey(comment), { from: comment.commit, to: targetOf(comment) }]))
           const moves = new Map(
-            yield* Effect.forEach(ranges, ([key, { from, to }]) =>
-              git.diff({ from, to, whitespace: "show" }).pipe(
-                Effect.map((diff): readonly [string, Diff | null] => [key, diff]),
-                Effect.orElseSucceed(() => [key, null] as const)
-              ))
+            (yield* Effect.forEach(ranges, ([key, range]) =>
+              git.diff({ ...range, whitespace: "show" }).pipe(
+                Effect.map((diff) => [[key, diff] as const]),
+                Effect.catch((error) =>
+                  Effect.logWarning("stackdiff could not follow comments to the new commit", error).pipe(Effect.as([]))
+                )
+              ))).flat()
           )
-          return new Map(comments.map((comment): readonly [CommentId, Place | null] => {
-            if (!moving.includes(comment)) return [comment.id, placeComment(comment, undefined, stack.chunks)]
-            const diff = moves.get(moveKey(comment)) ?? null
-            return [comment.id, diff === null ? null : placeComment(comment, diff, stack.chunks)]
+          return new Map(comments.flatMap((comment): ReadonlyArray<readonly [CommentId, Place | null]> => {
+            if (!moving.includes(comment)) return [[comment.id, placeComment(comment, undefined, stack.chunks)]]
+            const diff = moves.get(moveKey(comment))
+            return diff === undefined ? [] : [[comment.id, placeComment(comment, diff, stack.chunks)]]
           }))
         })
 
-        const deriveView = Effect.fnUntraced(function*(snapshot: Snapshot) {
+        const lastPlaces = (view: ChangeView | null) =>
+          (view?.comments ?? []).map((comment) => [comment.id, placeOf(comment.state)] as const)
+
+        const deriveView = Effect.fnUntraced(function*(snapshot: Snapshot, last: ChangeView | null) {
           const { position, stack } = snapshot
           const change = changeOf(snapshot)
           const facts = yield* store.facts(change)
@@ -110,9 +115,9 @@ export class ChangeState extends Context.Service<ChangeState, {
                 Effect.orElseSucceed(() => [chunk.id, null] as const)
               ))
           )
-          const places = yield* placeComments(snapshot, facts.comments)
+          const placed = yield* placeComments(snapshot, facts.comments)
           const goneNow = facts.comments
-            .filter((comment) => places.get(comment.id) === null && !facts.outdated.includes(comment.id))
+            .filter((comment) => placed.get(comment.id) === null && !facts.outdated.includes(comment.id))
             .map((comment) => comment.id)
           yield* store.outdate(goneNow, position.head)
           return changeView({
@@ -122,14 +127,14 @@ export class ChangeState extends Context.Service<ChangeState, {
             stack,
             facts: { ...facts, outdated: [...facts.outdated, ...goneNow] },
             interdiffs,
-            places,
+            places: new Map([...lastPlaces(last), ...placed]),
             settings: yield* store.diffSettings
           })
         })
 
         const first = yield* snapshotAt(yield* readPosition)
         const state = yield* SubscriptionRef.make<State>({
-          view: yield* deriveView(first),
+          view: yield* deriveView(first, null),
           current: first,
           previous: null
         })
@@ -137,7 +142,7 @@ export class ChangeState extends Context.Service<ChangeState, {
 
         const refresh = SubscriptionRef.get(state).pipe(
           Effect.flatMap((current) =>
-            Effect.flatMap(deriveView(current.current), (view) => SubscriptionRef.set(state, { ...current, view }))
+            Effect.flatMap(deriveView(current.current, current.view), (view) => SubscriptionRef.set(state, { ...current, view }))
           ),
           oneAtATime.withPermit
         )
@@ -147,7 +152,7 @@ export class ChangeState extends Context.Service<ChangeState, {
           const current = yield* SubscriptionRef.get(state)
           if (samePosition(position, current.current.position)) return
           const next = yield* snapshotAt(position)
-          yield* SubscriptionRef.set(state, { view: yield* deriveView(next), current: next, previous: current.current })
+          yield* SubscriptionRef.set(state, { view: yield* deriveView(next, current.view), current: next, previous: current.current })
         }).pipe(
           oneAtATime.withPermit,
           Effect.catch((error) => Effect.logWarning("stackdiff sync failed, retrying", error))

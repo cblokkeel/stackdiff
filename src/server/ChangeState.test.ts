@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Layer, Ref, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Added, type FileDiff, Modified } from "../domain/diff"
-import { ChunkId, CommitSha, FilePath } from "../domain/ids"
+import { ChunkId, CommentId, CommitSha, FilePath } from "../domain/ids"
 import { Git, type TestRepo } from "../services/git/Git"
 import { Store } from "../services/store/Store"
 import { ChangeState } from "./ChangeState"
@@ -165,5 +165,36 @@ describe("ChangeState", () => {
         after.head,
         ["Changed", "Reviewed"]
       ])
+    }))
+  it.effect("keeps a comment in place when git can't follow it to a new commit, and doesn't mark it outdated", () =>
+    Effect.gen(function*() {
+      const repo = yield* Ref.make(before)
+      const gitFails = { ...after, diffsSince: new Map() }
+      const gitWorks = { ...after, head: CommitSha.make("three") }
+
+      const states = yield* Effect.gen(function*() {
+        const state = yield* ChangeState
+        const first = yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
+        const b = first.chunks[1]!
+        yield* state.comment({
+          change: { branch: "feature", base: "main", head: first.head },
+          id: CommentId.make("c1"),
+          chunk: b.id,
+          path: FilePath.make("b.ts"),
+          range: { side: "new", start: 1, end: 1 },
+          body: "nit"
+        })
+        const stateNow = state.views.pipe(
+          Stream.runHead,
+          Effect.flatMap(Effect.fromOption),
+          Effect.map((view) => view.comments[0]?.state._tag)
+        )
+        yield* commit(repo, gitFails)
+        const whileGitFails = yield* stateNow
+        yield* commit(repo, gitWorks)
+        return [whileGitFails, yield* stateNow]
+      }).pipe(Effect.provide(live(repo)))
+
+      assert.deepStrictEqual(states, ["Open", "Open"])
     }))
 })
