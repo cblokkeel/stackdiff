@@ -2,7 +2,7 @@ import { Effect, Layer, Schema } from "effect"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html, HtmlKeyboard } from "effect/ui/html"
 import { ChangeAt } from "../../../src/domain/review"
-import { type CommentState, CommentView, type LineRange } from "../../../src/domain/comments"
+import { type CommentState, CommentView, type LineRange, placeOf } from "../../../src/domain/comments"
 import { CommentId, ReplyId } from "../../../src/domain/ids"
 import { Button } from "../../kit/Button"
 import { CommentCard } from "../../kit/CommentCard"
@@ -138,7 +138,7 @@ export const CommentThreadNoDeps = Html.component({
   view: (h, model) => {
     const { comment } = h.props
     const status = statusOf[comment.state._tag]
-    const range = rangeLabel(comment.range)
+    const range = rangeLabel(placeOf(comment.state)?.range ?? comment.range)
     if (collapses(comment.state) && !model.expanded) {
       return h.button.class("thread-collapsed").attr("type", "button").attr("aria-expanded", "false")
         .on("click", CommentThreadMessage.PressedToggle())
@@ -154,7 +154,9 @@ export const CommentThreadNoDeps = Html.component({
       CommentCard(h, { initials: "Y", author: "You", time: clockTime(comment.createdAt), range, body: comment.body }),
       comment.state._tag === "Outdated" &&
         h.div.class("thread-written").children(
-          h.p.class("thread-written-note").children(`Written on ${comment.commit.slice(0, 7)}, ${range} of ${comment.path}:`),
+          h.p.class("thread-written-note").children(
+            `Written on ${comment.commit.slice(0, 7)}, ${rangeLabel(comment.range)} of ${comment.path}:`
+          ),
           h.pre.class("thread-written-lines").children(comment.lines.join("\n"))
         ),
       comment.replies.map((reply) =>

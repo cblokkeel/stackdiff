@@ -1,7 +1,7 @@
 import { Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, UiSchema } from "effect/ui"
-import { Html, HtmlKeyboard, HtmlSubscription } from "effect/ui/html"
+import { Html, HtmlSubscription } from "effect/ui/html"
 import { ApprovalId, ChunkId, CommitSha, ContentHash, SendId } from "../../../src/domain/ids"
 import { approveCheck, ChangeAt } from "../../../src/domain/review"
 import { changeAt, type ChangeView, type ChunkSummary } from "../../../src/domain/view"
@@ -101,16 +101,75 @@ const ChunkList = <M>(h: Html.H<M>, label: string, chunks: ReadonlyArray<ChunkSu
     )
   )
 
-const SummaryField = <M>(h: Html.H<M>, text: string, change: (text: string) => M, submit: M) =>
+const SummaryField = <M>(h: Html.H<M>, text: string, change: (text: string) => M) =>
   h.label.class("ra-summary").children(
     h.span.class("ra-summary-label").children("Summary (optional)"),
-    h.textarea.class("ra-summary-input").attr("rows", "2").value(text)
-      .on("input", ({ value }) => change(value))
-      .on("keydown", HtmlKeyboard.shortcuts([{ key: "Enter", mod: true, message: submit, whileTyping: true }]))
+    h.textarea.class("ra-summary-input").attr("rows", "2").value(text).on("input", ({ value }) => change(value))
   )
 
 const SubmitButton = <M>(h: Html.H<M>, label: string, onClick: M) =>
   Button(h, { tone: "primary", label, kbd: "⌘↵", onClick })
+
+const FailureNote = <M>(h: Html.H<M>, failed: WriteFailure | null) =>
+  failed !== null && h.p.class("ra-error").attr("role", "alert").children(failureNote[failed])
+
+const changeSummary = (text: string) => ReviewActionsMessage.ChangedSummary({ text })
+
+const ApproveDialog = (h: Html.H<ReviewActionsMessage>, input: {
+  readonly open: boolean
+  readonly view: ChangeView
+  readonly seen: Seen
+  readonly check: ReturnType<typeof approveCheck<ChunkSummary>>
+  readonly summary: string
+  readonly failed: WriteFailure | null
+}) => {
+  const { view, seen, check } = input
+  const fields = [SummaryField(h, input.summary, changeSummary), FailureNote(h, input.failed)]
+  const close = ReviewActionsMessage.ClosedDialog()
+  const shared = {
+    key: "approve",
+    open: input.open,
+    eyebrow: "Approve",
+    note: "Approval stays on this machine. Nothing goes to GitHub.",
+    onClose: close
+  }
+  if (check.changed.length > 0) {
+    const review = ReviewActionsMessage.PressedReviewChanges()
+    return ConfirmDialog(h, {
+      ...shared,
+      title: `${plural(check.changed.length, "chunk", "chunks")} changed since you opened this (${nums(check.changed)})`,
+      meta: shortSha(seen.head),
+      body: [
+        ChunkList(h, "Changed since you opened this", check.changed),
+        h.p.class("ra-text").children(
+          `Approve anyway approves ${shortSha(seen.head)}, the commit you opened. Anything newer shows as unreviewed.`
+        ),
+        ...fields
+      ],
+      actions: [
+        Button(h, {
+          tone: "secondary",
+          label: "Approve anyway",
+          onClick: ReviewActionsMessage.ConfirmedApprove({ approved: seen.head })
+        }),
+        SubmitButton(h, "Review the changes", review)
+      ],
+      onSubmit: review
+    })
+  }
+  const approve = ReviewActionsMessage.ConfirmedApprove({ approved: view.head })
+  return ConfirmDialog(h, {
+    ...shared,
+    title: `Approve with ${plural(check.unreviewed.length, "chunk", "chunks")} unreviewed?`,
+    meta: shortSha(view.head),
+    body: [ChunkList(h, "Unreviewed", check.unreviewed), ...fields],
+    actions: [
+      Button(h, { tone: "ghost", label: "Cancel", kbd: "Esc", onClick: close }),
+      SubmitButton(h, "Approve", approve)
+    ],
+    onSubmit: approve
+  })
+}
 
 export const ReviewActionsNoDeps = Html.component({
   name: "ReviewActions",
@@ -175,8 +234,7 @@ export const ReviewActionsNoDeps = Html.component({
     const view = h.queries.change.value
     const check = model.seen === null ? null : approveCheck(view.chunks, model.seen.chunks)
     const close = ReviewActionsMessage.ClosedDialog()
-    const changeSummary = (text: string) => ReviewActionsMessage.ChangedSummary({ text })
-    const failure = model.failed !== null && h.p.class("ra-error").attr("role", "alert").children(failureNote[model.failed])
+    const failure = FailureNote(h, model.failed)
     return h.div.class("ra").children(
       model.open === "none" && failure,
       view.unsent > 0 &&
@@ -193,55 +251,24 @@ export const ReviewActionsNoDeps = Html.component({
           h.p.class("ra-text").children(
             "Your review becomes Reviewed with comments until the next commit. The comments stay open as the to-do list."
           ),
-          SummaryField(h, model.summary, changeSummary, ReviewActionsMessage.ConfirmedSend()),
+          SummaryField(h, model.summary, changeSummary),
           failure
         ],
         actions: [
           Button(h, { tone: "ghost", label: "Cancel", kbd: "Esc", onClick: close }),
           SubmitButton(h, "Send comments", ReviewActionsMessage.ConfirmedSend())
         ],
+        onSubmit: ReviewActionsMessage.ConfirmedSend(),
         onClose: close
       }),
       check !== null && model.seen !== null &&
-        ConfirmDialog(h, {
-          key: "approve",
+        ApproveDialog(h, {
           open: model.open === "approve",
-          eyebrow: "Approve",
-          title: check.changed.length > 0
-            ? `${plural(check.changed.length, "chunk", "chunks")} changed since you opened this (${nums(check.changed)})`
-            : `Approve with ${plural(check.unreviewed.length, "chunk", "chunks")} unreviewed?`,
-          meta: shortSha(check.changed.length > 0 ? model.seen.head : view.head),
-          note: "Approval stays on this machine. Nothing goes to GitHub.",
-          body: [
-            check.changed.length > 0
-              ? ChunkList(h, "Changed since you opened this", check.changed)
-              : ChunkList(h, "Unreviewed", check.unreviewed),
-            check.changed.length > 0 &&
-              h.p.class("ra-text").children(
-                `Approve anyway approves ${shortSha(model.seen.head)}, the commit you opened. Anything newer shows as unreviewed.`
-              ),
-            SummaryField(
-              h,
-              model.summary,
-              changeSummary,
-              ReviewActionsMessage.ConfirmedApprove({ approved: check.changed.length > 0 ? model.seen.head : view.head })
-            ),
-            failure
-          ],
-          actions: check.changed.length > 0
-            ? [
-              Button(h, {
-                tone: "secondary",
-                label: "Approve anyway",
-                onClick: ReviewActionsMessage.ConfirmedApprove({ approved: model.seen.head })
-              }),
-              Button(h, { tone: "primary", label: "Review the changes", onClick: ReviewActionsMessage.PressedReviewChanges() })
-            ]
-            : [
-              Button(h, { tone: "ghost", label: "Cancel", kbd: "Esc", onClick: close }),
-              SubmitButton(h, "Approve", ReviewActionsMessage.ConfirmedApprove({ approved: view.head }))
-            ],
-          onClose: close
+          view,
+          seen: model.seen,
+          check,
+          summary: model.summary,
+          failed: model.failed
         })
     )
   }

@@ -89,6 +89,16 @@ describe("ReviewActions", () => {
         .resolve(ApproveChange, ReviewActionsMessage.SucceededWrite())
     }))
 
+  it.effect("confirms the dialog with ⌘↵ from anywhere inside it", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ReviewActionsNoDeps, {})
+      s.loaded("change", viewOf(a1c9, [chunk(1, unreviewed)]))
+        .fireDocument("keydown", { key: "a" })
+        .keydown(HtmlLocator.role("dialog"), "Enter", { meta: true })
+        .expectExact(ApproveChange.make({ change: change(a1c9), approved: a1c9, summary: null }))
+        .resolve(ApproveChange, ReviewActionsMessage.SucceededWrite())
+    }))
+
   it.effect("closes the dialog when it asks to close, on Esc or Cancel", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ReviewActionsNoDeps, {})

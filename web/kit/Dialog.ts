@@ -1,5 +1,5 @@
 import type { View } from "effect/ui"
-import type { Html } from "effect/ui/html"
+import { type Html, HtmlKeyboard } from "effect/ui/html"
 import { Dialog } from "effect/ui/kit"
 import "./Dialog.css"
 
@@ -12,6 +12,7 @@ export const ConfirmDialog = <M, B extends View.Children<M>, A extends View.Chil
   readonly note: string
   readonly body: B
   readonly actions: A
+  readonly onSubmit: M
   readonly onClose: M
 }) =>
   Dialog(h, {
@@ -27,7 +28,9 @@ export const ConfirmDialog = <M, B extends View.Children<M>, A extends View.Chil
         dialog.portal(h.div)?.children(
           dialog.backdrop(h.div.class("dlg-backdrop")),
           dialog.viewport(h.div.class("dlg-viewport")).children(
-            dialog.popup(h.div.class("dlg")).children(
+            dialog.popup(h.div.class("dlg"))
+              .on("keydown", HtmlKeyboard.shortcuts([{ key: "Enter", mod: true, message: options.onSubmit, whileTyping: true }]))
+              .children(
               h.header.class("dlg-head").children(
                 h.div.class("dlg-titles").children(
                   h.span.class("dlg-eyebrow").children(options.eyebrow),

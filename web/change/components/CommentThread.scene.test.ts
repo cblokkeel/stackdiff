@@ -8,6 +8,7 @@ import { commentAt, openAt } from "./testComments"
 
 const change = { branch: "feature", base: "main", head: CommitSha.make("a1c9e2f") }
 const open = openAt("c1", 53, 55)
+const placeOfOpen = { chunk: open.chunk, path: open.path, range: open.range }
 
 describe("CommentThread (S-25)", () => {
   it.effect("shows the comment, its replies and its state, with Reply and Resolve", () =>
@@ -63,5 +64,12 @@ describe("CommentThread (S-25)", () => {
         .click(HtmlLocator.role("button", { name: "Unresolve" }))
         .expectExact(SetResolution.make({ comment: resolved.id, change, resolution: "unresolve" }))
         .resolve(SetResolution, CommentThreadMessage.SucceededResolution())
+    }))
+
+  it.effect("labels a comment with the lines it sits on now, after a commit moved them", () =>
+    Effect.gen(function*() {
+      const moved = { ...open, state: { ...open.state, place: { ...placeOfOpen, range: { side: "new", start: 55, end: 57 } } } } as const
+      const s = yield* HtmlScene.make(CommentThreadNoDeps, { comment: moved, change })
+      s.expect(Locator.className("cc-range")).toHaveText("L55–57")
     }))
 })
