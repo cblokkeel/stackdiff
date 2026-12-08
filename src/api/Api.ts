@@ -7,7 +7,8 @@ import { Change, ChangeAt, DiffSettings } from "../domain/review"
 import { ChangeView } from "../domain/view"
 
 export class ChunkNotFound extends Schema.TaggedError<ChunkNotFound>()("ChunkNotFound", {
-  hash: ContentHash
+  hash: ContentHash,
+  head: CommitSha
 }, { httpApiStatus: 404 }) {}
 
 export class ChangeMoved extends Schema.TaggedError<ChangeMoved>()("ChangeMoved", {
@@ -48,6 +49,7 @@ const WriteOnComment = Schema.Struct({ change: ChangeAt })
 const OnComment = { params: { comment: CommentId }, error: [ChangeMoved, CommentNotFound] }
 
 export const ChunkDiffQuery = Schema.Struct({
+  head: CommitSha,
   whitespace: DiffSettings.fields.whitespace,
   since: Schema.optional(CommitSha)
 })

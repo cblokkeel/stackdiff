@@ -94,7 +94,7 @@ export const RenderDiff = Mount.makeStream(
 
 const DiffsContainer = Html.customElement({ tag: "diffs-container" })
 
-const Composer = Schema.Struct({ path: FilePath, range: LineRange })
+const Composer = Schema.Struct({ path: FilePath, range: LineRange, head: CommitSha })
 type Composer = typeof Composer.Type
 
 const ChunkDiffMessage = UiSchema.TaggedEnum({
@@ -169,6 +169,7 @@ const placedOn = (file: FileDiff, comments: ReadonlyArray<CommentView>, since: C
 const ChunkDiffProps = Schema.Struct({
   chunk: ChunkId,
   hash: ContentHash,
+  head: CommitSha,
   since: Schema.NullOr(CommitSha),
   ...DiffSettings.fields
 })
@@ -193,7 +194,9 @@ export const ChunkDiffNoDeps = Html.component({
       query: ChunkFiles,
       args: ({ props }) => ({
         params: { hash: props.hash },
-        query: props.since === null ? { whitespace: props.whitespace } : { whitespace: props.whitespace, since: props.since }
+        query: props.since === null
+          ? { head: props.head, whitespace: props.whitespace }
+          : { head: props.head, whitespace: props.whitespace, since: props.since }
       })
     },
     change: { query: LiveChange, args: () => ({}) }
@@ -203,7 +206,7 @@ export const ChunkDiffNoDeps = Html.component({
   update: {
     SelectedLines: ($, composer) => {
       if (composer.range.side === "old" && $.props.since !== null) return $.model
-      return $.evolve({ composer: { path: composer.path, range: composer.range } })
+      return $.evolve({ composer: { path: composer.path, range: composer.range, head: $.props.head } })
     },
     ClosedComposer: ($) => $.evolve({ composer: null })
   },
@@ -243,7 +246,12 @@ export const ChunkDiffNoDeps = Html.component({
                     range: composer.range,
                     node: CommentComposer(h, {
                       key: "composer",
-                      props: { change, chunk: h.props.chunk, path: composer.path, range: composer.range },
+                      props: {
+                        change: { ...change, head: composer.head },
+                        chunk: h.props.chunk,
+                        path: composer.path,
+                        range: composer.range
+                      },
                       onEmit: { Closed: () => ChunkDiffMessage.ClosedComposer() }
                     })
                   }] :

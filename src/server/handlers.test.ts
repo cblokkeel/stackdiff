@@ -155,12 +155,11 @@ describe("Api handlers", () => {
         const old = (yield* latestView).chunks[0]!
         yield* commit(repo, second)
         const current = (yield* latestView).chunks[0]!
-        const full = { whitespace: "show" } as const
 
         assert.deepStrictEqual(
           [
-            yield* api.change.chunk({ params: { hash: current.hash }, query: full }),
-            yield* api.change.chunk({ params: { hash: old.hash }, query: full })
+            yield* api.change.chunk({ params: { hash: current.hash }, query: { head: second.head, whitespace: "show" } }),
+            yield* api.change.chunk({ params: { hash: old.hash }, query: { head: first.head, whitespace: "show" } })
           ],
           [[addedFile("a.ts", "a.ts!")], [addedFile("a.ts")]]
         )
@@ -176,7 +175,7 @@ describe("Api handlers", () => {
 
         const interdiff = yield* api.change.chunk({
           params: { hash: current.hash },
-          query: { whitespace: "show", since: first.head }
+          query: { head: second.head, whitespace: "show", since: first.head }
         })
 
         assert.deepStrictEqual(interdiff, [edit])
@@ -191,8 +190,44 @@ describe("Api handlers", () => {
         yield* commit(repo, second)
         yield* commit(repo, third)
 
-        const error = yield* Effect.flip(api.change.chunk({ params: { hash: old.hash }, query: { whitespace: "show" } }))
+        const error = yield* Effect.flip(
+          api.change.chunk({ params: { hash: old.hash }, query: { head: first.head, whitespace: "show" } })
+        )
         assert.strictEqual(error._tag, "ChunkNotFound")
+      })
+    ))
+
+  it.effect("serves a chunk's lines as numbered at the head asked for, when a shift kept its hash", () =>
+    withRepo((repo) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const at = (line: number): FileDiff =>
+          Modified.make({
+            path: FilePath.make("a.ts"),
+            hunks: [{
+              oldStart: line,
+              oldLines: 1,
+              newStart: line,
+              newLines: 1,
+              section: "",
+              lines: [{ kind: "del", text: "old" }, { kind: "add", text: "new" }]
+            }]
+          })
+        const before = { ...first, head: CommitSha.make("before-shift"), diff: { files: [at(10)] } }
+        const after = { ...first, head: CommitSha.make("after-shift"), diff: { files: [at(12)] } }
+        yield* commit(repo, before)
+        const { hash } = (yield* latestView).chunks[0]!
+        yield* commit(repo, after)
+        const startsAt = (head: CommitSha) =>
+          api.change.chunk({ params: { hash }, query: { head, whitespace: "show" } }).pipe(
+            Effect.map((files) => files[0]?.hunks[0]?.newStart)
+          )
+
+        assert.deepStrictEqual([(yield* latestView).chunks[0]!.hash, yield* startsAt(before.head), yield* startsAt(after.head)], [
+          hash,
+          10,
+          12
+        ])
       })
     ))
 })

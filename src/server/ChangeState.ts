@@ -165,12 +165,10 @@ export class ChangeState extends Context.Service<ChangeState, {
 
         const snapshots = (current: State) => [current.current, current.previous].filter((snapshot) => snapshot !== null)
 
-        const findChunk = (current: State, hash: ContentHash) => {
-          for (const snapshot of snapshots(current)) {
-            const chunk = snapshot.stack.chunks.find((candidate) => candidate.hash === hash)
-            if (chunk !== undefined) return { snapshot, chunk }
-          }
-          return undefined
+        const findChunk = (current: State, hash: ContentHash, head: CommitSha) => {
+          const snapshot = snapshots(current).find((candidate) => candidate.position.head === head)
+          const chunk = snapshot?.stack.chunks.find((candidate) => candidate.hash === hash)
+          return snapshot === undefined || chunk === undefined ? undefined : { snapshot, chunk }
         }
 
         const against = Effect.fnUntraced(function*(change: ChangeAt) {
@@ -199,8 +197,8 @@ export class ChangeState extends Context.Service<ChangeState, {
         return ChangeState.of({
           views: SubscriptionRef.changes(state).pipe(Stream.map((current) => current.view)),
           chunkFiles: Effect.fn("ChangeState.chunkFiles")(function*(hash, query) {
-            const found = findChunk(yield* SubscriptionRef.get(state), hash)
-            if (found === undefined) return yield* new ChunkNotFound({ hash })
+            const found = findChunk(yield* SubscriptionRef.get(state), hash, query.head)
+            if (found === undefined) return yield* new ChunkNotFound({ hash, head: query.head })
             const { snapshot, chunk } = found
             if (query.whitespace === "show" && query.since === undefined) return chunk.files
             const diff = yield* git.diff({

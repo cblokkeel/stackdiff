@@ -11,7 +11,14 @@ import { CommentComposer, CommentComposerEvents } from "./CommentComposer"
 import { toPatch } from "./patch"
 import { commentAt, commitChunk, commitPath, openAt } from "./testComments"
 
-const props = { chunk: ChunkId.make("file:a.ts"), hash: ContentHash.make("hash-a"), since: null, layout: "unified", whitespace: "hide" } as const
+const props = {
+  chunk: ChunkId.make("file:a.ts"),
+  hash: ContentHash.make("hash-a"),
+  head: CommitSha.make("a1c9e2f"),
+  since: null,
+  layout: "unified",
+  whitespace: "hide"
+} as const
 
 const file = Modified.make({
   path: commitPath,
@@ -89,6 +96,22 @@ describe("ChunkDiff", () => {
       s.fireDocument("keydown", { key: "Escape" })
         .expectMount(rendered([]))
         .expect(Locator.attr("slot")).toHaveCount(0)
+    }))
+
+  it.effect("writes the comment against the head its lines were selected at, after the head moved", () =>
+    Effect.gen(function*() {
+      const range = { side: "new", start: 2, end: 3 } as const
+      const moved = CommitSha.make("b7d1e00")
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
+      s.loaded("files", [file]).loaded("change", viewWith([]))
+        .expectMount(rendered([]))
+        .mounted(RenderDiff, range)
+        .expectMount(rendered([{ side: "additions", lineNumber: 3 }], range))
+        .props({ ...onCommit, head: moved })
+        .loaded("files", [file])
+        .loaded("change", { ...viewWith([]), head: moved })
+      const [composer] = s.get(Locator.attr("slot", "annotation-additions-3")).children ?? []
+      assert.deepStrictEqual(composer?.props?.change, { branch: "feature", base: "main", head: props.head })
     }))
 
   it.effect("closes the composer once the comment is saved", () =>
