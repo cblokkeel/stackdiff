@@ -169,6 +169,23 @@ export class Git extends Context.Service<Git, {
             Effect.catchTag("GitCommandFailed", () => Effect.succeed(false))
           )
 
+        const remembered = <A>(capacity: number) => {
+          const results = new Map<string, A>()
+          return <E>(key: string, compute: Effect.Effect<A, E>) =>
+            Effect.suspend(() => {
+              const known = results.get(key)
+              if (known !== undefined) return Effect.succeed(known)
+              return Effect.tap(compute, (result) =>
+                Effect.sync(() => {
+                  if (results.size >= capacity) results.delete(results.keys().next().value!)
+                  results.set(key, result)
+                }))
+            })
+        }
+        const isObjectId = (ref: string) => /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(ref)
+        const diffs = remembered<Diff>(200)
+        const parents = remembered<ReadonlyArray<CommitSha>>(200)
+
         const localDefaultBase = Effect.gen(function*() {
           for (const branch of ["main", "master"]) {
             if (yield* refExists(`refs/heads/${branch}`)) return branch
@@ -193,8 +210,8 @@ export class Git extends Context.Service<Git, {
             if (!onBranch.includes(commit)) return yield* notOnBranch
             return commit
           }),
-          diff: (range) =>
-            run([
+          diff: (range) => {
+            const args = [
               "diff",
               "--no-color",
               "--no-ext-diff",
@@ -204,7 +221,10 @@ export class Git extends Context.Service<Git, {
               range.to,
               "--",
               ...(range.paths ?? [])
-            ]).pipe(Effect.map(parseDiff)),
+            ]
+            const diff = run(args).pipe(Effect.map(parseDiff))
+            return isObjectId(range.from) && isObjectId(range.to) ? diffs(args.join("\0"), diff) : diff
+          },
           worktreeRoot: line(["rev-parse", "--show-toplevel"]),
           commonDir: line(["rev-parse", "--path-format=absolute", "--git-common-dir"]),
           entryAt: (commit, path) =>
@@ -231,10 +251,12 @@ export class Git extends Context.Service<Git, {
             const end = rest.indexOf("")
             return yield* new MergeConflict({ paths: rest.slice(0, end === -1 ? undefined : end).map((path) => FilePath.make(path)) })
           }),
-          parentsOf: (commit) =>
-            run(["rev-list", "--parents", "-n", "1", commit]).pipe(
+          parentsOf: (commit) => {
+            const read = run(["rev-list", "--parents", "-n", "1", commit]).pipe(
               Effect.map((out) => out.trim().split(" ").slice(1).map((parent) => CommitSha.make(parent)))
-            ),
+            )
+            return isObjectId(commit) ? parents(commit, read) : read
+          },
           fetch: (branch) =>
             run(["fetch", "--quiet", "origin", `refs/heads/${branch}`]).pipe(
               Effect.andThen(sha(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]))

@@ -1,11 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect } from "effect"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { Effect, Exit } from "effect"
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll } from "vitest"
 import type { Diff } from "../../domain/diff"
-import { FilePath } from "../../domain/ids"
+import { CommitSha, FilePath } from "../../domain/ids"
 import { Git } from "./Git"
 
 const directories: Array<string> = []
@@ -92,6 +92,21 @@ describe("Git", () => {
         "const b = 2",
         "const b = 3"
       ])
+    }).pipe(Effect.provide(Git.layerAt(directory)))
+  })
+
+  it.effect("remembers diffs and parents between commits, but reads refs again", () => {
+    const directory = repoWithFeatureBranch()
+    return Effect.gen(function*() {
+      const git = yield* Git
+      const head = yield* git.head
+      const range = { from: yield* git.mergeBase("main"), to: head, whitespace: "show" } as const
+      const before = yield* git.diff(range)
+      const parents = yield* git.parentsOf(head)
+      renameSync(join(directory, ".git"), join(directory, "moved.git"))
+
+      assert.deepStrictEqual([yield* git.diff(range), yield* git.parentsOf(head)], [before, parents])
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(git.diff({ ...range, to: CommitSha.make("HEAD") }))))
     }).pipe(Effect.provide(Git.layerAt(directory)))
   })
 
