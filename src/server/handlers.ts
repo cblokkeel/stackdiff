@@ -15,6 +15,7 @@ const ChangeHandlers = HttpApiBuilder.group(
       mark: ({ payload }) => state.mark(payload),
       unmark: ({ payload }) => state.unmark(payload),
       setDiffSettings: ({ payload }) => state.setDiffSettings(payload),
+      visit: ({ payload }) => state.visit(payload),
       comment: ({ payload }) => state.comment(payload),
       reply: ({ params, payload }) => state.reply(params.comment, payload),
       resolve: ({ params, payload }) => state.resolve(params.comment, payload.change),

@@ -4,12 +4,13 @@ import { Command, Component, Head, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { WriteMark, WriteUnmark } from "../../../src/api/Api"
 import { ChunkId } from "../../../src/domain/ids"
-import { type ChunkReview, nextToReview } from "../../../src/domain/review"
+import { ChangeAt, type ChunkReview, nextToReview } from "../../../src/domain/review"
 import { changeAt, type ChangeView, type ChunkSummary, neighbour } from "../../../src/domain/view"
 import { ChunkDiff } from "../../change/components/ChunkDiff"
 import { RemovedChunkComments } from "../../change/components/RemovedChunkComments"
 import { LiveChange } from "../../change/queries/LiveChange"
 import { ApiClient, settleWrite, WriteFailure } from "../../change/services/ApiClient"
+import { RecordVisit } from "../../change/services/RecordVisit"
 import { CodeText } from "../../components/CodeText"
 import { EmptyState, NoChanges } from "../../components/EmptyState"
 import { Button, ButtonLink } from "../../kit/Button"
@@ -22,6 +23,7 @@ const Showing = Schema.Literals(["interdiff", "full"])
 type Showing = typeof Showing.Type
 
 export const ChunkPageMessage = UiSchema.TaggedEnum({
+  SawChange: { change: ChangeAt },
   PressedMark: {},
   ChoseShowing: { showing: Showing },
   SucceededMark: {},
@@ -165,12 +167,23 @@ const Actions = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary, onMark:
 export const ChunkPageNoDeps = Html.component({
   name: "ChunkPage",
   props: Schema.Struct({ id: ChunkId }),
-  model: Schema.Struct({ failed: Schema.NullOr(WriteFailure), showing: Showing }),
+  model: Schema.Struct({ failed: Schema.NullOr(WriteFailure), showing: Showing, visited: Schema.Boolean }),
   message: ChunkPageMessage,
-  queries: { change: { query: LiveChange, args: () => ({}) } }
+  queries: {
+    change: {
+      query: LiveChange,
+      args: () => ({}),
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) ? ChunkPageMessage.SawChange({ change: changeAt(result.value) }) : undefined
+    }
+  }
 }).make({
-  init: () => ({ failed: null, showing: "interdiff" as const }),
+  init: () => ({ failed: null, showing: "interdiff" as const, visited: false }),
   update: {
+    SawChange: ($, { change }) =>
+      $.model.visited
+        ? $.model
+        : $.evolve({ visited: true }).run(RecordVisit.make({ write: { change, page: { _tag: "Chunk", id: $.props.id } } })),
     PressedMark: ($) => {
       const view = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value : undefined
       const chunk = view === undefined ? undefined : chunkOf(view, $.props.id)
@@ -230,6 +243,8 @@ export const ChunkPageNoDeps = Html.component({
 
 export const ChunkPage = ChunkPageNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(LiveChange.layer, MarkChunk.layer, UnmarkChunk.layer).pipe(Layer.provide(ApiClient.layer))
+    Layer.mergeAll(LiveChange.layer, MarkChunk.layer, UnmarkChunk.layer, RecordVisit.layer).pipe(
+      Layer.provide(ApiClient.layer)
+    )
   )
 )

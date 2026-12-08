@@ -36,7 +36,8 @@ const viewWith = (prs: ReadonlyArray<PrView>): ChangeView => ({
   session: null,
   prs,
   verdict: { _tag: "Open" },
-  settings: { layout: "unified", whitespace: "show" }
+  settings: { layout: "unified", whitespace: "show" },
+  lastVisit: null
 })
 
 const mounted = Effect.map(HtmlScene.make(PullRequestsNoDeps, {}), (s) =>

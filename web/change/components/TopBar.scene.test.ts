@@ -42,7 +42,8 @@ const view: ChangeView = {
   session: null,
   prs: [],
   verdict: { _tag: "Open" },
-  settings: { layout: "unified", whitespace: "show" }
+  settings: { layout: "unified", whitespace: "show" },
+  lastVisit: null
 }
 
 const segment = (state: string) => Locator.and(Locator.className("top-segment"), Locator.attr("data-state", state))

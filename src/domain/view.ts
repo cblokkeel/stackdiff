@@ -8,6 +8,7 @@ import {
   Counts,
   DiffSettings,
   firstToReview,
+  Page,
   progress,
   type ReviewFacts,
   ReviewState,
@@ -60,7 +61,8 @@ export const ChangeView = Schema.Struct({
   session: Schema.NullOr(SessionView),
   prs: Schema.Array(PrView),
   verdict: Verdict,
-  settings: DiffSettings
+  settings: DiffSettings,
+  lastVisit: Schema.NullOr(Page)
 })
 export type ChangeView = typeof ChangeView.Type
 
@@ -138,19 +140,28 @@ export const changeView = (input: {
     session: session === null ? null : sessionView(session, input.presence),
     prs,
     verdict: verdict(prs, chunks),
-    settings: input.settings
+    settings: input.settings,
+    lastVisit: facts.lastVisit
   }
 }
-
-export type Landing = { readonly _tag: "Overview" } | { readonly _tag: "Chunk"; readonly id: ChunkId }
 
 const untouched = (view: ChangeView) =>
   view.comments.length === 0 && view.chunks.every((chunk) => chunk.review._tag === "Unreviewed")
 
-export const landing = (view: ChangeView): Landing | undefined => {
-  const id = view.chunks.find((chunk) => openCommentsIn(view.comments, chunk.id) > 0)?.id ?? firstToReview(view.chunks)
-  if (id === undefined) return undefined
-  return view.overview !== null && untouched(view) ? { _tag: "Overview" } : { _tag: "Chunk", id }
+const stillShown = (view: ChangeView, page: Page) =>
+  page._tag === "Overview" ? view.overview !== null : view.chunks.some((chunk) => chunk.id === page.id)
+
+const chunkPage = (id: ChunkId): Page => ({ _tag: "Chunk", id })
+
+export const landing = (view: ChangeView): Page | undefined => {
+  const first = view.chunks[0]
+  if (first === undefined) return undefined
+  if (view.overview !== null && view.lastVisit === null && untouched(view)) return { _tag: "Overview" }
+  const withComments = view.chunks.find((chunk) => openCommentsIn(view.comments, chunk.id) > 0)
+  if (withComments !== undefined) return chunkPage(withComments.id)
+  const allReviewed = view.chunks.every((chunk) => chunk.review._tag === "Reviewed")
+  if (allReviewed && view.lastVisit !== null && stillShown(view, view.lastVisit)) return view.lastVisit
+  return chunkPage(firstToReview(view.chunks) ?? first.id)
 }
 
 export const fromRemovedChunks = (view: ChangeView): ReadonlyArray<CommentView> =>

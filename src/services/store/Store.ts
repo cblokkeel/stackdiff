@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 import { Comment, Handed, LineRange, Reply, ReplyAuthor } from "../../domain/comments"
 import { type ChunkId, CommentId, type CommitSha, type EventId, SessionId } from "../../domain/ids"
 import { PlanFact, PlanJson } from "../../domain/plan"
-import { type Change, defaultDiffSettings, DiffSettings, Mark, ReviewEvent, type ReviewFacts } from "../../domain/review"
+import { type Change, defaultDiffSettings, DiffSettings, Mark, Page, ReviewEvent, type ReviewFacts } from "../../domain/review"
 import { type SessionEvent, SessionEventJson } from "../../domain/session"
 import { ChunkAt, Cover, Pushed, Shipped, StackToolSetting } from "../../domain/ship"
 import { Git } from "../git/Git"
@@ -157,6 +157,17 @@ const migrations = SqliteMigrator.layer({
       const sql = yield* SqlClient.SqlClient
       yield* sql`ALTER TABLE pr_pushes ADD COLUMN built TEXT NOT NULL DEFAULT ''`
       yield* sql`UPDATE pr_pushes SET built = commit_sha`
+    }),
+    "0008_visits": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`
+        CREATE TABLE visits (
+          branch TEXT NOT NULL,
+          base TEXT NOT NULL,
+          page TEXT NOT NULL,
+          PRIMARY KEY (branch, base)
+        )
+      `
     })
   })
 })
@@ -166,6 +177,8 @@ const ChangeRow = Schema.Struct({ branch: Schema.String, base: Schema.String })
 const changeRow = (change: Change) => ({ branch: change.branch ?? "", base: change.base })
 
 const DiffSettingsJson = Schema.fromJsonString(DiffSettings)
+
+const PageJson = Schema.fromJsonString(Page)
 
 const StackToolSettingJson = Schema.fromJsonString(StackToolSetting)
 
@@ -240,6 +253,7 @@ export class Store extends Context.Service<Store, {
   readonly savePlan: (change: Change, plan: PlanFact) => Effect.Effect<void>
   readonly diffSettings: Effect.Effect<DiffSettings>
   readonly setDiffSettings: (settings: DiffSettings) => Effect.Effect<void>
+  readonly visit: (change: Change, page: Page) => Effect.Effect<void>
   readonly ship: (change: Change, shipped: Shipped, pushed: Pushed, at: number) => Effect.Effect<void>
   readonly pushed: (pushed: Pushed, at: number) => Effect.Effect<void>
   readonly stackTool: Effect.Effect<StackToolSetting>
@@ -356,6 +370,12 @@ export class Store extends Context.Service<Store, {
         sql`SELECT id, number, url, head, cover FROM prs WHERE branch = ${branch} AND base = ${base} ORDER BY rowid`
     })
 
+    const findVisit = SqlSchema.findOneOption({
+      Request: ChangeRow,
+      Result: Schema.Struct({ page: PageJson }),
+      execute: ({ branch, base }) => sql`SELECT page FROM visits WHERE branch = ${branch} AND base = ${base}`
+    })
+
     const findPushes = SqlSchema.findAll({
       Request: ChangeRow,
       Result: PushedRow,
@@ -454,7 +474,8 @@ export class Store extends Context.Service<Store, {
           events: findEvents(row),
           session: sessionOf(row),
           shipped: findShipped(row),
-          pushes: findPushes(row)
+          pushes: findPushes(row),
+          lastVisit: findVisit(row).pipe(Effect.map(Option.match({ onNone: () => null, onSome: (visit) => visit.page })))
         }).pipe(Effect.orDie)
       },
       mark: (change, mark) =>
@@ -561,6 +582,17 @@ export class Store extends Context.Service<Store, {
       setDiffSettings: (settings) =>
         Schema.encodeEffect(DiffSettingsJson)(settings).pipe(
           Effect.flatMap((value) => saveSetting("diff", value)),
+          Effect.orDie
+        ),
+      visit: (change, page) =>
+        Schema.encodeEffect(PageJson)(page).pipe(
+          Effect.flatMap((json) =>
+            sql`
+              INSERT INTO visits ${sql.insert({ ...changeRow(change), page: json })}
+              ON CONFLICT (branch, base) DO UPDATE SET page = excluded.page
+            `
+          ),
+          Effect.asVoid,
           Effect.orDie
         ),
       ship: (change, shipped, pushed, at) =>

@@ -57,7 +57,8 @@ const viewOf = (list: ReadonlyArray<ChunkSummary>, prs: ReadonlyArray<PrView> = 
   session: null,
   prs,
   verdict: { _tag: "Open" },
-  settings: { layout: "unified", whitespace: "show" }
+  settings: { layout: "unified", whitespace: "show" },
+  lastVisit: null
 })
 
 const shipId = ShipId.make("ship-1")

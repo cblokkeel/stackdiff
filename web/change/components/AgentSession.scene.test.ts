@@ -25,7 +25,8 @@ const viewWith = (status: AgentStatus | null): ChangeView => ({
   session: status === null ? null : { id: SessionId.make("s_7f3a"), agent: "Claude Code", status },
   prs: [],
   verdict: { _tag: "Open" },
-  settings: { layout: "unified", whitespace: "show" }
+  settings: { layout: "unified", whitespace: "show" },
+  lastVisit: null
 })
 
 const mounted = HtmlScene.make(AgentSessionNoDeps, {})

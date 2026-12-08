@@ -50,7 +50,8 @@ const viewOf = (head: CommitSha, chunks: ReadonlyArray<ChunkSummary>, unsent = 0
   session: null,
   prs: [],
   verdict: { _tag: "Open" },
-  settings: { layout: "unified", whitespace: "show" }
+  settings: { layout: "unified", whitespace: "show" },
+  lastVisit: null
 })
 
 const inDialog = (name: RegExp) => Locator.inside(HtmlLocator.role("dialog"), HtmlLocator.role("button", { name }))

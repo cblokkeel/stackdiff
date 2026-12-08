@@ -18,7 +18,7 @@ import {
   ShipId
 } from "../domain/ids"
 import { Plan, PlanProblem } from "../domain/plan"
-import { Change, ChangeAt, DiffSettings } from "../domain/review"
+import { Change, ChangeAt, DiffSettings, Page } from "../domain/review"
 import { SessionEvent, SessionView } from "../domain/session"
 import { PrActionFailed, StackToolSetting, Tool } from "../domain/ship"
 import { ChangeView } from "../domain/view"
@@ -81,6 +81,9 @@ export type WriteApproval = typeof WriteApproval.Type
 
 export const WriteMark = Schema.Struct({ change: ChangeAt, chunk: ChunkId, hash: ContentHash })
 export type WriteMark = typeof WriteMark.Type
+
+export const WriteVisit = Schema.Struct({ change: ChangeAt, page: Page })
+export type WriteVisit = typeof WriteVisit.Type
 
 export const WriteUnmark = Schema.Struct({ change: ChangeAt, chunk: ChunkId })
 export type WriteUnmark = typeof WriteUnmark.Type
@@ -152,6 +155,7 @@ class ChangeGroup extends HttpApiGroup.make("change")
     HttpApiEndpoint.post("mark", "/review/mark", { payload: WriteMark, error: ChangeMoved }),
     HttpApiEndpoint.post("unmark", "/review/unmark", { payload: WriteUnmark, error: ChangeMoved }),
     HttpApiEndpoint.put("setDiffSettings", "/settings/diff", { payload: DiffSettings }),
+    HttpApiEndpoint.put("visit", "/review/visit", { payload: WriteVisit, error: ChangeMoved }),
     HttpApiEndpoint.post("comment", "/comments", { payload: WriteComment, error: [ChangeMoved, RangeNotInChunk] }),
     HttpApiEndpoint.post("reply", "/comments/:comment/replies", { ...OnComment, payload: WriteReply }),
     HttpApiEndpoint.post("resolve", "/comments/:comment/resolve", { ...OnComment, payload: WriteOnComment }),

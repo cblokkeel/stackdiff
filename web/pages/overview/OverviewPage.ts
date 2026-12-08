@@ -1,15 +1,16 @@
 import { Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Component, Head } from "effect/ui"
+import { Component, Head, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import type { ChunkId } from "../../../src/domain/ids"
 import type { Overview } from "../../../src/domain/plan"
-import { firstToReview } from "../../../src/domain/review"
-import type { ChangeView } from "../../../src/domain/view"
+import { ChangeAt, firstToReview } from "../../../src/domain/review"
+import { changeAt, type ChangeView } from "../../../src/domain/view"
 import { RemovedChunkComments } from "../../change/components/RemovedChunkComments"
 import { DrawWiring, toMermaid } from "../../change/components/WiringDiagram"
 import { LiveChange } from "../../change/queries/LiveChange"
 import { ApiClient } from "../../change/services/ApiClient"
+import { RecordVisit } from "../../change/services/RecordVisit"
 import { CodeText } from "../../components/CodeText"
 import { EmptyState } from "../../components/EmptyState"
 import { ButtonLink } from "../../kit/Button"
@@ -77,14 +78,30 @@ const NoOverview = <M>(h: Html.H<M>) =>
     ]
   })
 
+const OverviewPageMessage = UiSchema.TaggedEnum({
+  SawChange: { change: ChangeAt }
+})
+
 export const OverviewPageNoDeps = Html.component({
   name: "OverviewPage",
-  model: Schema.Null,
-  message: Schema.Never,
-  queries: { change: { query: LiveChange, args: () => ({}) } }
+  model: Schema.Struct({ visited: Schema.Boolean }),
+  message: OverviewPageMessage,
+  queries: {
+    change: {
+      query: LiveChange,
+      args: () => ({}),
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) ? OverviewPageMessage.SawChange({ change: changeAt(result.value) }) : undefined
+    }
+  }
 }).make({
-  init: () => null,
-  update: {},
+  init: () => ({ visited: false }),
+  update: {
+    SawChange: ($, { change }) =>
+      $.model.visited
+        ? $.model
+        : $.evolve({ visited: true }).run(RecordVisit.make({ write: { change, page: { _tag: "Overview" } } }))
+  },
   head: ({ queries }) => [
     Head.title(AsyncResult.isSuccess(queries.change) ? queries.change.value.overview?.headline ?? "Overview" : "Overview")
   ],
@@ -110,5 +127,5 @@ export const OverviewPageNoDeps = Html.component({
 })
 
 export const OverviewPage = OverviewPageNoDeps.pipe(
-  Component.provide(LiveChange.layer.pipe(Layer.provide(ApiClient.layer)))
+  Component.provide(Layer.mergeAll(LiveChange.layer, RecordVisit.layer).pipe(Layer.provide(ApiClient.layer)))
 )

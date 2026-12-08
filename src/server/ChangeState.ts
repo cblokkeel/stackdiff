@@ -27,7 +27,8 @@ import {
   type WritePush,
   type WriteShip,
   type WriteToAgent,
-  type WriteUnmark
+  type WriteUnmark,
+  type WriteVisit
 } from "../api/Api"
 import { type Comment, type CommentView, linesIn, type Placement, placeComment, placeOf, type Side } from "../domain/comments"
 import { type Diff, type FileDiff, lineCounts, pathsOf } from "../domain/diff"
@@ -113,6 +114,7 @@ export class ChangeState extends Context.Service<ChangeState, {
   readonly approve: (write: WriteApproval) => Effect.Effect<void, ChangeMoved | ReviewLocked>
   readonly plan: (write: WritePlan) => Effect.Effect<void, ChangeMoved | PlanRefused>
   readonly setDiffSettings: (settings: DiffSettings) => Effect.Effect<void>
+  readonly visit: (write: WriteVisit) => Effect.Effect<void, ChangeMoved>
   readonly sendToAgent: (
     comment: CommentId,
     write: WriteToAgent
@@ -576,6 +578,8 @@ export class ChangeState extends Context.Service<ChangeState, {
             yield* moveTo(current.position).pipe(Effect.orDie)
           }, oneAtATime.withPermit),
           setDiffSettings: (settings) => store.setDiffSettings(settings).pipe(Effect.andThen(refresh)),
+          visit: ({ change, page }) =>
+            against(change).pipe(Effect.andThen(store.visit(change, page)), Effect.andThen(refresh)),
           sendToAgent: Effect.fn("ChangeState.sendToAgent")(function*(comment, write) {
             const found = yield* onComment(comment, write.change)
             const session = yield* liveSession(found.current)

@@ -3,9 +3,9 @@ import { Schema } from "effect"
 import { Added, type Hunk, Renamed } from "./diff"
 import type { Comment } from "./comments"
 import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, SendId, SessionId } from "./ids"
-import { defaultDiffSettings, type ReviewFacts } from "./review"
+import { defaultDiffSettings, type Page, type ReviewFacts } from "./review"
 import { perFileStack } from "./stack"
-import { ChangeView, changeView, fromRemovedChunks, type Landing, landing } from "./view"
+import { ChangeView, changeView, fromRemovedChunks, landing } from "./view"
 
 const noFacts: ReviewFacts = {
   marks: [],
@@ -17,7 +17,8 @@ const noFacts: ReviewFacts = {
   events: [],
   shipped: [],
   pushes: [],
-  session: null
+  session: null,
+  lastVisit: null
 }
 
 const hunk = (lines: Hunk["lines"]): Hunk => ({
@@ -188,12 +189,61 @@ describe("changeView", () => {
     describe("S-06: first open lands on the Overview when the plan has one", () => {
       const overview = { headline: "How it fits", paragraph: "", wiring: { nodes: [], edges: [] }, handoffs: [] }
       const reviewed = { ...view, overview, chunks: view.chunks.map((chunk) => ({ ...chunk, review: { _tag: "Reviewed" as const } })) }
-      const cases: ReadonlyArray<{ name: string; view: ChangeView; lands: Landing | undefined }> = [
+      const cases: ReadonlyArray<{ name: string; view: ChangeView; lands: Page | undefined }> = [
         { name: "nothing marked or commented yet", view: { ...view, overview }, lands: { _tag: "Overview" } },
         { name: "no overview (per-file or a small change, S-02)", view, lands: { _tag: "Chunk", id: batchChunk!.id } },
         { name: "a chunk marked: coming back (S-07)", view: reviewed, lands: { _tag: "Chunk", id: batchChunk!.id } },
         { name: "a comment written (S-24)", view: { ...withComments, overview }, lands: { _tag: "Chunk", id: commitChunk!.id } },
         { name: "no chunks", view: { ...view, overview, chunks: [] }, lands: undefined }
+      ]
+      for (const { name, view, lands } of cases) {
+        it(name, () => assert.deepStrictEqual(landing(view), lands))
+      }
+    })
+
+    describe("S-07: coming back", () => {
+      const overview = { headline: "How it fits", paragraph: "", wiring: { nodes: [], edges: [] }, handoffs: [] }
+      const reviewedOnly = (ids: ReadonlyArray<ChunkId>) =>
+        view.chunks.map((chunk) => ({
+          ...chunk,
+          review: ids.includes(chunk.id) ? { _tag: "Reviewed" as const } : { _tag: "Unreviewed" as const }
+        }))
+      const changed = { _tag: "Changed" as const, since: CommitSha.make("aaa"), interdiff: { adds: 1, dels: 0 } }
+      const allReviewed = reviewedOnly([batchChunk!.id, commitChunk!.id])
+      const leftOn = (page: Page) => ({ ...view, overview, lastVisit: page })
+      const onCommit: Page = { _tag: "Chunk", id: commitChunk!.id }
+      const cases: ReadonlyArray<{ name: string; view: ChangeView; lands: Page | undefined }> = [
+        {
+          name: "visited before but marked nothing: the first unreviewed chunk, not the Overview",
+          view: leftOn({ _tag: "Overview" }),
+          lands: { _tag: "Chunk", id: batchChunk!.id }
+        },
+        {
+          name: "a chunk still unreviewed: that chunk, wherever you left",
+          view: { ...leftOn(onCommit), chunks: reviewedOnly([commitChunk!.id]) },
+          lands: { _tag: "Chunk", id: batchChunk!.id }
+        },
+        {
+          name: "a reviewed chunk changed since: that chunk",
+          view: { ...leftOn({ _tag: "Chunk", id: batchChunk!.id }), chunks: [allReviewed[0]!, { ...allReviewed[1]!, review: changed }] },
+          lands: onCommit
+        },
+        { name: "nothing changed: the chunk you left", view: { ...leftOn(onCommit), chunks: allReviewed }, lands: onCommit },
+        {
+          name: "nothing changed and you left on the Overview: the Overview",
+          view: { ...leftOn({ _tag: "Overview" }), chunks: allReviewed },
+          lands: { _tag: "Overview" }
+        },
+        {
+          name: "the chunk you left is gone: the first chunk",
+          view: { ...leftOn({ _tag: "Chunk", id: ChunkId.make("gone") }), chunks: allReviewed },
+          lands: { _tag: "Chunk", id: batchChunk!.id }
+        },
+        {
+          name: "open comments still come first (S-24)",
+          view: { ...withComments, overview, lastVisit: { _tag: "Chunk", id: batchChunk!.id }, chunks: allReviewed },
+          lands: onCommit
+        }
       ]
       for (const { name, view, lands } of cases) {
         it(name, () => assert.deepStrictEqual(landing(view), lands))

@@ -39,7 +39,8 @@ const view: ChangeView = {
   session: null,
   prs: [],
   verdict: { _tag: "Open" },
-  settings: { layout: "unified", whitespace: "show" }
+  settings: { layout: "unified", whitespace: "show" },
+  lastVisit: null
 }
 
 const rowOf = (name: RegExp, part: string) =>

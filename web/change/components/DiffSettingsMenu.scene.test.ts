@@ -22,7 +22,8 @@ const viewWith = (settings: DiffSettings): ChangeView => ({
   session: null,
   prs: [],
   verdict: { _tag: "Open" },
-  settings
+  settings,
+  lastVisit: null
 })
 
 const unified = viewWith({ layout: "unified", whitespace: "show" })

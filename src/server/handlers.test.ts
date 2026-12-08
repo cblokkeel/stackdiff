@@ -155,6 +155,21 @@ describe("Api handlers", () => {
       })
     ))
 
+  it.effect("keeps the page you last opened in the view, and refuses one made against another branch (S-07)", () =>
+    withRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const { head, chunks: [a] } = yield* latestView
+        const at = { branch: "feature", base: "main", head }
+        yield* api.change.visit({ payload: { change: at, page: { _tag: "Chunk", id: a!.id } } })
+        const error = yield* Effect.flip(
+          api.change.visit({ payload: { change: { ...at, branch: "other" }, page: { _tag: "Overview" } } })
+        )
+
+        assert.deepStrictEqual([error._tag, (yield* latestView).lastVisit], ["ChangeMoved", { _tag: "Chunk", id: a!.id }])
+      })
+    ))
+
   it.effect("serves a chunk's files by content hash, for this view and the one before", () =>
     withRepo((repo) =>
       Effect.gen(function*() {

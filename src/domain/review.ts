@@ -23,6 +23,12 @@ export type DiffSettings = typeof DiffSettings.Type
 
 export const defaultDiffSettings: DiffSettings = { layout: "unified", whitespace: "show" }
 
+export const Page = Schema.Union([
+  Schema.TaggedStruct("Overview", {}),
+  Schema.TaggedStruct("Chunk", { id: ChunkId })
+])
+export type Page = typeof Page.Type
+
 export const Counts = Schema.Struct({ adds: Schema.Int, dels: Schema.Int })
 export type Counts = typeof Counts.Type
 
@@ -133,6 +139,7 @@ export const ReviewFacts = Schema.Struct({
   events: Schema.Array(ReviewEvent),
   session: Schema.NullOr(SessionFacts),
   shipped: Schema.Array(Shipped),
-  pushes: Schema.Array(Pushed)
+  pushes: Schema.Array(Pushed),
+  lastVisit: Schema.NullOr(Page)
 })
 export type ReviewFacts = typeof ReviewFacts.Type

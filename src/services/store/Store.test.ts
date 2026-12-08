@@ -144,6 +144,21 @@ describe("Store", () => {
       ])
     }).pipe(Effect.provide(Store.layerMemory)))
 
+  it.effect("keeps the last page visited per change, replaced whole", () =>
+    Effect.gen(function*() {
+      const store = yield* Store
+      const before = (yield* store.facts(feature)).lastVisit
+      yield* store.visit(feature, { _tag: "Overview" })
+      yield* store.visit(feature, { _tag: "Chunk", id: commit })
+      yield* store.visit(other, { _tag: "Chunk", id: batch })
+
+      assert.deepStrictEqual([before, (yield* store.facts(feature)).lastVisit, (yield* store.facts(other)).lastVisit], [
+        null,
+        { _tag: "Chunk", id: commit },
+        { _tag: "Chunk", id: batch }
+      ])
+    }).pipe(Effect.provide(Store.layerMemory)))
+
   it.effect("stores a comment once, whatever the retries, and keeps it to its change", () =>
     Effect.gen(function*() {
       const store = yield* Store
