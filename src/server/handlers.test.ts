@@ -13,6 +13,7 @@ import type { ChangeView, ChunkSummary } from "../domain/view"
 import { Git, type TestRepo } from "../services/git/Git"
 import { StackTool } from "../services/stack-tool/StackTool"
 import { Store } from "../services/store/Store"
+import { thisBuild } from "./build"
 import { Handlers } from "./handlers"
 import { ChangeState } from "./ChangeState"
 
@@ -77,12 +78,15 @@ const latestView = Effect.gen(function*() {
 const markOf = (chunk: ChunkSummary, head: CommitSha) => ({ change: changeAt(head), chunk: chunk.id, hash: chunk.hash })
 
 describe("Api handlers", () => {
-  it.effect("reports the package version on health", () =>
+  it.effect("reports the package version and the build of the running code on health", () =>
     withRepo(() =>
       Effect.gen(function*() {
         const api = yield* client
 
-        assert.deepStrictEqual(yield* api.system.health(), { version: packageJson.version })
+        const { version } = yield* api.system.health()
+
+        assert.strictEqual(version, thisBuild.version)
+        assert.match(version, new RegExp(`^${packageJson.version}\\+[0-9a-f]{12}$`))
       })
     ))
 

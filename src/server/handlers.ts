@@ -1,7 +1,7 @@
 import { Effect, Layer } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
-import packageJson from "../../package.json" with { type: "json" }
 import { Api } from "../api/Api"
+import { thisBuild } from "./build"
 import { ChangeState } from "./ChangeState"
 
 const ChangeHandlers = HttpApiBuilder.group(
@@ -61,7 +61,7 @@ const PrHandlers = HttpApiBuilder.group(
 const SystemHandlers = HttpApiBuilder.group(
   Api,
   "system",
-  (handlers) => handlers.handle("health", () => Effect.succeed({ version: packageJson.version }))
+  (handlers) => handlers.handle("health", () => Effect.succeed({ version: thisBuild.version }))
 )
 
 export const Handlers = Layer.mergeAll(ChangeHandlers, SessionHandlers, PrHandlers, SystemHandlers)

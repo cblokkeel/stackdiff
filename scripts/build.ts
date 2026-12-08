@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import packageJson from "../package.json" with { type: "json" }
+import { hashText } from "../src/domain/hash"
+import { hashOfFiles, thisBuild } from "../src/server/build"
 
 const targets = ["bun-darwin-arm64", "bun-darwin-x64", "bun-linux-x64", "bun-linux-arm64"]
 
@@ -20,6 +21,8 @@ const webFiles = readdirSync("dist/web", { recursive: true, encoding: "utf8" })
   .filter((file) => statSync(join("dist/web", file)).isFile())
   .sort()
 
+const buildId = hashText(thisBuild.id + hashOfFiles("dist/web", webFiles)).slice(0, 12)
+
 const embedWeb = webFiles.map((file) => `import ${JSON.stringify(`./web/${file}`)} with { type: "file" }`)
 writeFileSync("dist/entry.ts", [...embedWeb, `import "../src/cli/main.ts"`, ""].join("\n"))
 mkdirSync("dist/bin", { recursive: true })
@@ -33,7 +36,7 @@ for (const target of requested.length > 0 ? requested : targets) {
     `--target=${target}`,
     "--asset-naming=[dir]/[name].[ext]",
     "--define",
-    `process.env.STACKDIFF_BUILD=${JSON.stringify(packageJson.version)}`,
+    `process.env.STACKDIFF_BUILD=${JSON.stringify(buildId)}`,
     "dist/entry.ts",
     "--outfile",
     outfile

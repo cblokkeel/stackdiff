@@ -4,7 +4,6 @@ import { HttpApiClient } from "effect/http-api"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { closeSync, openSync } from "node:fs"
 import { dirname, join } from "node:path"
-import packageJson from "../../package.json" with { type: "json" }
 import { Api } from "../api/Api"
 import { hashText } from "../domain/hash"
 import { Git, type GitError } from "../services/git/Git"
@@ -168,7 +167,7 @@ export const ensureServer = Effect.fnUntraced(function*(requestedBase: Option.Op
   const base = Option.isSome(requestedBase) ? requestedBase.value : yield* git.defaultBase
   yield* git.mergeBase(base)
   const files = yield* serverFiles
-  const wanted = { version: packageJson.version, base }
+  const wanted = { version: thisBuild.version, base }
   const plan = yield* planFor(files, wanted)
   if (plan._tag === "Reuse") return plan.server
   return yield* whileStarting(files, Effect.gen(function*() {
@@ -201,7 +200,7 @@ export const registerServer = Effect.fnUntraced(function*(server: Omit<ServerInf
   const json = yield* Schema.encodeEffect(ServerInfoJson)({
     ...server,
     worktree: files.worktree,
-    version: packageJson.version
+    version: thisBuild.version
   }).pipe(Effect.orDie)
   yield* fs.makeDirectory(dirname(files.info), { recursive: true })
   yield* Effect.acquireRelease(fs.writeFileString(files.info, json), () => Effect.ignore(removeInfo(files)))
