@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Option, Schema } from "effect"
+import { Clock, Effect, FileSystem, Option, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { HttpApiClient } from "effect/http-api"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
@@ -43,6 +43,23 @@ export const whatToDo = (running: Option.Option<ServerInfo>, health: Option.Opti
   const server = running.value
   if (health.value.version !== wanted.version || server.base !== wanted.base) return { _tag: "Restart", server }
   return { _tag: "Reuse", server }
+}
+
+interface ServerFile {
+  readonly name: string
+  readonly modifiedAt: number
+}
+
+const keepLogsFor = 7 * 24 * 60 * 60 * 1000
+
+const stemOf = (name: string) => name.slice(0, name.lastIndexOf("."))
+
+export const logsToRemove = (files: ReadonlyArray<ServerFile>, now: number): ReadonlyArray<string> => {
+  const running = new Set(files.filter((file) => file.name.endsWith(".json")).map((file) => stemOf(file.name)))
+  return files
+    .filter((file) => file.name.endsWith(".log") && !running.has(stemOf(file.name)))
+    .filter((file) => now - file.modifiedAt > keepLogsFor)
+    .map((file) => file.name)
 }
 
 const selfCommand = (args: ReadonlyArray<string>, options: ChildProcess.CommandOptions) =>
@@ -118,6 +135,19 @@ const spawnServer = Effect.fnUntraced(function*(files: ServerFiles, base: string
   yield* handle.unref
 }, Effect.scoped)
 
+const removeOldLogs = Effect.fnUntraced(function*(files: ServerFiles) {
+  const fs = yield* FileSystem.FileSystem
+  const folder = dirname(files.log)
+  const now = yield* Clock.currentTimeMillis
+  const names = yield* fs.readDirectory(folder)
+  const found = yield* Effect.forEach(names, (name) =>
+    Effect.map(fs.stat(join(folder, name)), (info) => ({
+      name,
+      modifiedAt: Option.getOrElse(Option.map(info.mtime, (date) => date.getTime()), () => now)
+    })))
+  yield* Effect.forEach(logsToRemove(found, now), (name) => fs.remove(join(folder, name), { force: true }))
+}, (effect) => Effect.ignore(effect))
+
 const waitUntilServing = Effect.fnUntraced(function*(files: ServerFiles, wanted: Wanted) {
   while (true) {
     const plan = yield* planFor(files, wanted)
@@ -175,6 +205,7 @@ export const ensureServer = Effect.fnUntraced(function*(requestedBase: Option.Op
     if (now._tag === "Reuse") return now.server
     if (now._tag === "Restart") yield* terminate(now.server.pid)
     yield* removeInfo(files)
+    yield* removeOldLogs(files)
     yield* spawnServer(files, base)
     return yield* waitUntilServing(files, wanted)
   }))
