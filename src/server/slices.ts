@@ -45,6 +45,22 @@ export const buildSlice = Effect.fnUntraced(function*(slice: Slice) {
   return yield* git.commitTree({ tree, parents: slice.parents, message: slice.message })
 })
 
+interface Landed {
+  readonly commit: CommitSha
+  readonly built: CommitSha
+}
+
+export const keepingWhatLanded = Effect.fnUntraced(function*(fresh: CommitSha, landed: ReadonlyArray<Landed>, message: string) {
+  const git = yield* Git
+  let commit = fresh
+  for (const under of landed) {
+    if (under.built === under.commit) continue
+    const tree = yield* git.mergeTree({ base: under.built, ours: under.commit, theirs: commit })
+    commit = yield* git.commitTree({ tree, parents: yield* git.parentsOf(fresh), message })
+  }
+  return commit
+})
+
 export const restackOnto = Effect.fnUntraced(function*(restack: {
   readonly below: CommitSha
   readonly onto: CommitSha

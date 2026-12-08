@@ -63,7 +63,7 @@ import { changeView, type ChangeView } from "../domain/view"
 import { Git, type GitError, type MergeConflict } from "../services/git/Git"
 import { StackTool } from "../services/stack-tool/StackTool"
 import { type Handing, Store } from "../services/store/Store"
-import { buildSlice, restackOnto, type SliceDoesNotApply } from "./slices"
+import { buildSlice, keepingWhatLanded, restackOnto, type SliceDoesNotApply } from "./slices"
 
 interface Position {
   readonly head: CommitSha
@@ -639,14 +639,25 @@ export class ChangeState extends Context.Service<ChangeState, {
               chunks: view.chunks.length,
               ticked: write.chunks.length
             })
-            const commit = target._tag === "WholeBranch" ? position.head : yield* buildSlice({
-              stack,
-              chunks: sliceChunks(view.prs, write.chunks),
-              base: position.base,
-              head: position.head,
-              parents: [target.on ?? position.base],
-              message: `${write.title}\n\n${write.body}`
-            }).pipe(Effect.provideService(Git, git), prFailure("open"))
+            const below = facts.shipped.at(-1)
+            const under = below === undefined ? undefined : facts.pushes.findLast((push) => push.pr === below.id)
+            const message = `${write.title}\n\n${write.body}`
+            const { commit, built } = target._tag === "WholeBranch"
+              ? { commit: position.head, built: position.head }
+              : yield* Effect.gen(function*() {
+                const fresh = yield* buildSlice({
+                  stack,
+                  chunks: sliceChunks(view.prs, write.chunks),
+                  base: position.base,
+                  head: position.head,
+                  parents: [target.on ?? position.base],
+                  message
+                })
+                const landed = yield* keepingWhatLanded(fresh, under === undefined ? [] : [under], message)
+                if (under === undefined || view.prs.at(-1)?.head === target.onto) return { commit: landed, built: fresh }
+                const tip = yield* git.fetch(target.onto)
+                return { commit: yield* restackOnto({ below: under.commit, onto: tip, top: landed, message }), built: fresh }
+              }).pipe(Effect.provideService(Git, git), prFailure("open"))
             const opened = yield* stackTool.open({
               branch: target.branch,
               commit,
@@ -668,6 +679,7 @@ export class ChangeState extends Context.Service<ChangeState, {
               commit,
               onto: target.onto,
               on: target._tag === "Slice" ? target.on ?? position.base : position.base,
+              built,
               hashes: hashesOf(stack, write.chunks)
             }, yield* now)
             yield* afterPrAction(opened.number)
@@ -677,14 +689,21 @@ export class ChangeState extends Context.Service<ChangeState, {
             const { current, pr, shipped, stacked, last, openBelow, done } = yield* onPr(number, write)
             if (done || pr.next._tag !== "Push") return
             const { position, stack } = current.current
-            const commit = shipped.cover._tag === "Branch" ? position.head : yield* buildSlice({
-              stack,
-              chunks: stacked.flatMap((below) => below.chunks),
-              base: position.base,
-              head: position.head,
-              parents: openBelow === undefined || openBelow.commit === last.on ? [last.commit] : [last.commit, openBelow.commit],
-              message: `Update ${pr.head}`
-            }).pipe(Effect.provideService(Git, git), prFailure("push"))
+            const message = `Update ${pr.head}`
+            const { commit, built } = shipped.cover._tag === "Branch"
+              ? { commit: position.head, built: position.head }
+              : yield* Effect.gen(function*() {
+                const fresh = yield* buildSlice({
+                  stack,
+                  chunks: stacked.flatMap((below) => below.chunks),
+                  base: position.base,
+                  head: position.head,
+                  parents: openBelow === undefined || openBelow.commit === last.on ? [last.commit] : [last.commit, openBelow.commit],
+                  message
+                })
+                const landed = yield* keepingWhatLanded(fresh, [last, ...(openBelow === undefined ? [] : [openBelow])], message)
+                return { commit: landed, built: fresh }
+              }).pipe(Effect.provideService(Git, git), prFailure("push"))
             yield* stackTool.push({ branch: pr.head, commit, lease: last.commit })
             yield* store.pushed({
               id: write.id,
@@ -692,6 +711,7 @@ export class ChangeState extends Context.Service<ChangeState, {
               commit,
               onto: last.onto,
               on: openBelow?.commit ?? last.on,
+              built,
               hashes: hashesOf(stack, pr.chunks)
             }, yield* now)
             yield* afterPrAction(number)
@@ -708,7 +728,10 @@ export class ChangeState extends Context.Service<ChangeState, {
               message: `Restack ${pr.head} onto ${onto}`
             }).pipe(Effect.provideService(Git, git), prFailure("retarget"))
             yield* stackTool.retarget({ number, branch: pr.head, commit, lease: last.commit, onto })
-            yield* store.pushed({ id: write.id, pr: shipped.id, commit, onto, on: tip, hashes: last.hashes }, yield* now)
+            yield* store.pushed(
+              { id: write.id, pr: shipped.id, commit, onto, on: tip, built: last.built, hashes: last.hashes },
+              yield* now
+            )
             yield* afterPrAction(number)
           }),
           refreshPrs,

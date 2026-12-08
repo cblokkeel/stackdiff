@@ -5,9 +5,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { FileDiff } from "../../domain/diff"
-import { ChunkId, CommitSha, PrNumber } from "../../domain/ids"
+import { ChunkId, CommitSha, FilePath, PrNumber } from "../../domain/ids"
 import { chunkHash, type Stack } from "../../domain/stack"
-import { buildSlice } from "../../server/slices"
+import { buildSlice, keepingWhatLanded, restackOnto } from "../../server/slices"
 import { Git } from "../git/Git"
 import { Store } from "../store/Store"
 import { StackTool } from "./StackTool"
@@ -171,6 +171,39 @@ describe("buildSlice (R10: ships base + the ticked chunks without touching your 
         ]
       )
       assert.deepStrictEqual(userState(), before)
+    }).pipe(Effect.provide(services())), 30_000)
+})
+
+describe("restackOnto and keepingWhatLanded (S-22 then S-21)", () => {
+  it.effect("a PR restacked onto a main that moved keeps main's changes when its chunks are pushed again", () =>
+    Effect.gen(function*() {
+      const g = yield* Git
+      const head = yield* g.head
+      const base = yield* g.mergeBase("main")
+      const diff = yield* g.diff({ from: base, to: head, whitespace: "show" })
+      const stack = stackOf(diff.files)
+      const lower = yield* buildSlice({ stack, chunks: [id("top")], base, head, parents: [base], message: "Top" })
+      const upper = yield* buildSlice({ stack, chunks: [id("top"), id("rest")], base, head, parents: [lower], message: "Rest" })
+      const mainAfterMerge = CommitSha.make(git("commit-tree", `${lower}^{tree}`, "-p", base, "-m", "Squashed top"))
+      const withOther = yield* g.writeTree(mainAfterMerge, [
+        { path: FilePath.make("other.ts"), entry: { mode: "100644", blob: yield* g.writeBlob("other\n") } }
+      ])
+      const mainMoved = yield* g.commitTree({ tree: withOther, parents: [mainAfterMerge], message: "Someone else's change" })
+      const restacked = yield* restackOnto({ below: lower, onto: mainMoved, top: upper, message: "Restack" })
+      const fresh = yield* buildSlice({
+        stack,
+        chunks: [id("top"), id("rest")],
+        base,
+        head,
+        parents: [restacked],
+        message: "Update"
+      })
+      const kept = yield* keepingWhatLanded(fresh, [{ commit: restacked, built: upper }], "Update")
+
+      assert.deepStrictEqual(
+        [git("diff", "--name-status", mainMoved, restacked), git("rev-parse", `${kept}^`), git("diff", "--name-status", head, kept)],
+        [git("diff", "--name-status", lower, upper), restacked, "A\tother.ts"]
+      )
     }).pipe(Effect.provide(services())), 30_000)
 })
 

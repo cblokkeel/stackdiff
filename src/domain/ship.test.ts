@@ -197,6 +197,7 @@ const pushed = (n: number, onto: string, hashes: Record<string, string>, commit 
   commit: sha(commit),
   onto,
   on: sha("base"),
+  built: sha(commit),
   hashes: Object.entries(hashes).map(([chunk, h]) => ({ chunk: id(chunk), hash: hash(h) }))
 })
 
@@ -309,7 +310,8 @@ describe("verdict (S-19, section 13)", () => {
     ["every chunk in a closed PR", [prView(1, ["a", "b", "c"], closed)], { _tag: "Locked", reason: "#1290 closed" }],
     ["the bottom merged, the rest still on the stack", [prView(1, ["a"], merged)], { _tag: "Open" }],
     ["the bottom merged, the rest in an open PR", [prView(1, ["a"], merged), prView(2, ["b", "c"], draft)], { _tag: "Open" }],
-    ["both merged", [prView(1, ["a"], merged), prView(2, ["b", "c"], merged)], { _tag: "Locked", reason: "#1290 merged, #1291 merged" }],
+    ["both merged", [prView(1, ["a"], merged), prView(2, ["b", "c"], merged)], { _tag: "Locked", reason: "2 PRs merged" }],
+    ["one merged, one closed", [prView(1, ["a"], merged), prView(2, ["b", "c"], closed)], { _tag: "Locked", reason: "2 PRs merged or closed" }],
     ["status not known yet", [prView(1, ["a", "b", "c"], null)], { _tag: "Open" }]
   ]
   for (const [name, prs, expected] of cases) {

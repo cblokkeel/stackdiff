@@ -28,6 +28,7 @@ export const Pushed = Schema.Struct({
   commit: CommitSha,
   onto: Schema.String,
   on: CommitSha,
+  built: CommitSha,
   hashes: Schema.Array(ChunkAt)
 })
 export type Pushed = typeof Pushed.Type
@@ -155,16 +156,16 @@ export const prViews = (input: {
 
 export const prOf = (prs: ReadonlyArray<PrView>, chunk: ChunkId) => prs.find((pr) => pr.chunks.includes(chunk))
 
-const statusWord = { Merged: "merged", Closed: "closed" } as const
-
 export const verdict = (prs: ReadonlyArray<PrView>, chunks: ReadonlyArray<{ readonly id: ChunkId }>): Verdict => {
-  const owners = chunks.map((chunk) => prOf(prs, chunk.id))
   const finished = prs.filter(isFinished)
+  const owners = chunks.map((chunk) => prOf(prs, chunk.id))
   if (finished.length === 0 || !owners.every((pr) => pr !== undefined && isFinished(pr))) return { _tag: "Open" }
-  const reason = finished
-    .map((pr) => `#${pr.number} ${pr.status?._tag === "Merged" ? statusWord.Merged : statusWord.Closed}`)
-    .join(", ")
-  return { _tag: "Locked", reason }
+  const allMerged = finished.every(isMerged)
+  const [only] = finished
+  if (finished.length === 1 && only !== undefined) {
+    return { _tag: "Locked", reason: `#${only.number} ${allMerged ? "merged" : "closed"}` }
+  }
+  return { _tag: "Locked", reason: `${finished.length} PRs ${allMerged ? "merged" : "merged or closed"}` }
 }
 
 interface Shippable {

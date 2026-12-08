@@ -93,6 +93,7 @@ export class Git extends Context.Service<Git, {
   readonly mergeTree: (
     merge: { readonly base: CommitSha; readonly ours: CommitSha; readonly theirs: CommitSha }
   ) => Effect.Effect<TreeSha, GitError | MergeConflict>
+  readonly parentsOf: (commit: CommitSha) => Effect.Effect<ReadonlyArray<CommitSha>, GitError>
   readonly fetch: (branch: string) => Effect.Effect<CommitSha, GitError>
   readonly push: (move: BranchMove) => Effect.Effect<void, GitError>
   readonly setBranch: (move: BranchMove) => Effect.Effect<void, GitError>
@@ -226,6 +227,10 @@ export class Git extends Context.Service<Git, {
             const end = rest.indexOf("")
             return yield* new MergeConflict({ paths: rest.slice(0, end === -1 ? undefined : end).map((path) => FilePath.make(path)) })
           }),
+          parentsOf: (commit) =>
+            run(["rev-list", "--parents", "-n", "1", commit]).pipe(
+              Effect.map((out) => out.trim().split(" ").slice(1).map((parent) => CommitSha.make(parent)))
+            ),
           fetch: (branch) =>
             run(["fetch", "--quiet", "origin", `refs/heads/${branch}`]).pipe(
               Effect.andThen(sha(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]))
@@ -274,6 +279,7 @@ export class Git extends Context.Service<Git, {
       writeTree: () => Effect.succeed(TreeSha.make("tree")),
       commitTree: (commit) => Effect.succeed(CommitSha.make(`commit-of-${commit.tree}`)),
       mergeTree: () => Effect.succeed(TreeSha.make("merged")),
+      parentsOf: () => Effect.succeed([]),
       fetch: (branch) => Effect.succeed(CommitSha.make(`tip-of-${branch}`)),
       push: () => Effect.void,
       setBranch: () => Effect.void

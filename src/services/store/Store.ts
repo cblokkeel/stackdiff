@@ -152,6 +152,11 @@ const migrations = SqliteMigrator.layer({
           created_at INTEGER NOT NULL
         )
       `
+    }),
+    "0007_pr_pushes_built": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`ALTER TABLE pr_pushes ADD COLUMN built TEXT NOT NULL DEFAULT ''`
+      yield* sql`UPDATE pr_pushes SET built = commit_sha`
     })
   })
 })
@@ -357,7 +362,7 @@ export class Store extends Context.Service<Store, {
       execute: ({ branch, base }) =>
         sql`
           SELECT pr_pushes.id, pr_pushes.pr, pr_pushes.commit_sha AS "commit", pr_pushes.onto, pr_pushes.on_commit AS "on",
-            pr_pushes.hashes
+            pr_pushes.built, pr_pushes.hashes
           FROM pr_pushes JOIN prs ON prs.id = pr_pushes.pr
           WHERE prs.branch = ${branch} AND prs.base = ${base} ORDER BY pr_pushes.rowid
         `
@@ -372,6 +377,7 @@ export class Store extends Context.Service<Store, {
           commit_sha: pushed.commit,
           onto: pushed.onto,
           on_commit: pushed.on,
+          built: pushed.built,
           hashes: yield* Schema.encodeEffect(HashesJson)(pushed.hashes),
           created_at: at
         })
