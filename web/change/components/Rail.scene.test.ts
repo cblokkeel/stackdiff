@@ -1,0 +1,67 @@
+import { describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { Router } from "effect/ui"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
+import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
+import { AppNavigation } from "../../routes"
+import { RailNoDeps, ScrollIntoView } from "./Rail"
+
+const chunk = (num: number, path: string): ChunkSummary => ({
+  id: ChunkId.make(`file:${path}`),
+  hash: ContentHash.make(`hash-${num}`),
+  num,
+  title: path,
+  files: [{ _tag: "Modified", path: FilePath.make(path), adds: 1, dels: 0 }],
+  adds: 1,
+  dels: 0
+})
+
+const [first, second, third] = [chunk(1, "a.ts"), chunk(2, "b.ts"), chunk(3, "c.ts")]
+
+const view: ChangeView = {
+  branch: "feature",
+  base: { ref: "main", sha: CommitSha.make("base") },
+  head: CommitSha.make("head"),
+  chunks: [first, second, third],
+  totals: { files: 3, adds: 3, dels: 0 }
+}
+
+const goTo = (target: ChunkSummary) => AppNavigation.Chunk.push({ params: { id: target.id } })
+
+describe("Rail", () => {
+  it.effect("marks the chunk on screen as the current page", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(RailNoDeps, { current: second.id })
+      s.loaded("change", view).expectMount(ScrollIntoView())
+        .expect(HtmlLocator.role("link", { name: /b\.ts/ })).toHaveAttribute("aria-current", "page")
+        .expect(HtmlLocator.role("link", { name: /a\.ts/ })).toHaveAttribute("aria-current", "false")
+    }))
+
+  for (const [key, target] of [["j", third], ["k", first]] as const) {
+    it.effect(`goes from chunk 2 to chunk ${target.num} on ${key.toUpperCase()}`, () =>
+      Effect.gen(function*() {
+        const s = yield* HtmlScene.make(RailNoDeps, { current: second.id })
+        s.loaded("change", view).expectMount(ScrollIntoView())
+          .fireDocument("keydown", { key })
+          .expectExact(goTo(target))
+          .resolve(Router.Push, "navigated")
+      }))
+  }
+
+  it.effect("stays put at the ends of the stack", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(RailNoDeps, { current: third.id })
+      s.loaded("change", view).expectMount(ScrollIntoView())
+        .fireDocument("keydown", { key: "j" })
+        .expectExact()
+    }))
+
+  it.effect("ignores J while typing in a field", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(RailNoDeps, { current: first.id })
+      s.loaded("change", view).expectMount(ScrollIntoView())
+        .fireDocument("keydown", { key: "j", editable: true })
+        .expectIgnored()
+    }))
+})

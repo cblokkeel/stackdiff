@@ -13,7 +13,7 @@ export type ChunkRowProps = {
 }
 
 const twoDigits = (num: number) => String(num).padStart(2, "0")
-const fileCount = (files: number) => (files === 1 ? "1 file" : `${files} files`)
+export const fileCount = (files: number) => (files === 1 ? "1 file" : `${files} files`)
 
 export const ChunkRow = <M>(h: Html.H<M>, props: ChunkRowProps) =>
   h.div.class("cr").attr("data-state", props.state).children(

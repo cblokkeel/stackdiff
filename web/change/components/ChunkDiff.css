@@ -1,0 +1,28 @@
+.chunk-files {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.chunk-file-diff {
+  border: 1px solid var(--color-line);
+  border-top: 0;
+  --diffs-font-family: var(--font-mono);
+  --diffs-font-size: var(--text-sm);
+  --diffs-line-height: var(--leading-code);
+  --diffs-addition-color-override: var(--color-add);
+  --diffs-deletion-color-override: var(--color-del);
+  --diffs-bg-addition-override: color-mix(in srgb, var(--color-add) 20%, var(--color-ground));
+  --diffs-bg-addition-number-override: color-mix(in srgb, var(--color-add) 20%, var(--color-ground));
+  --diffs-bg-addition-emphasis-override: color-mix(in srgb, var(--color-add) 34%, var(--color-ground));
+  --diffs-bg-deletion-override: color-mix(in srgb, var(--color-del) 20%, var(--color-ground));
+  --diffs-bg-deletion-number-override: color-mix(in srgb, var(--color-del) 20%, var(--color-ground));
+  --diffs-bg-deletion-emphasis-override: color-mix(in srgb, var(--color-del) 34%, var(--color-ground));
+  --diffs-header-font-family: var(--font-mono);
+  --diffs-bg-context-override: var(--color-ground);
+  --diffs-bg-context-gutter-override: var(--color-ground);
+  --diffs-bg-separator-override: var(--color-surface);
+  --diffs-fg-number-override: var(--color-ink-faint);
+}
+.chunk-diff-note {
+  color: var(--color-ink-muted);
+}

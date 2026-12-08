@@ -1,0 +1,48 @@
+import { Schema } from "effect"
+import { Head, Router, UiSchema } from "effect/ui"
+import { Html, HtmlHead } from "effect/ui/html"
+import "./App.css"
+import { Rail } from "./change/components/Rail"
+import { TopBar } from "./change/components/TopBar"
+import { EmptyState } from "./components/EmptyState"
+import { ChunkPage } from "./pages/chunk/ChunkPage"
+import { IndexPage } from "./pages/IndexPage"
+import { AppRoute } from "./routes"
+
+const AppMessage = UiSchema.TaggedEnum({
+  ChangedRoute: { route: AppRoute }
+})
+
+export const App = Html.component({
+  name: "App",
+  props: Schema.Struct({ route: AppRoute }),
+  model: Schema.Struct({ route: AppRoute }),
+  message: AppMessage
+}).make({
+  init: ($) => ({ route: $.props.route }),
+  update: {
+    ChangedRoute: (_, { route }) => ({ route })
+  },
+  subscriptions: ({ model }) => [
+    Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route }))
+  ],
+  head: () => [Head.titleTemplate((title) => `${title} · stackdiff`), HtmlHead.lang("en")],
+  view: (h, { route }) =>
+    h.div.class("app").children(
+      TopBar(h, { key: "top" }),
+      h.div.class("app-body").children(
+        Rail(h, { key: "rail", props: { current: route._tag === "Chunk" ? route.params.id : null } }),
+        h.main.class("app-main").children(
+          AppRoute.match(route, {
+            Index: (route) => IndexPage(h, { key: AppRoute.printPath(route) }),
+            Chunk: (route) => ChunkPage(h, { key: AppRoute.printPath(route), props: { id: route.params.id } }),
+            NotFound: () =>
+              EmptyState(h, {
+                title: "Page not found",
+                children: [h.a.attr("href", AppRoute.Index.href()).children("Back to the review")]
+              })
+          })
+        )
+      )
+    )
+})

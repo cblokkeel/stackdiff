@@ -1,0 +1,42 @@
+.chunk-head {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+  margin-bottom: 24px;
+}
+.chunk-num {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  flex: none;
+}
+.chunk-num-big {
+  font: 400 48px / 0.9 var(--font-display);
+}
+.chunk-num-of {
+  font: var(--text-sm) var(--font-mono);
+  color: var(--color-ink-faint);
+}
+.chunk-titles {
+  min-width: 0;
+}
+.chunk-title {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: var(--tracking-tight);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.chunk-meta {
+  display: flex;
+  gap: 14px;
+  margin-top: 10px;
+  font: var(--text-sm) var(--font-mono);
+  color: var(--color-ink-faint);
+}
+.chunk-add {
+  color: var(--color-add);
+}
+.chunk-del {
+  color: var(--color-del);
+}

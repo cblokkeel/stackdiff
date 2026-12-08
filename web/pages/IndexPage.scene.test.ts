@@ -1,0 +1,46 @@
+import { describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { Router } from "effect/ui"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
+import { ChunkId, CommitSha, ContentHash, FilePath } from "../../src/domain/ids"
+import type { ChangeView } from "../../src/domain/view"
+import { AppNavigation } from "../routes"
+import { IndexPageNoDeps } from "./IndexPage"
+
+const empty: ChangeView = {
+  branch: "feature",
+  base: { ref: "main", sha: CommitSha.make("base") },
+  head: CommitSha.make("0123456789abcdef"),
+  chunks: [],
+  totals: { files: 0, adds: 0, dels: 0 }
+}
+
+const first = {
+  id: ChunkId.make("file:a.ts"),
+  hash: ContentHash.make("hash-a"),
+  num: 1,
+  title: "a.ts",
+  files: [{ _tag: "Added" as const, path: FilePath.make("a.ts"), adds: 1, dels: 0 }],
+  adds: 1,
+  dels: 0
+}
+
+describe("IndexPage", () => {
+  it.effect("opens the first chunk in place of the index", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(IndexPageNoDeps, {})
+      s.loaded("change", { ...empty, chunks: [first], totals: { files: 1, adds: 1, dels: 0 } })
+        .expectExact(AppNavigation.Chunk.replace({ params: { id: first.id } }))
+        .resolve(Router.Replace, "navigated")
+    }))
+
+  it.effect("says there is nothing to review when the diff is empty", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(IndexPageNoDeps, {})
+      s.loaded("change", empty)
+        .expectExact()
+        .expect(HtmlLocator.role("heading", { name: "Nothing to review" })).toExist()
+        .expect(Locator.className("empty-body")).toHaveText("No changes between main and 0123456.")
+    }))
+})

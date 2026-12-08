@@ -1,7 +1,0 @@
-.rail-preview {
-  width: 320px;
-  min-height: 100vh;
-  padding-top: var(--spacing-2);
-  background: var(--color-surface);
-  border-right: 1px solid var(--color-line);
-}

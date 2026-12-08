@@ -3,9 +3,22 @@
   box-sizing: border-box;
 }
 
+html,
+body {
+  height: 100%;
+}
+
 body {
   background: var(--color-ground);
   color: var(--color-ink);
   font: var(--text-base) / 1.5 var(--font-sans);
   -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+}
+
+#app {
+  height: 100%;
 }

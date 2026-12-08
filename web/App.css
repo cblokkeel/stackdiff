@@ -1,0 +1,19 @@
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.app-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.app-main {
+  padding: 32px 40px;
+  overflow-y: auto;
+}
+.page-note {
+  color: var(--color-ink-muted);
+}
