@@ -23,3 +23,6 @@ export type SendId = typeof SendId.Type
 
 export const ApprovalId = Schema.String.pipe(Schema.brand("ApprovalId"))
 export type ApprovalId = typeof ApprovalId.Type
+
+export const PlanId = Schema.String.pipe(Schema.brand("PlanId"))
+export type PlanId = typeof PlanId.Type

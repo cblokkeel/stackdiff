@@ -35,6 +35,7 @@ const input = {
   base: { ref: "main", sha: CommitSha.make("aaa") },
   head: CommitSha.make("bbb"),
   stack: perFileStack({ files: [commit, batch] }),
+  plan: null,
   content: ContentHash.make("stack"),
   facts: noFacts,
   interdiffs: new Map(),
@@ -66,6 +67,7 @@ describe("changeView", () => {
     const empty = changeView({
       ...input,
       stack: perFileStack({ files: [] }),
+      plan: null,
       interdiffs: new Map()
     })
 

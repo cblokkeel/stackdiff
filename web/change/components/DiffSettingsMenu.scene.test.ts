@@ -11,6 +11,8 @@ const viewWith = (settings: DiffSettings): ChangeView => ({
   branch: "feature",
   base: { ref: "main", sha: CommitSha.make("base") },
   head: CommitSha.make("head"),
+  chunker: { _tag: "PerFile" },
+  overview: null,
   chunks: [],
   totals: { files: 0, adds: 0, dels: 0 },
   progress: { reviewed: 0, total: 0 },

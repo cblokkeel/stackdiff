@@ -1,12 +1,13 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Ref, Stream } from "effect"
+import { Effect, Layer, Ref, Schema, Stream } from "effect"
 import { HttpServer } from "effect/http"
 import { HttpApiTest } from "effect/http-api"
 import { TestClock } from "effect/testing"
 import packageJson from "../../package.json" with { type: "json" }
-import { Api } from "../api/Api"
-import { Added, type FileDiff, Modified } from "../domain/diff"
-import { ApprovalId, CommentId, CommitSha, FilePath, ReplyId, SendId } from "../domain/ids"
+import { Api, PlanRefused } from "../api/Api"
+import { Added, Deleted, type FileDiff, Modified } from "../domain/diff"
+import { Plan } from "../domain/plan"
+import { ApprovalId, ChunkId, CommentId, CommitSha, FilePath, PlanId, ReplyId, SendId } from "../domain/ids"
 import type { ChunkSummary } from "../domain/view"
 import { Git, type TestRepo } from "../services/git/Git"
 import { Store } from "../services/store/Store"
@@ -459,3 +460,98 @@ it.effect("answers 409 to a mark made against another branch", () =>
       assert.deepStrictEqual([error._tag, (yield* latestView).progress.reviewed], ["ChangeMoved", 0])
     })
   ))
+
+const planOf = (owners: { readonly a: string; readonly b: string }) =>
+  Schema.decodeUnknownSync(Plan)({
+    agent: "Claude Code",
+    chunks: [
+      { id: "first", title: "First", summary: "Adds a.\nStands alone.", owns: [{ path: owners.a }] },
+      { id: "second", title: "Second", summary: "Adds b.\nRelies on first.", dependsOn: ["first"], owns: [{ path: owners.b }] }
+    ],
+    overview: { headline: "How it fits", paragraph: "a then b.", wiring: { nodes: [], edges: [] }, handoffs: [] }
+  })
+
+const goodPlan = planOf({ a: "a.ts", b: "b.ts" })
+
+describe("Chunk plans (S-34, S-35, R03)", () => {
+  it.effect("chunks the change by an accepted plan, and sending it again is harmless", () =>
+    withRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const write = { change: changeAt(first.head), id: PlanId.make("p1"), plan: goodPlan }
+        yield* api.change.plan({ payload: write })
+        yield* api.change.plan({ payload: write })
+        const view = yield* latestView
+
+        assert.deepStrictEqual(
+          [view.chunker, view.overview?.headline, view.chunks.map((chunk) => [chunk.id, chunk.summary, chunk.dependsOn])],
+          [{ _tag: "Plan", agent: "Claude Code" }, "How it fits", [
+            [ChunkId.make("first"), "Adds a.\nStands alone.", []],
+            [ChunkId.make("second"), "Adds b.\nRelies on first.", [ChunkId.make("first")]]
+          ]]
+        )
+      })
+    ))
+
+  it.effect("refuses a plan that leaves lines without a chunk, lists them, and changes nothing", () =>
+    withRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const error = yield* Effect.flip(api.change.plan({
+          payload: { change: changeAt(first.head), id: PlanId.make("p1"), plan: planOf({ a: "a.ts", b: "a.ts" }) }
+        }))
+
+        assert.deepStrictEqual(error, new PlanRefused({
+          problems: [
+            { _tag: "Unowned", path: FilePath.make("b.ts"), hunk: "@@ -0,0 +1,1 @@", new: [{ start: 1, end: 1 }], old: [] },
+            {
+              _tag: "OwnedTwice",
+              path: FilePath.make("a.ts"),
+              hunk: "@@ -0,0 +1,1 @@",
+              chunks: [ChunkId.make("first"), ChunkId.make("second")],
+              new: [{ start: 1, end: 1 }],
+              old: []
+            }
+          ]
+        }))
+        assert.deepStrictEqual((yield* latestView).chunker, { _tag: "PerFile" })
+      })
+    ))
+
+  it.effect("says the change moved when the plan was checked against another head", () =>
+    withRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const error = yield* Effect.flip(api.change.plan({
+          payload: { change: changeAt(CommitSha.make("elsewhere")), id: PlanId.make("p1"), plan: goodPlan }
+        }))
+
+        assert.strictEqual(error._tag, "ChangeMoved")
+      })
+    ))
+
+  it.effect("keeps planned chunks after a commit and puts unplanned lines in New changes (S-27)", () =>
+    withRepo((repo) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        yield* api.change.plan({ payload: { change: changeAt(first.head), id: PlanId.make("p1"), plan: goodPlan } })
+        const before = (yield* latestView).chunks
+        const c = addedFile("c.ts")
+        yield* commit(repo, {
+          ...first,
+          head: CommitSha.make("with-c"),
+          diff: { files: [...first.diff.files, c] },
+          diffsSince: new Map([[CommitSha.make("with-c"), { files: [Deleted.make({ path: c.path, hunks: c.hunks })] }]])
+        })
+        const after = (yield* latestView).chunks
+
+        assert.deepStrictEqual(after.map((chunk) => [chunk.id, chunk.title]), [
+          [ChunkId.make("first"), "First"],
+          [ChunkId.make("second"), "Second"],
+          [ChunkId.make("new-changes"), "New changes"]
+        ])
+        assert.deepStrictEqual(after.slice(0, 2).map((chunk) => chunk.hash), before.map((chunk) => chunk.hash))
+      })
+    ))
+})
+

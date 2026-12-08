@@ -1,10 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Comment } from "../../domain/comments"
-import { ApprovalId, ChunkId, CommentId, CommitSha, ContentHash, FilePath, ReplyId, SendId } from "../../domain/ids"
+import { ApprovalId, ChunkId, CommentId, CommitSha, ContentHash, FilePath, PlanId, ReplyId, SendId } from "../../domain/ids"
+import type { PlanFact } from "../../domain/plan"
 import { type Change, defaultDiffSettings, type Mark, type ReviewEvent } from "../../domain/review"
 import { Store } from "./Store"
 
@@ -50,7 +51,32 @@ const approval: Extract<ReviewEvent, { _tag: "Approval" }> = {
   summary: null
 }
 
+const planFact = (id: string, title: string): PlanFact => ({
+  id: PlanId.make(id),
+  head: CommitSha.make("3e1a9f0"),
+  base: CommitSha.make("5b0d1aa"),
+  plan: {
+    agent: "Claude Code",
+    chunks: [{ id: ChunkId.make("batch"), title, summary: "Adds it.", owns: [{ path: FilePath.make("src/batch.ts") }] }]
+  }
+})
+
 describe("Store", () => {
+  it.effect("keeps the latest plan per change as given, and storing one twice is harmless", () =>
+    Effect.gen(function*() {
+      const store = yield* Store
+      const first = planFact("p1", "Queue frames")
+      const second = { ...planFact("p2", "Queue frames in a batch"), head: CommitSha.make("b7d1e00") }
+      yield* store.savePlan(feature, first)
+      yield* store.savePlan(feature, second)
+      yield* store.savePlan(feature, second)
+
+      assert.deepStrictEqual(
+        [yield* store.plan(feature), yield* store.plan(other)],
+        [Option.some(second), Option.none()]
+      )
+    }).pipe(Effect.provide(Store.layerMemory)))
+
   it.effect("keeps one mark per chunk, so marking twice is harmless", () =>
     Effect.gen(function*() {
       const store = yield* Store

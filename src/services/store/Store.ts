@@ -4,6 +4,7 @@ import { SqlClient, SqlSchema } from "effect/sql"
 import { dirname, join } from "node:path"
 import { Comment, LineRange, Reply } from "../../domain/comments"
 import { type ChunkId, CommentId, type CommitSha } from "../../domain/ids"
+import { PlanFact, PlanJson } from "../../domain/plan"
 import { type Change, defaultDiffSettings, DiffSettings, Mark, ReviewEvent, type ReviewFacts } from "../../domain/review"
 import { Git } from "../git/Git"
 
@@ -74,6 +75,19 @@ const migrations = SqliteMigrator.layer({
       yield* sql`ALTER TABLE review_events ADD COLUMN content TEXT NOT NULL DEFAULT ''`
       yield* sql`UPDATE review_events SET head = approved WHERE kind = 'Approval'`
       yield* sql`ALTER TABLE review_events DROP COLUMN approved`
+    }),
+    "0004_plans": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`
+        CREATE TABLE plans (
+          id TEXT PRIMARY KEY,
+          branch TEXT NOT NULL,
+          base TEXT NOT NULL,
+          head TEXT NOT NULL,
+          base_sha TEXT NOT NULL,
+          plan TEXT NOT NULL
+        )
+      `
     })
   })
 })
@@ -92,6 +106,8 @@ const CommentRow = Schema.Struct({
 
 const IdRow = Schema.Struct({ id: CommentId })
 
+const PlanRow = Schema.Struct({ ...PlanFact.fields, plan: PlanJson })
+
 type Send = Extract<ReviewEvent, { _tag: "Send" }>
 type Approval = Extract<ReviewEvent, { _tag: "Approval" }>
 
@@ -106,6 +122,8 @@ export class Store extends Context.Service<Store, {
   readonly outdate: (comments: ReadonlyArray<CommentId>, head: CommitSha) => Effect.Effect<void>
   readonly send: (change: Change, send: Send, comments: ReadonlyArray<CommentId>) => Effect.Effect<void>
   readonly approve: (change: Change, approval: Approval) => Effect.Effect<void>
+  readonly plan: (change: Change) => Effect.Effect<Option.Option<PlanFact>>
+  readonly savePlan: (change: Change, plan: PlanFact) => Effect.Effect<void>
   readonly diffSettings: Effect.Effect<DiffSettings>
   readonly setDiffSettings: (settings: DiffSettings) => Effect.Effect<void>
 }>()("stackdiff/services/Store") {
@@ -162,6 +180,16 @@ export class Store extends Context.Service<Store, {
         sql`
           SELECT kind AS _tag, id, head, content, summary
           FROM review_events WHERE branch = ${branch} AND base = ${base} ORDER BY rowid
+        `
+    })
+
+    const findPlan = SqlSchema.findOneOption({
+      Request: ChangeRow,
+      Result: PlanRow,
+      execute: ({ branch, base }) =>
+        sql`
+          SELECT id, head, base_sha AS base, plan FROM plans
+          WHERE branch = ${branch} AND base = ${base} ORDER BY rowid DESC LIMIT 1
         `
     })
 
@@ -260,6 +288,18 @@ export class Store extends Context.Service<Store, {
           yield* sql`INSERT INTO sent ${sql.insert(rows)} ON CONFLICT (comment) DO NOTHING`
         }).pipe(sql.withTransaction, Effect.orDie),
       approve: (change, approval) => insertEvent(change, approval).pipe(Effect.asVoid, Effect.orDie),
+      plan: (change) => findPlan(changeRow(change)).pipe(Effect.orDie),
+      savePlan: (change, fact) =>
+        Schema.encodeEffect(PlanJson)(fact.plan).pipe(
+          Effect.flatMap((plan) =>
+            sql`
+              INSERT INTO plans ${sql.insert({ id: fact.id, ...changeRow(change), head: fact.head, base_sha: fact.base, plan })}
+              ON CONFLICT (id) DO NOTHING
+            `
+          ),
+          Effect.asVoid,
+          Effect.orDie
+        ),
       diffSettings: findDiffSettings(undefined).pipe(
         Effect.map(Option.match({ onNone: () => defaultDiffSettings, onSome: (row) => row.value })),
         Effect.orDie

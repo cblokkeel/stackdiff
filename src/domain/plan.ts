@@ -1,7 +1,7 @@
 import { Schema, SchemaTransformation } from "effect"
 import { lineMover, pathOnSide, type Side } from "./comments"
 import type { Diff, FileDiff, Hunk, Line } from "./diff"
-import { ChunkId, FilePath } from "./ids"
+import { ChunkId, CommitSha, FilePath, PlanId } from "./ids"
 import { type Chunk, chunkHash, type Stack } from "./stack"
 
 const LineNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
@@ -91,6 +91,9 @@ export const Plan = Schema.Struct({
 export type Plan = typeof Plan.Type
 
 export const PlanJson = Schema.fromJsonString(Plan)
+
+export const PlanFact = Schema.Struct({ id: PlanId, head: CommitSha, base: CommitSha, plan: Plan })
+export type PlanFact = typeof PlanFact.Type
 
 export const agentOf = (plan: Plan) => plan.agent ?? "agent"
 

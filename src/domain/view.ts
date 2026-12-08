@@ -13,6 +13,7 @@ import {
   ReviewState,
   reviewState
 } from "./review"
+import { agentOf, Overview, type Plan } from "./plan"
 import type { Stack } from "./stack"
 
 const CountFields = Counts.fields
@@ -28,16 +29,26 @@ export const ChunkSummary = Schema.Struct({
   hash: ContentHash,
   num: Schema.Int,
   title: Schema.String,
+  summary: Schema.NullOr(Schema.String),
+  dependsOn: Schema.Array(ChunkId),
   files: Schema.Array(FileSummary),
   review: ChunkReview,
   ...CountFields
 })
 export type ChunkSummary = typeof ChunkSummary.Type
 
+export const Chunker = Schema.Union([
+  Schema.TaggedStruct("PerFile", {}),
+  Schema.TaggedStruct("Plan", { agent: Schema.String })
+])
+export type Chunker = typeof Chunker.Type
+
 export const ChangeView = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   base: Schema.Struct({ ref: Schema.String, sha: CommitSha }),
   head: CommitSha,
+  chunker: Chunker,
+  overview: Schema.NullOr(Overview),
   chunks: Schema.Array(ChunkSummary),
   totals: Schema.Struct({ files: Schema.Int, ...CountFields }),
   progress: Schema.Struct({ reviewed: Schema.Int, total: Schema.Int }),
@@ -60,6 +71,7 @@ export const changeView = (input: {
   readonly base: { readonly ref: string; readonly sha: CommitSha }
   readonly head: CommitSha
   readonly stack: Stack
+  readonly plan: Plan | null
   readonly content: ContentHash
   readonly facts: ReviewFacts
   readonly interdiffs: ReadonlyMap<ChunkId, Counts | null>
@@ -73,6 +85,8 @@ export const changeView = (input: {
     hash: chunk.hash,
     num: index + 1,
     title: chunk.title,
+    summary: chunk.summary,
+    dependsOn: chunk.dependsOn,
     files: chunk.files.map(fileSummary),
     review: chunkReview(chunk, facts.marks, input.interdiffs),
     ...lineCounts(chunk.files)
@@ -89,6 +103,8 @@ export const changeView = (input: {
     branch: input.branch,
     base: input.base,
     head: input.head,
+    chunker: input.plan === null ? { _tag: "PerFile" } : { _tag: "Plan", agent: agentOf(input.plan) },
+    overview: input.plan?.overview ?? null,
     chunks,
     totals: { files: files.length, ...lineCounts(files) },
     progress: progress(chunks),

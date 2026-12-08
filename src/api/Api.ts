@@ -2,7 +2,8 @@ import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { Anchor } from "../domain/comments"
 import { FileDiff } from "../domain/diff"
-import { ApprovalId, ChunkId, CommentId, CommitSha, ContentHash, ReplyId, SendId } from "../domain/ids"
+import { ApprovalId, ChunkId, CommentId, CommitSha, ContentHash, PlanId, ReplyId, SendId } from "../domain/ids"
+import { Plan, PlanProblem } from "../domain/plan"
 import { Change, ChangeAt, DiffSettings } from "../domain/review"
 import { ChangeView } from "../domain/view"
 
@@ -22,6 +23,10 @@ export class RangeNotInChunk extends Schema.TaggedError<RangeNotInChunk>()("Rang
 export class CommentNotFound extends Schema.TaggedError<CommentNotFound>()("CommentNotFound", {
   comment: CommentId
 }, { httpApiStatus: 404 }) {}
+
+export class PlanRefused extends Schema.TaggedError<PlanRefused>()("PlanRefused", {
+  problems: Schema.Array(PlanProblem)
+}, { httpApiStatus: 422 }) {}
 
 const Text = Schema.String.check(Schema.isMinLength(1))
 const Summary = Schema.NullOr(Text)
@@ -43,6 +48,9 @@ export type WriteMark = typeof WriteMark.Type
 
 export const WriteUnmark = Schema.Struct({ change: ChangeAt, chunk: ChunkId })
 export type WriteUnmark = typeof WriteUnmark.Type
+
+export const WritePlan = Schema.Struct({ change: ChangeAt, id: PlanId, plan: Plan })
+export type WritePlan = typeof WritePlan.Type
 
 const WriteOnComment = Schema.Struct({ change: ChangeAt })
 
@@ -74,7 +82,8 @@ class ChangeGroup extends HttpApiGroup.make("change")
     HttpApiEndpoint.post("resolve", "/comments/:comment/resolve", { ...OnComment, payload: WriteOnComment }),
     HttpApiEndpoint.post("unresolve", "/comments/:comment/unresolve", { ...OnComment, payload: WriteOnComment }),
     HttpApiEndpoint.post("send", "/review/send", { payload: WriteSend, error: ChangeMoved }),
-    HttpApiEndpoint.post("approve", "/review/approve", { payload: WriteApproval, error: ChangeMoved })
+    HttpApiEndpoint.post("approve", "/review/approve", { payload: WriteApproval, error: ChangeMoved }),
+    HttpApiEndpoint.post("plan", "/plans", { payload: WritePlan, error: [ChangeMoved, PlanRefused] })
   )
 {}
 
