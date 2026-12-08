@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html"
 import "./Handoff.css"
 
-export type HandoffProps = {
+type HandoffProps = {
   readonly symbol: string
   readonly from: string
   readonly to: string

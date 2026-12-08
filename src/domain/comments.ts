@@ -164,7 +164,7 @@ export const relocate = (anchor: Anchor, diff: Diff): Anchor | null => {
   return { path: file.path, range: { ...anchor.range, start: first, end: last } }
 }
 
-export const relocateNear = (anchor: Anchor, diff: Diff): Anchor | null => {
+const relocateNear = (anchor: Anchor, diff: Diff): Anchor | null => {
   const file = fileAt(anchor, diff)
   if (file === undefined) return anchor
   if (file._tag === "Deleted") return null

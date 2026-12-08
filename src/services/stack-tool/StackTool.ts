@@ -18,7 +18,7 @@ export interface NewPr {
   readonly below: ReadonlyArray<PrNumber>
 }
 
-export interface OpenedPr {
+interface OpenedPr {
   readonly number: PrNumber
   readonly url: string
 }

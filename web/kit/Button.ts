@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html"
 import "./Button.css"
 
-export type ButtonProps = {
+type ButtonProps = {
   readonly tone: "primary" | "secondary" | "ghost"
   readonly label: string
   readonly kbd?: string

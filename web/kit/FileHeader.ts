@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html"
 import "./FileHeader.css"
 
-export type FileHeaderProps = {
+type FileHeaderProps = {
   readonly path: string
   readonly adds: number
   readonly dels: number

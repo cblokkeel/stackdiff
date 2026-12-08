@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html"
 import "./SegmentedControl.css"
 
-export type Segment<M> = {
+type Segment<M> = {
   readonly label: string
   readonly active: boolean
   readonly onClick: M

@@ -33,11 +33,11 @@ import type { Stack } from "./stack"
 
 const CountFields = Counts.fields
 
-export const FileSummary = Schema.Union([
+const FileSummary = Schema.Union([
   Schema.Struct({ _tag: Schema.Literals(["Added", "Deleted", "Modified"]), path: FilePath, ...CountFields }),
   Schema.TaggedStruct("Renamed", { from: FilePath, path: FilePath, ...CountFields })
 ])
-export type FileSummary = typeof FileSummary.Type
+type FileSummary = typeof FileSummary.Type
 
 export const ChunkSummary = Schema.Struct({
   id: ChunkId,

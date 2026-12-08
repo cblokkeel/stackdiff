@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html"
 import "./ThreadReply.css"
 
-export type ThreadReplyProps = {
+type ThreadReplyProps = {
   readonly role: "agent" | "reviewer"
   readonly initials: string
   readonly author: string

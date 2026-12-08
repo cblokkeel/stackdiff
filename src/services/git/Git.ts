@@ -6,11 +6,11 @@ import { CommitSha, FilePath } from "../../domain/ids"
 import type { DiffSettings } from "../../domain/review"
 import { parseDiff } from "./parseDiff"
 
-export class NotAGitRepository extends Schema.TaggedError<NotAGitRepository>()("NotAGitRepository", {
+class NotAGitRepository extends Schema.TaggedError<NotAGitRepository>()("NotAGitRepository", {
   directory: Schema.String
 }) {}
 
-export class GitCommandFailed extends Schema.TaggedError<GitCommandFailed>()("GitCommandFailed", {
+class GitCommandFailed extends Schema.TaggedError<GitCommandFailed>()("GitCommandFailed", {
   args: Schema.Array(Schema.String),
   exitCode: Schema.Int,
   stderr: Schema.String
@@ -31,10 +31,10 @@ export class MergeConflict extends Schema.TaggedError<MergeConflict>()("MergeCon
 
 export type GitError = NotAGitRepository | GitCommandFailed
 
-export const TreeSha = Schema.String.pipe(Schema.brand("TreeSha"))
-export type TreeSha = typeof TreeSha.Type
+const TreeSha = Schema.String.pipe(Schema.brand("TreeSha"))
+type TreeSha = typeof TreeSha.Type
 
-export interface TreeEntry {
+interface TreeEntry {
   readonly mode: string
   readonly blob: string
 }
@@ -44,19 +44,19 @@ export interface TreeChange {
   readonly entry: TreeEntry | null
 }
 
-export interface NewCommit {
+interface NewCommit {
   readonly tree: TreeSha
   readonly parents: ReadonlyArray<CommitSha>
   readonly message: string
 }
 
-export interface BranchMove {
+interface BranchMove {
   readonly branch: string
   readonly commit: CommitSha
   readonly lease: CommitSha | null
 }
 
-export interface DiffRange {
+interface DiffRange {
   readonly from: CommitSha
   readonly to: CommitSha
   readonly whitespace: DiffSettings["whitespace"]

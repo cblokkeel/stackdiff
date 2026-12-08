@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html"
 import "./CommentCard.css"
 
-export type CommentCardProps = {
+type CommentCardProps = {
   readonly initials: string
   readonly author: string
   readonly time: string

@@ -65,13 +65,13 @@ const WiringEdge = Schema.Struct({ from: Text, to: Text, label: Schema.optional(
 export const Wiring = Schema.Struct({ nodes: Schema.Array(WiringNode), edges: Schema.Array(WiringEdge) })
 export type Wiring = typeof Wiring.Type
 
-export const Handoff = Schema.Struct({
+const Handoff = Schema.Struct({
   symbol: Text,
   from: ChunkId,
   to: Schema.NonEmptyArray(ChunkId),
   note: Schema.String
 })
-export type Handoff = typeof Handoff.Type
+type Handoff = typeof Handoff.Type
 
 export const Overview = Schema.Struct({
   headline: Text,

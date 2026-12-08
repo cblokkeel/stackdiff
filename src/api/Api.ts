@@ -94,7 +94,7 @@ export type WritePlan = typeof WritePlan.Type
 export const OpenSession = Schema.Struct({ change: ChangeAt, agent: Text })
 export type OpenSession = typeof OpenSession.Type
 
-export const OpenedSession = Schema.Struct({ session: SessionId, chunks: Schema.Int })
+const OpenedSession = Schema.Struct({ session: SessionId, chunks: Schema.Int })
 
 export const WaitForEvents = Schema.Struct({ change: Change, timeout: Schema.Int.check(Schema.isGreaterThan(0)) })
 export type WaitForEvents = typeof WaitForEvents.Type
@@ -117,7 +117,7 @@ export const WriteShip = Schema.Struct({
 })
 export type WriteShip = typeof WriteShip.Type
 
-export const OpenedPr = Schema.Struct({ number: PrNumber, url: Schema.String })
+const OpenedPr = Schema.Struct({ number: PrNumber, url: Schema.String })
 
 export const WritePush = Schema.Struct({ change: ChangeAt, id: PushId })
 export type WritePush = typeof WritePush.Type

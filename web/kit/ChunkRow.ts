@@ -3,7 +3,7 @@ import "./ChunkRow.css"
 
 export type ChunkRowState = "unreviewed" | "reviewed" | "current"
 
-export type ChunkRowProps = {
+type ChunkRowProps = {
   readonly state: ChunkRowState
   readonly num: number
   readonly title: string

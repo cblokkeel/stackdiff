@@ -200,7 +200,7 @@ const SessionRow = Schema.Struct({ id: SessionId, agent: Schema.String })
 
 const LoggedRow = Schema.Struct({ event: SessionEventJson, delivered: Schema.BooleanFromBit })
 
-export interface Opened {
+interface Opened {
   readonly id: SessionId
   readonly agent: string
   readonly createdAt: number

@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html"
 import "./OverviewRow.css"
 
-export type OverviewRowProps = {
+type OverviewRowProps = {
   readonly state: "default" | "current"
   readonly title: string
   readonly meta: string

@@ -5,7 +5,7 @@ import { LineSpan } from "./plan"
 
 const EventReply = Schema.Struct({ from: Schema.Literals(["you", "agent"]), body: Schema.String })
 
-export const EventComment = Schema.Struct({
+const EventComment = Schema.Struct({
   id: CommentId,
   chunk: ChunkId,
   file: FilePath,
@@ -15,7 +15,7 @@ export const EventComment = Schema.Struct({
   code: Schema.Array(Schema.String),
   replies: Schema.Array(EventReply)
 })
-export type EventComment = typeof EventComment.Type
+type EventComment = typeof EventComment.Type
 
 const sent = { id: EventId, session: SessionId }
 
