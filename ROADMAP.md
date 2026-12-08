@@ -54,6 +54,12 @@ status is read with `gh` every minute while a page is open and kept in memory (S
 a merged or closed PR (S-19, §13). One `StackTool` service hides Graphite, `gh stack` and git + `gh`, picked per
 repo or by `stackdiff stack-tool`. Code only, never review data (R12).
 
+**Smaller items** — `bun run build` compiles one executable per platform with the web app embedded, a `v*` tag
+releases them, and `scripts/install.sh` installs one. `open` restarts a server whose version or code (a hash of the
+source, or the build id baked into the executable) changed. Logs of servers gone for over a week are removed when a
+server starts. Coming back lands on the first chunk left to review, or on the page you left once all are reviewed
+(S-07). An agent's fix commit that changed lines in another chunk reads "Addressed in 04 · a1c9e2f" (§10).
+
 ## Next
 
 | # | Feature | Spec | Scope |
@@ -87,9 +93,10 @@ checks out your branch.
 
 ## Smaller items
 
-- Packaging: `bun build --compile` per platform, GitHub releases, install script, Homebrew tap.
-- Server restarts in dev when the code changed, not only the version.
-- Clean up old daemon log files in `.git/stackdiff/servers/`.
+- Homebrew tap: not made; the install script and GitHub releases cover macOS and Linux.
+- "Addressed in 04" looks only at lines a fix commit added or rewrote, traced to head; a fix that only deletes
+  lines, or touches a symbol the comment names without changing its lines, points nowhere (§10 asks for symbols).
+- Compiling needs Bun 1.3 or later (1.2's bundler breaks on the `ws` re-export in `@effect/platform-node-shared`).
 - Comments from removed chunks show in a list on the Overview (on chunk 01 without one), not in the Overview
   chat as "from removed chunk 05" (chat is undecided).
 - R11 (the Overview follows the stack) is the agent's job: a new plan replaces the Overview. Nodes whose chunk
@@ -105,10 +112,7 @@ checks out your branch.
 - Comments can't be edited or deleted yet.
 - An agent that dies while working shows "working" until its next `wait`: the server only sees open requests.
 - Events name chunks by id (`commit-draft`), not by number, since numbers change.
-- §10 "Addressed in 04" on a comment fixed in another chunk is not built; only the agent's `--commit` marks Addressed.
 - pierre tints the thread row with the line selection while the comment box is open.
-- S-07's "if nothing changed, land on the chunk you left": stackdiff does not record the last chunk yet,
-  so it lands on the first chunk.
 
 ## Open questions
 

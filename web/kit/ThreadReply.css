@@ -55,6 +55,13 @@
 .tr-commit-l {
   color: var(--color-ink-faint);
 }
+.tr-commit-chunk {
+  color: var(--color-ink);
+  text-decoration: none;
+}
+.tr-commit-chunk:hover {
+  text-decoration: underline;
+}
 .tr-body {
   margin: 8px 0 0;
   font: var(--text-md) / 1.5 var(--font-sans);

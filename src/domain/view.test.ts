@@ -1,11 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { Added, type Hunk, Renamed } from "./diff"
-import type { Comment } from "./comments"
-import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, SendId, SessionId } from "./ids"
+import type { Comment, Reply } from "./comments"
+import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, ReplyId, SendId, SessionId } from "./ids"
 import { defaultDiffSettings, type Page, type ReviewFacts } from "./review"
 import { perFileStack } from "./stack"
-import { ChangeView, changeView, fromRemovedChunks, landing } from "./view"
+import { ChangeView, changeView, fixedElsewhere, fromRemovedChunks, landing } from "./view"
 
 const noFacts: ReviewFacts = {
   marks: [],
@@ -52,6 +52,7 @@ const input = {
   facts: noFacts,
   interdiffs: new Map(),
   places: new Map(),
+  fixes: new Map(),
   presence: { listening: false, returned: null },
   github: new Map(),
   settings: defaultDiffSettings
@@ -257,4 +258,35 @@ describe("changeView", () => {
 
     assert.deepStrictEqual(decoded, view)
   })
+})
+
+describe("fixedElsewhere (§10: Addressed in 04 · a1c9e2f)", () => {
+  const chunks = ["01", "04", "06"].map((num) => ({ id: ChunkId.make(`chunk-${num}`), num: Number(num) }))
+  const [, errors, retry] = chunks
+  const fix = CommitSha.make("a1c9e2f")
+  const reply = (author: Reply["author"]): Reply => ({
+    id: ReplyId.make(`r-${author._tag}`),
+    comment: CommentId.make("c1"),
+    author,
+    body: "",
+    createdAt: 0
+  })
+  const fixReply = reply({ _tag: "Agent", name: "Claude Code", reply: { _tag: "Fix", commit: fix } })
+  const noteReply = reply({ _tag: "Agent", name: "Claude Code", reply: { _tag: "Note" } })
+  const site = { commit: fix, chunk: errors!.id, num: 4 }
+
+  const cases: ReadonlyArray<readonly [string, ReadonlyArray<Reply>, ReadonlyArray<ChunkId>, ReadonlyArray<typeof site>]> = [
+    ["the fix changed another chunk: that chunk", [fixReply], [errors!.id], [site]],
+    ["the fix changed the comment's chunk and another: the other", [fixReply], [errors!.id, retry!.id], [site]],
+    ["the fix changed only the comment's chunk: nothing to point at", [fixReply], [retry!.id], []],
+    ["the fix changed no chunk", [fixReply], [], []],
+    ["a reply without a commit", [noteReply], [errors!.id], []],
+    ["your own reply", [reply({ _tag: "You" })], [errors!.id], []]
+  ]
+
+  for (const [name, replies, changed, expected] of cases) {
+    it(name, () => {
+      assert.deepStrictEqual(fixedElsewhere(replies, retry!.id, new Map([[fix, changed]]), chunks), expected)
+    })
+  }
 })

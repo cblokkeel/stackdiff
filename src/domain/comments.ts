@@ -66,11 +66,15 @@ export const CommentState = Schema.Union([
 ])
 export type CommentState = typeof CommentState.Type
 
+export const FixSite = Schema.Struct({ commit: CommitSha, chunk: ChunkId, num: Schema.Int })
+export type FixSite = typeof FixSite.Type
+
 export const CommentView = Schema.Struct({
   ...Comment.fields,
   replies: Schema.Array(Reply),
   state: CommentState,
-  unsent: Schema.Boolean
+  unsent: Schema.Boolean,
+  fixedIn: Schema.Array(FixSite)
 })
 export type CommentView = typeof CommentView.Type
 
@@ -168,6 +172,30 @@ export const relocateNear = (anchor: Anchor, diff: Diff): Anchor | null => {
   const start = move(anchor.range.start)
   return { path: file.path, range: { ...anchor.range, start, end: Math.max(start, move(anchor.range.end)) } }
 }
+
+const addedLines = (hunk: Hunk): ReadonlyArray<number> =>
+  hunk.lines
+    .filter((line) => line.kind !== "del")
+    .flatMap((line, index) => line.kind === "add" ? [hunk.newStart + index] : [])
+
+export const chunksChangedBy = (
+  fix: Diff,
+  sinceFix: Diff | null,
+  chunks: ReadonlyArray<Owned>
+): ReadonlyArray<ChunkId> => {
+  const changed = new Set(fix.files.flatMap((file) =>
+    file._tag === "Deleted" ? [] : file.hunks.flatMap(addedLines).flatMap((line) => {
+      const atFix: Anchor = { path: file.path, range: { side: "new", start: line, end: line } }
+      const atHead = sinceFix === null ? atFix : relocate(atFix, sinceFix)
+      const owner = atHead === null ? undefined : ownerOf(chunks, atHead)
+      return owner === undefined ? [] : [owner]
+    })
+  ))
+  return chunks.filter((chunk) => changed.has(chunk.id)).map((chunk) => chunk.id)
+}
+
+export const fixCommitOf = (reply: Reply): CommitSha | null =>
+  reply.author._tag === "Agent" && reply.author.reply._tag === "Fix" ? reply.author.reply.commit : null
 
 export interface Placement {
   readonly exact: Place | null

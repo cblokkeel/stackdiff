@@ -82,6 +82,7 @@ describe("IndexPage", () => {
         createdAt: 0,
         replies: [],
         unsent: false,
+        fixedIn: [],
         state: { _tag: "Open" as const, place: { chunk: second.id, path: FilePath.make("b.ts"), range: { side: "new", start: 1, end: 1 } as const } }
       }
       const s = yield* HtmlScene.make(IndexPageNoDeps, {})

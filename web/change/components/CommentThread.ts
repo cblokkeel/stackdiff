@@ -3,12 +3,14 @@ import { Command, Component, UiSchema } from "effect/ui"
 import { Html, HtmlKeyboard } from "effect/ui/html"
 import { ChangeAt } from "../../../src/domain/review"
 import { type CommentState, CommentView, isOpen, type LineRange, placeOf, type Reply } from "../../../src/domain/comments"
-import { CommentId, EventId, ReplyId } from "../../../src/domain/ids"
+import { CommentId, type CommitSha, EventId, ReplyId } from "../../../src/domain/ids"
 import { Button } from "../../kit/Button"
+import { twoDigits } from "../../kit/ChunkRow"
 import { CommentCard } from "../../kit/CommentCard"
 import { Tag } from "../../kit/Tag"
 import { ThreadFooter, type ThreadStatus } from "../../kit/ThreadFooter"
 import { ThreadReply } from "../../kit/ThreadReply"
+import { AppRoute } from "../../routes"
 import { ApiClient, settleWrite, WriteFailure } from "../services/ApiClient"
 import "./CommentThread.css"
 
@@ -135,7 +137,14 @@ const footerOf = (
 const initialsOf = (name: string) =>
   name.split(/\s+/).filter((word) => word !== "").map((word) => word[0]?.toUpperCase()).join("").slice(0, 2)
 
-const ReplyRow = <M>(h: Html.H<M>, reply: Reply) => {
+const fixSiteLink = (comment: CommentView, commit: CommitSha) => {
+  const site = comment.fixedIn.find((candidate) => candidate.commit === commit)
+  return site === undefined
+    ? undefined
+    : { label: twoDigits(site.num), href: AppRoute.Chunk.href({ params: { id: site.chunk } }) }
+}
+
+const ReplyRow = <M>(h: Html.H<M>, comment: CommentView, reply: Reply) => {
   const time = clockTime(reply.createdAt)
   if (reply.author._tag === "You") {
     return ThreadReply(h, { role: "reviewer", initials: "Y", author: "You", time, body: reply.body })
@@ -147,7 +156,8 @@ const ReplyRow = <M>(h: Html.H<M>, reply: Reply) => {
     author: name,
     time,
     body: reply.body,
-    commit: kind._tag === "Fix" ? kind.commit.slice(0, 7) : undefined
+    commit: kind._tag === "Fix" ? kind.commit.slice(0, 7) : undefined,
+    fixedIn: kind._tag === "Fix" ? fixSiteLink(comment, kind.commit) : undefined
   })
 }
 
@@ -251,7 +261,7 @@ export const CommentThreadNoDeps = Html.component({
           ),
           h.pre.class("thread-written-lines").children(comment.lines.join("\n"))
         ),
-      comment.replies.map((reply) => h.div.key(reply.id).children(ReplyRow(h, reply))),
+      comment.replies.map((reply) => h.div.key(reply.id).children(ReplyRow(h, comment, reply))),
       model.replying &&
         ReplyBox(h, model.draft, {
           change: (text) => CommentThreadMessage.ChangedDraft({ text }),

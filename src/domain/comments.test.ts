@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import {
   type AgentReply,
   type Anchor,
+  chunksChangedBy,
   type Comment,
   commentState,
   type CommentState,
@@ -104,6 +105,39 @@ describe("linesIn (S-11: a comment's range lies in one hunk of its chunk)", () =
       [ChunkId.make("file:src/frames/commit.ts"), undefined]
     )
   })
+})
+
+describe("chunksChangedBy (§10: the chunks whose lines a fix commit changed, at head)", () => {
+  const other = FilePath.make("src/frames/retry.ts")
+  const errors = { id: ChunkId.make("errors"), files: [modified(hunk(10, 10, [" a", "+b", "+c", " d"]))] }
+  const retry = { id: ChunkId.make("retry"), files: [Modified.make({ path: other, hunks: [hunk(20, 20, [" x", "+y", " z"])] })] }
+  const chunks = [errors, retry]
+  const fixIn = (file: FilePath, ...hunks: ReadonlyArray<Hunk>) => ({ files: [Modified.make({ path: file, hunks })] })
+
+  const cases: ReadonlyArray<readonly [string, { files: ReadonlyArray<FileDiff> }, { files: ReadonlyArray<FileDiff> } | null, ReadonlyArray<string>]> = [
+    ["the fix is head and adds a line one chunk holds", fixIn(path, hunk(11, 11, ["-b", "+b2"])), null, ["errors"]],
+    [
+      "the fix touches lines of two chunks: both, in stack order",
+      { files: [...fixIn(other, hunk(21, 21, ["-y", "+y2"])).files, ...fixIn(path, hunk(11, 11, ["-b", "+b2"])).files] },
+      null,
+      ["errors", "retry"]
+    ],
+    [
+      "a later commit moved the fixed line: followed to head",
+      fixIn(path, hunk(10, 10, ["-b", "+b2"])),
+      fixIn(path, hunk(1, 1, ["+header", " top"])),
+      ["errors"]
+    ],
+    ["a later commit rewrote the fixed line: no chunk", fixIn(path, hunk(11, 11, ["-b", "+b2"])), fixIn(path, hunk(11, 11, ["-b2", "+b3"])), []],
+    ["the fix only deletes lines: no chunk", fixIn(path, hunk(11, 11, ["-old"])), null, []],
+    ["the fix changes a line no chunk holds", fixIn(path, hunk(40, 40, ["-q", "+q2"])), null, []]
+  ]
+
+  for (const [name, fix, sinceFix, expected] of cases) {
+    it(name, () => {
+      assert.deepStrictEqual(chunksChangedBy(fix, sinceFix, chunks), expected.map((id) => ChunkId.make(id)))
+    })
+  }
 })
 
 describe("placeComment", () => {

@@ -50,8 +50,9 @@ Reviewed is pinned to the chunk's content: a rebase that keeps the content keeps
 it reviewed, and a commit that changes it shows "+1 −1 since review" in the rail
 and opens the chunk on its interdiff (what changed since the commit you
 reviewed), with a toggle to the full chunk. The top bar counts reviewed chunks,
-and opening the review lands on the first chunk left to review. The Diff menu in
-the top bar sets Unified / Split and Hide whitespace for every chunk.
+and opening the review lands on the first chunk left to review; once every chunk
+is reviewed, it lands on the page you last opened. The Diff menu in the top bar
+sets Unified / Split and Hide whitespace for every chunk.
 
 Select lines in a diff (click a line number, shift-click another) to comment on
 them. A comment is saved at once and shows under its last line, with replies,
@@ -133,7 +134,9 @@ open comment not yet sent, with your summary; Send to agent on a thread hands
 that one at once; your reply on a thread where the agent asked goes at once as
 the answer. Chat, marks and Viewed never go. A thread reads Sent to agent, then
 Addressed when the agent replies with a fix commit (its claim, not your
-sign-off), or Agent asked (the rail marks the chunk). Your reply on an Addressed
+sign-off), or Agent asked (the rail marks the chunk). When the fix commit
+changed lines in another chunk, its reply reads "Addressed in 04 · a1c9e2f" and
+links to that chunk; the comment stays where you wrote it. Your reply on an Addressed
 or Sent thread reopens it for your next send. Only you resolve. Approve ends the
 session; stackdiff never tells the agent to push.
 
@@ -194,7 +197,9 @@ All three need `gh` signed in.
 - `stackdiff stop` stops the server for the current worktree.
 
 Each worktree gets its own server on `127.0.0.1` and a random port. Its info
-and log live in `.git/stackdiff/servers/`.
+and log live in `.git/stackdiff/servers/`; when a server starts, the logs of
+servers gone for over a week are removed. `open` restarts a server that runs
+another version or, from source, other code.
 
 ## Try it
 

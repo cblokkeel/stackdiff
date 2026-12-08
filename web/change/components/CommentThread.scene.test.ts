@@ -2,7 +2,8 @@ import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
-import { CommitSha, EventId, ReplyId } from "../../../src/domain/ids"
+import { ChunkId, CommitSha, EventId, ReplyId } from "../../../src/domain/ids"
+import { AppRoute } from "../../routes"
 import {
   CommentThreadMessage,
   CommentThreadNoDeps,
@@ -157,6 +158,20 @@ describe("CommentThread in an agent session (S-38–S-40)", () => {
         .expect(Locator.className("tf-badge")).toHaveText("Addressed")
         .expect(HtmlLocator.role("button", { name: "Reply" })).toExist()
         .expect(HtmlLocator.role("button", { name: "Resolve" })).toExist()
+    }))
+
+  it.effect("links the chunk the fix changed when it is not the comment's own (§10)", () =>
+    Effect.gen(function*() {
+      const elsewhere = ChunkId.make("file:src/frames/errors.ts")
+      const addressed = {
+        ...open,
+        replies: [agentReply("Fix")],
+        state: { _tag: "Addressed" as const, place: placeOfOpen, commit: fix },
+        fixedIn: [{ commit: fix, chunk: elsewhere, num: 4 }]
+      }
+      const s = yield* HtmlScene.make(CommentThreadNoDeps, { comment: addressed, change, agent })
+      s.expect(Locator.className("tr-commit")).toHaveText("Addressed in04·b7d1e00")
+        .expect(HtmlLocator.role("link", { name: "04" })).toHaveAttribute("href", AppRoute.Chunk.href({ params: { id: elsewhere } }))
     }))
 
   it.effect("reads Agent asked when the agent asked, and says your reply goes at once", () =>

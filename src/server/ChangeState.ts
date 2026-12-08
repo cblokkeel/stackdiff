@@ -30,7 +30,18 @@ import {
   type WriteUnmark,
   type WriteVisit
 } from "../api/Api"
-import { type Comment, type CommentView, linesIn, type Placement, placeComment, placeOf, type Side } from "../domain/comments"
+import {
+  chunksChangedBy,
+  type Comment,
+  type CommentView,
+  fixCommitOf,
+  linesIn,
+  type Placement,
+  placeComment,
+  placeOf,
+  type Reply,
+  type Side
+} from "../domain/comments"
 import { type Diff, type FileDiff, lineCounts, pathsOf } from "../domain/diff"
 import { type ChunkId, type CommentId, type CommitSha, type ContentHash, EventId, type PrNumber, PushId, SessionId } from "../domain/ids"
 import { type Change, type ChangeAt, changedSinceReview, type DiffSettings, sameChange } from "../domain/review"
@@ -207,6 +218,23 @@ export class ChangeState extends Context.Service<ChangeState, {
           }))
         })
 
+        const chunksFixedBy = Effect.fnUntraced(function*(snapshot: Snapshot, commit: CommitSha) {
+          const { position, stack } = snapshot
+          const [parent] = yield* git.parentsOf(commit)
+          if (parent === undefined) return []
+          const fix = yield* git.diff({ from: parent, to: commit, whitespace: "show" })
+          const sinceFix = commit === position.head
+            ? null
+            : yield* git.diff({ from: commit, to: position.head, whitespace: "show" })
+          return chunksChangedBy(fix, sinceFix, stack.chunks)
+        }, (effect) => Effect.orElseSucceed(effect, () => []))
+
+        const fixesIn = (snapshot: Snapshot, replies: ReadonlyArray<Reply>) => {
+          const commits = new Set(replies.map(fixCommitOf).filter((commit) => commit !== null))
+          return Effect.forEach(commits, (commit) => Effect.map(chunksFixedBy(snapshot, commit), (chunks) => [commit, chunks] as const))
+            .pipe(Effect.map((fixes) => new Map(fixes)))
+        }
+
         const lastPlaces = (view: ChangeView | null) =>
           (view?.comments ?? []).map((comment) => {
             const place = placeOf(comment.state)
@@ -252,6 +280,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             facts: { ...facts, outdated: [...facts.outdated, ...goneNow] },
             interdiffs,
             places: new Map([...lastPlaces(last), ...placed]),
+            fixes: yield* fixesIn(snapshot, facts.replies),
             presence: session === null ? { listening: false, returned: null } : yield* presenceOf(session.id),
             github: yield* Ref.get(github),
             settings: yield* store.diffSettings
