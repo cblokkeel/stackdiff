@@ -2,10 +2,10 @@ import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
-import { CommitSha, EventId, SessionId } from "../../../src/domain/ids"
+import { CommitSha, SessionId } from "../../../src/domain/ids"
 import type { AgentStatus } from "../../../src/domain/session"
 import type { ChangeView } from "../../../src/domain/view"
-import { AgentSessionMessage, AgentSessionNoDeps, EndSession, NewCloseId } from "./AgentSession"
+import { AgentSessionMessage, AgentSessionNoDeps, EndSession } from "./AgentSession"
 import { clockTime } from "./CommentThread"
 
 const head = CommitSha.make("a1c9e2f")
@@ -26,10 +26,7 @@ const viewWith = (status: AgentStatus | null): ChangeView => ({
   settings: { layout: "unified", whitespace: "show" }
 })
 
-const closeId = EventId.make("e-close")
-
-const mounted = Effect.map(HtmlScene.make(AgentSessionNoDeps, {}), (s) =>
-  s.expectExact(NewCloseId.make()).resolve(NewCloseId, AgentSessionMessage.MadeCloseId({ id: closeId })))
+const mounted = HtmlScene.make(AgentSessionNoDeps, {})
 
 describe("AgentSession (section 03, Agent session)", () => {
   it.effect("shows nothing when the agent didn't open the review", () =>
@@ -65,9 +62,8 @@ describe("AgentSession (section 03, Agent session)", () => {
         .click(HtmlLocator.role("button", { name: /End the session/ }))
         .expect(HtmlLocator.role("heading", { name: "End the session with Claude Code?" })).toExist()
         .click(HtmlLocator.role("button", { name: /^End session/ }))
-        .expectExact(EndSession.make({ change: { branch: "feature", base: "main", head }, id: closeId }))
+        .expectExact(EndSession.make({ change: { branch: "feature", base: "main", head } }))
         .resolve(EndSession, AgentSessionMessage.SucceededEnd())
-        .resolve(NewCloseId, AgentSessionMessage.MadeCloseId({ id: EventId.make("e-close-2") }))
     }))
 
   it.effect("offers no end once the session has ended", () =>

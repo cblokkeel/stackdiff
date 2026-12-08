@@ -18,20 +18,19 @@ export const AgentSessionMessage = UiSchema.TaggedEnum({
   PressedStatus: {},
   ClosedDialog: {},
   ConfirmedEnd: {},
-  MadeCloseId: { id: EventId },
   SucceededEnd: {},
   FailedWrite: { failure: WriteFailure }
 })
 type AgentSessionMessage = typeof AgentSessionMessage.Type
 
 export class EndSession extends Command.Service<EndSession>()("stackdiff/web/change/EndSession", {
-  args: { change: ChangeAt, id: EventId },
+  args: { change: ChangeAt },
   success: AgentSessionMessage
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* ApiClient
-    return ({ change, id }) =>
-      api.session.close({ payload: { change, id, by: "reviewer" } }).pipe(
+    return ({ change }) =>
+      api.session.close({ payload: { change, id: EventId.make(crypto.randomUUID()), by: "reviewer" } }).pipe(
         settleWrite<AgentSessionMessage>({
           saved: AgentSessionMessage.SucceededEnd(),
           failed: (failure) => AgentSessionMessage.FailedWrite({ failure })
@@ -39,12 +38,6 @@ export class EndSession extends Command.Service<EndSession>()("stackdiff/web/cha
       )
   }))
 }
-
-export const NewCloseId = Command.make(
-  "NewCloseId",
-  {},
-  () => Effect.sync(() => AgentSessionMessage.MadeCloseId({ id: EventId.make(crypto.randomUUID()) }))
-)
 
 const comments = (count: number) => count === 1 ? "1 comment" : `${count} comments`
 
@@ -68,23 +61,19 @@ const failureNote = {
 
 export const AgentSessionNoDeps = Html.component({
   name: "AgentSession",
-  model: Schema.Struct({ open: Schema.Boolean, closeId: Schema.NullOr(EventId), failed: Schema.NullOr(WriteFailure) }),
+  model: Schema.Struct({ open: Schema.Boolean, failed: Schema.NullOr(WriteFailure) }),
   message: AgentSessionMessage,
   queries: { change: { query: LiveChange, args: () => ({}) } }
 }).make({
-  init: ($) => $.set({ open: false, closeId: null, failed: null }).run(NewCloseId.make()),
+  init: ($) => $.set({ open: false, failed: null }),
   update: ($, message) => {
     const view = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value : undefined
     return AgentSessionMessage.match(message, {
       PressedStatus: () => $.evolve({ open: true, failed: null }),
       ClosedDialog: () => $.evolve({ open: false }),
-      ConfirmedEnd: () => {
-        const id = $.model.closeId
-        if (view === undefined || id === null) return $.model
-        return $.evolve({ failed: null }).run(EndSession.make({ change: changeAt(view), id }))
-      },
-      MadeCloseId: ({ id }) => $.evolve({ closeId: id }),
-      SucceededEnd: () => $.evolve({ open: false, closeId: null }).run(NewCloseId.make()),
+      ConfirmedEnd: () =>
+        view === undefined ? $.model : $.evolve({ failed: null }).run(EndSession.make({ change: changeAt(view) })),
+      SucceededEnd: () => $.evolve({ open: false }),
       FailedWrite: ({ failure }) => $.evolve({ failed: failure })
     })
   },

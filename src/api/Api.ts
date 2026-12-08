@@ -76,7 +76,7 @@ export type WriteToAgent = typeof WriteToAgent.Type
 export const CloseSession = Schema.Struct({ change: ChangeAt, id: EventId, by: Schema.Literals(["agent", "reviewer"]) })
 export type CloseSession = typeof CloseSession.Type
 
-export const CommentCounts = Schema.Struct({ open: Schema.Int, sent: Schema.Int, addressed: Schema.Int })
+const CommentCounts = Schema.Struct({ open: Schema.Int, sent: Schema.Int, addressed: Schema.Int })
 
 export const SessionStatus = Schema.Struct({ session: Schema.NullOr(SessionView), head: CommitSha, comments: CommentCounts })
 export type SessionStatus = typeof SessionStatus.Type
