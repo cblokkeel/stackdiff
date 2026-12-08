@@ -6,6 +6,7 @@ import type { ChunkId } from "../../../src/domain/ids"
 import type { Overview } from "../../../src/domain/plan"
 import { firstToReview } from "../../../src/domain/review"
 import type { ChangeView } from "../../../src/domain/view"
+import { RemovedChunkComments } from "../../change/components/RemovedChunkComments"
 import { DrawWiring, toMermaid } from "../../change/components/WiringDiagram"
 import { LiveChange } from "../../change/queries/LiveChange"
 import { ApiClient } from "../../change/services/ApiClient"
@@ -19,7 +20,7 @@ import "./OverviewPage.css"
 
 const numbering = (view: ChangeView) => (id: ChunkId) => {
   const chunk = view.chunks.find((candidate) => candidate.id === id)
-  return chunk === undefined ? null : twoDigits(chunk.num)
+  return chunk === undefined ? "not in the stack" : twoDigits(chunk.num)
 }
 
 const Legend = <M>(h: Html.H<M>) =>
@@ -29,14 +30,14 @@ const Legend = <M>(h: Html.H<M>) =>
     h.span.class("overview-key").attr("data-kind", "removed").children("removed")
   )
 
-const WritePath = <M>(h: Html.H<M>, overview: Overview, numberOf: (id: ChunkId) => string | null) =>
+const WritePath = <M>(h: Html.H<M>, overview: Overview, numberOf: (id: ChunkId) => string) =>
   overview.wiring.nodes.length > 0 &&
   h.section.class("overview-section").attr("aria-label", "Write path").children(
     h.div.class("overview-section-head").children(h.span.class("overview-label").children("Write path"), Legend(h)),
     h.div.class("wiring").onMount(DrawWiring({ source: toMermaid(overview.wiring, numberOf) }))
   )
 
-const Handoffs = <M>(h: Html.H<M>, overview: Overview, numberOf: (id: ChunkId) => string | null) =>
+const Handoffs = <M>(h: Html.H<M>, overview: Overview, numberOf: (id: ChunkId) => string) =>
   overview.handoffs.length > 0 &&
   h.section.class("overview-section").attr("aria-label", "Handoffs between chunks").children(
     h.div.class("overview-label").children("Handoffs between chunks"),
@@ -45,8 +46,8 @@ const Handoffs = <M>(h: Html.H<M>, overview: Overview, numberOf: (id: ChunkId) =
         h.div.key(handoff.symbol).children(
           Handoff(h, {
             symbol: handoff.symbol,
-            from: numberOf(handoff.from) ?? "—",
-            to: handoff.to.map((id) => numberOf(id) ?? "—").join(" · "),
+            from: numberOf(handoff.from),
+            to: handoff.to.map(numberOf).join(" · "),
             note: handoff.note
           })
         )
@@ -101,6 +102,7 @@ export const OverviewPageNoDeps = Html.component({
           overview.paragraph !== "" && h.p.class("overview-paragraph").children(CodeText(h, overview.paragraph)),
           WritePath(h, overview, numberOf),
           Handoffs(h, overview, numberOf),
+          RemovedChunkComments(h, view),
           Continue(h, view)
         )
       }

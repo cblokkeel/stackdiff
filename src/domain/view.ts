@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { type FileDiff, lineCounts } from "./diff"
-import { commentState, CommentView, isOpen, openCommentsIn, type Place } from "./comments"
+import { commentState, CommentView, isOpen, openCommentsIn, type Place, shownIn } from "./comments"
 import { ChunkId, type CommentId, CommitSha, ContentHash, FilePath } from "./ids"
 import {
   ChunkReview,
@@ -125,6 +125,9 @@ export const landing = (view: ChangeView): Landing | undefined => {
   if (id === undefined) return undefined
   return view.overview !== null && untouched(view) ? { _tag: "Overview" } : { _tag: "Chunk", id }
 }
+
+export const fromRemovedChunks = (view: ChangeView): ReadonlyArray<CommentView> =>
+  view.comments.filter((comment) => !view.chunks.some((chunk) => chunk.id === shownIn(comment)))
 
 export const changeAt = (view: ChangeView) => ({ branch: view.branch, base: view.base.ref, head: view.head })
 

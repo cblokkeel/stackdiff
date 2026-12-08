@@ -1,10 +1,11 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
 import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
 import type { Overview } from "../../../src/domain/plan"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
+import { commentAt } from "../../change/components/testComments"
 import { DrawWiring, toMermaid } from "../../change/components/WiringDiagram"
 import { OverviewPageNoDeps } from "./OverviewPage"
 
@@ -49,7 +50,7 @@ const view: ChangeView = {
   settings: { layout: "unified", whitespace: "show" }
 }
 
-const numberOf = (id: ChunkId) => ({ batch: "01", commit: "02", writer: "03" } as Record<string, string>)[id] ?? null
+const numberOf = (id: ChunkId) => ({ batch: "01", commit: "02", writer: "03" } as Record<string, string>)[id] ?? "not in the stack"
 
 describe("OverviewPage (S-06)", () => {
   it.effect("shows the headline, the paragraph, the write path and the handoffs from the plan", () =>
@@ -70,6 +71,18 @@ describe("OverviewPage (S-06)", () => {
       s.loaded("change", view)
         .expectMount(DrawWiring({ source: toMermaid(overview.wiring, numberOf) }))
         .expect(HtmlLocator.role("link", { name: /Continue with chunk 02/ })).toHaveAttribute("href", "/chunk/commit")
+    }))
+
+  it.effect("says which chunks left the stack, and keeps comments from removed chunks reachable (§12)", () =>
+    Effect.gen(function*() {
+      const gone = commentAt("c-gone", { _tag: "Outdated" })
+      const s = yield* HtmlScene.make(OverviewPageNoDeps, {})
+      const writerGone = (id: ChunkId) => id === "writer" ? "not in the stack" : numberOf(id)
+      s.loaded("change", { ...view, chunks: view.chunks.slice(0, 2), comments: [gone] })
+        .expectMount(DrawWiring({ source: toMermaid(overview.wiring, writerGone) }))
+        .expect(Locator.className("ho-to")).toHaveText("02 · not in the stack")
+      const region = s.get(HtmlLocator.role("region", { name: "Comments from removed chunks" }))
+      assert.deepStrictEqual(region.children?.flatMap((child) => "key" in child ? [child.key] : []), ["c-gone"])
     }))
 
   it.effect("says there is no overview when the plan has none", () =>

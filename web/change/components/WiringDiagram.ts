@@ -9,7 +9,7 @@ const entities: ReadonlyArray<readonly [string, string]> = [["#", "#35;"], ["\""
 
 const escape = (text: string) => entities.reduce((escaped, [plain, entity]) => escaped.replaceAll(plain, entity), text)
 
-const labelOf = (node: WiringNode, numberOf: (chunk: ChunkId) => string | null) => {
+const labelOf = (node: WiringNode, numberOf: (chunk: ChunkId) => string) => {
   const num = node.chunk === undefined ? null : numberOf(node.chunk)
   const head = [num, `<b>${escape(node.name)}</b>`, node.file === undefined ? null : escape(node.file)]
     .filter((part) => part !== null)
@@ -17,7 +17,7 @@ const labelOf = (node: WiringNode, numberOf: (chunk: ChunkId) => string | null) 
   return node.note === undefined || node.note === "" ? head : `${head}<br/>${escape(node.note)}`
 }
 
-export const toMermaid = (wiring: Wiring, numberOf: (chunk: ChunkId) => string | null): string => {
+export const toMermaid = (wiring: Wiring, numberOf: (chunk: ChunkId) => string): string => {
   const ids = new Map(wiring.nodes.map((node, index) => [node.id, `n${index}`]))
   const removed = new Set(wiring.nodes.filter((node) => node.kind === "removed").map((node) => node.id))
   const nodes = wiring.nodes.map((node) => `  ${ids.get(node.id)}["${labelOf(node, numberOf)}"]:::${node.kind}`)

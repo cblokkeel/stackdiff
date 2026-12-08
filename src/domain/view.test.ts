@@ -5,7 +5,7 @@ import type { Comment } from "./comments"
 import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, SendId } from "./ids"
 import { defaultDiffSettings, type ReviewFacts } from "./review"
 import { perFileStack } from "./stack"
-import { ChangeView, changeView, type Landing, landing } from "./view"
+import { ChangeView, changeView, fromRemovedChunks, type Landing, landing } from "./view"
 
 const noFacts: ReviewFacts = { marks: [], comments: [], replies: [], resolved: [], outdated: [], sent: [], events: [] }
 
@@ -149,6 +149,14 @@ describe("changeView", () => {
         { _tag: "Chunk", id: batchChunk!.id },
         { _tag: "Chunk", id: commitChunk!.id }
       ])
+    })
+
+    it("§12: finds the comments whose chunk left the stack", () => {
+      const withoutCommit = { ...withComments, chunks: [batchChunk!] }
+      assert.deepStrictEqual(
+        [fromRemovedChunks(withComments), fromRemovedChunks(withoutCommit).map((comment) => comment.id)],
+        [[], [CommentId.make("c1"), CommentId.make("c2"), CommentId.make("c3")]]
+      )
     })
 
     describe("S-06: first open lands on the Overview when the plan has one", () => {

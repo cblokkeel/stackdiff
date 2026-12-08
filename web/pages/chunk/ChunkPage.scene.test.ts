@@ -6,6 +6,7 @@ import { Locator } from "effect/ui/testing"
 import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
 import type { ChunkReview } from "../../../src/domain/review"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
+import { commentAt } from "../../change/components/testComments"
 import { AppNavigation, AppRoute } from "../../routes"
 import { ChunkPageMessage, ChunkPageNoDeps, MarkChunk, UnmarkChunk } from "./ChunkPage"
 
@@ -59,6 +60,16 @@ describe("ChunkPage", () => {
         .expect(Locator.inside(Locator.className("chunk-summary"), Locator.tag("code"))).toHaveText("commitDraft()")
         .expect(HtmlLocator.role("link", { name: "01 src/a.ts" })).toHaveAttribute("href", AppRoute.Chunk.href({ params: { id: first.id } }))
         .expect(Locator.className("chunk-relies")).toHaveText("Relies on 01 src/a.ts · 02 src/b.ts")
+    }))
+
+  it.effect("without an Overview, shows comments from removed chunks on the first chunk only (§12)", () =>
+    Effect.gen(function*() {
+      const region = HtmlLocator.role("region", { name: "Comments from removed chunks" })
+      const withGone = { ...view, comments: [commentAt("c-gone", { _tag: "Outdated" })] }
+      const onFirst = yield* HtmlScene.make(ChunkPageNoDeps, { id: first.id })
+      onFirst.loaded("change", withGone).expect(region).toExist()
+      const onThird = yield* HtmlScene.make(ChunkPageNoDeps, { id: third.id })
+      onThird.loaded("change", withGone).expect(region).toHaveCount(0)
     }))
 
   it.effect("shows the chunk's number, title and counts", () =>

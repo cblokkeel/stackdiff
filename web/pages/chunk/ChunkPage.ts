@@ -7,6 +7,7 @@ import { ChunkId } from "../../../src/domain/ids"
 import { type ChunkReview, nextToReview } from "../../../src/domain/review"
 import { changeAt, type ChangeView, type ChunkSummary, neighbour } from "../../../src/domain/view"
 import { ChunkDiff } from "../../change/components/ChunkDiff"
+import { RemovedChunkComments } from "../../change/components/RemovedChunkComments"
 import { LiveChange } from "../../change/queries/LiveChange"
 import { ApiClient, settleWrite, WriteFailure } from "../../change/services/ApiClient"
 import { CodeText } from "../../components/CodeText"
@@ -219,6 +220,7 @@ export const ChunkPageNoDeps = Html.component({
               ...view.settings
             }
           }),
+          view.overview === null && chunk.num === 1 && RemovedChunkComments(h, view),
           Actions(h, view, chunk, ChunkPageMessage.PressedMark()),
           model.failed !== null && h.p.class("chunk-error").attr("role", "alert").children(failureNote[model.failed])
         )

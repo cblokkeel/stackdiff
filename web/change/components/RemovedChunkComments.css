@@ -1,0 +1,13 @@
+.removed-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 22px;
+}
+.removed-comments-title {
+  margin: 0;
+  font: var(--text-xs) / 16px var(--font-mono);
+  color: var(--color-ink-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}

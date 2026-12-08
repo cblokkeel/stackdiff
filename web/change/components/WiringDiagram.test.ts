@@ -4,7 +4,7 @@ import type { Wiring } from "../../../src/domain/plan"
 import { toMermaid } from "./WiringDiagram"
 
 const numbers = new Map([[ChunkId.make("write-batch"), "01"], [ChunkId.make("commit-draft"), "02"]])
-const numberOf = (id: ChunkId) => numbers.get(id) ?? null
+const numberOf = (id: ChunkId) => numbers.get(id) ?? "not in the stack"
 
 const wiring: Wiring = {
   nodes: [
@@ -20,14 +20,14 @@ const wiring: Wiring = {
 }
 
 describe("toMermaid", () => {
-  it("draws each node with its chunk number, name, file and note, classed by kind", () => {
+  it("draws each node with its chunk number, name, file and note, classed by kind, and says when its chunk left the stack", () => {
     assert.strictEqual(
       toMermaid(wiring, numberOf),
       [
         "flowchart TD",
         "  n0[\"02  <b>commitDraft()</b>  commit.ts<br/>One transaction\"]:::chunk",
         "  n1[\"<b>FrameStore.transaction()</b>\"]:::outside",
-        "  n2[\"<b>flushNow()</b>  flush.ts\"]:::removed",
+        "  n2[\"not in the stack  <b>flushNow()</b>  flush.ts\"]:::removed",
         "  n0 -->|one transaction| n1",
         "  n0 -.->|used to call| n2",
         "  n1 --> n0"
