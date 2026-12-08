@@ -19,7 +19,8 @@ and the text of its lines, and `relocate` follows the range through `git diff <c
 it moves with its lines and turns Outdated, for good, once one of them changes or goes (R05, §14 deleted
 lines anchor on the old side). Replies, Resolve and Unresolve (S-25, R15). The rail marks chunks with open
 comments and the review lands there (S-24). Send comments `S` and Approve `A` record facts; the review
-state (Unreviewed, Reviewed with comments, Approved · N open comments) is derived per head (S-13–S-18).
+state (Unreviewed, Reviewed with comments, Approved · N open comments) is derived from the content each
+verdict covered, so a rebase that keeps the content keeps it (S-13–S-18, §12).
 Every write carries the change it was made against and gets 409 when the branch or base moved.
 
 ## Next
@@ -58,8 +59,6 @@ A setting overrides the detection. The backend is the service's secret: the dial
 - Server restarts in dev when the code changed, not only the version.
 - Clean up old daemon log files in `.git/stackdiff/servers/`.
 - Interdiff once a file is split across chunks (feature 4): `git diff` by path covers the whole file.
-- Approve and Send are pinned to a head sha: a rebase that keeps the content returns the change to
-  Unreviewed (chunks keep Reviewed). Compare chunk hashes instead if that bothers.
 - An Outdated comment whose chunk left the stack shows nowhere until the Overview exists (feature 4).
 - S-19 (verdict disabled once the PR is merged or closed) waits for PR status (feature 6).
 - Comments can't be edited or deleted yet.

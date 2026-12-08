@@ -60,6 +60,7 @@ export const changeView = (input: {
   readonly base: { readonly ref: string; readonly sha: CommitSha }
   readonly head: CommitSha
   readonly stack: Stack
+  readonly content: ContentHash
   readonly facts: ReviewFacts
   readonly interdiffs: ReadonlyMap<ChunkId, Counts | null>
   readonly places: ReadonlyMap<CommentId, Place | null>
@@ -91,7 +92,7 @@ export const changeView = (input: {
     chunks,
     totals: { files: files.length, ...lineCounts(files) },
     progress: progress(chunks),
-    review: reviewState(input.head, facts.events, open.length),
+    review: reviewState(input.content, facts.events, open.length),
     comments,
     unsent: open.filter((comment) => !sent.has(comment.id)).length,
     settings: input.settings

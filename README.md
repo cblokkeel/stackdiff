@@ -48,8 +48,10 @@ review lands on the first of them.
 
 The top bar shows the review state. Send comments (`s`) marks every open
 comment not yet sent and turns the state to "Reviewed with comments" until the
-next commit. With no agent session nothing leaves your machine. Approve (`a`)
-pins your approval to the head you saw ("Approved a1c9e2f · 2 open comments").
+content changes. With no agent session nothing leaves your machine. Approve (`a`)
+pins your approval to the content you saw and shows its commit ("Approved
+a1c9e2f · 2 open comments"): a rebase, squash or reword keeps it, a real change
+returns the review to Unreviewed.
 It asks first when chunks are unreviewed, or when chunks changed since you
 opened the review; "Approve anyway" then approves the commit you opened.
 

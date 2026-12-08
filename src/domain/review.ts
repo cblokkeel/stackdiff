@@ -77,11 +77,16 @@ export const nextToReview = (chunks: ReadonlyArray<Reviewable>, current: ChunkId
 }
 
 export const ReviewEvent = Schema.Union([
-  Schema.TaggedStruct("Send", { id: SendId, head: CommitSha, summary: Schema.NullOr(Schema.String) }),
+  Schema.TaggedStruct("Send", {
+    id: SendId,
+    head: CommitSha,
+    content: ContentHash,
+    summary: Schema.NullOr(Schema.String)
+  }),
   Schema.TaggedStruct("Approval", {
     id: ApprovalId,
     head: CommitSha,
-    approved: CommitSha,
+    content: ContentHash,
     summary: Schema.NullOr(Schema.String)
   })
 ])
@@ -95,15 +100,15 @@ export const ReviewState = Schema.Union([
 export type ReviewState = typeof ReviewState.Type
 
 export const reviewState = (
-  head: CommitSha,
+  content: ContentHash,
   events: ReadonlyArray<ReviewEvent>,
   openComments: number
 ): ReviewState => {
-  const last = events.findLast((event) => event.head === head)
-  if (last === undefined) return { _tag: "Unreviewed" }
+  const last = events.at(-1)
+  if (last === undefined || last.content !== content) return { _tag: "Unreviewed" }
   return last._tag === "Send"
     ? { _tag: "ReviewedWithComments", since: last.head }
-    : { _tag: "Approved", head: last.approved, openComments }
+    : { _tag: "Approved", head: last.head, openComments }
 }
 
 interface Seen {

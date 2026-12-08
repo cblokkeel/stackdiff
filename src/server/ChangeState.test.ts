@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Layer, Ref, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Added, type FileDiff, Modified } from "../domain/diff"
-import { ChunkId, CommentId, CommitSha, FilePath } from "../domain/ids"
+import { ApprovalId, ChunkId, CommentId, CommitSha, FilePath } from "../domain/ids"
 import { Git, type TestRepo } from "../services/git/Git"
 import { Store } from "../services/store/Store"
 import { ChangeState } from "./ChangeState"
@@ -99,6 +99,30 @@ describe("ChangeState", () => {
       }).pipe(Effect.provide(live(repo)))
 
       assert.deepStrictEqual([view.head, view.progress], [rebased.head, { reviewed: 2, total: 2 }])
+    }))
+
+  it.effect("keeps Approved through a rebase that leaves the content as it was, and drops it on a real change", () =>
+    Effect.gen(function*() {
+      const repo = yield* Ref.make(before)
+      const rebased = { ...before, head: CommitSha.make("rebased"), mergeBase: CommitSha.make("newer-main") }
+
+      const states = yield* Effect.gen(function*() {
+        const state = yield* ChangeState
+        const latest = state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
+        const first = yield* latest
+        yield* state.approve({
+          change: { branch: "feature", base: "main", head: first.head },
+          id: ApprovalId.make("a1"),
+          approved: first.head,
+          summary: null
+        })
+        yield* commit(repo, rebased)
+        const afterRebase = (yield* latest).review
+        yield* commit(repo, { ...after, mergeBase: rebased.mergeBase })
+        return [afterRebase, (yield* latest).review]
+      }).pipe(Effect.provide(live(repo)))
+
+      assert.deepStrictEqual(states, [{ _tag: "Approved", head: before.head, openComments: 0 }, { _tag: "Unreviewed" }])
     }))
 
   it.effect("says the interdiff is unknown when the reviewed commit is gone", () =>

@@ -16,7 +16,7 @@ import { type Comment, isOpen, linesIn, type Place, placeComment, placeOf, type 
 import { type FileDiff, lineCounts, pathsOf } from "../domain/diff"
 import type { CommentId, CommitSha, ContentHash } from "../domain/ids"
 import { type Change, type ChangeAt, changedSinceReview, type DiffSettings, sameChange } from "../domain/review"
-import { perFileStack, type Stack } from "../domain/stack"
+import { perFileStack, type Stack, stackHash } from "../domain/stack"
 import { changeView, type ChangeView } from "../domain/view"
 import { Git } from "../services/git/Git"
 import { Store } from "../services/store/Store"
@@ -30,6 +30,7 @@ interface Position {
 interface Snapshot {
   readonly position: Position
   readonly stack: Stack
+  readonly content: ContentHash
 }
 
 interface State {
@@ -74,7 +75,8 @@ export class ChangeState extends Context.Service<ChangeState, {
 
         const snapshotAt = Effect.fnUntraced(function*(position: Position) {
           const diff = yield* git.diff({ from: position.base, to: position.head, whitespace: "show" })
-          return { position, stack: perFileStack(diff) }
+          const stack = perFileStack(diff)
+          return { position, stack, content: stackHash(stack.chunks) }
         })
 
         const changeOf = (snapshot: Snapshot): Change => ({ branch: snapshot.position.branch, base: baseRef })
@@ -125,6 +127,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             base: { ref: baseRef, sha: position.base },
             head: position.head,
             stack,
+            content: snapshot.content,
             facts: { ...facts, outdated: [...facts.outdated, ...goneNow] },
             interdiffs,
             places: new Map([...lastPlaces(last), ...placed]),
@@ -177,6 +180,13 @@ export class ChangeState extends Context.Service<ChangeState, {
           return current
         })
 
+        const seenAt = Effect.fnUntraced(function*(change: ChangeAt) {
+          const current = yield* against(change)
+          const seen = snapshots(current).find((snapshot) => snapshot.position.head === change.head)
+          if (seen === undefined) return yield* new ChangeMoved({ current: changeOf(current.current) })
+          return { current, seen }
+        })
+
         const onComment = Effect.fnUntraced(function*(comment: CommentId, change: ChangeAt) {
           const current = yield* against(change)
           if (!current.view.comments.some((candidate) => candidate.id === comment)) {
@@ -209,9 +219,7 @@ export class ChangeState extends Context.Service<ChangeState, {
           unmark: ({ change, chunk }) =>
             against(change).pipe(Effect.andThen(store.unmark(change, chunk)), Effect.andThen(refresh)),
           comment: Effect.fn("ChangeState.comment")(function*(write) {
-            const current = yield* against(write.change)
-            const seen = snapshots(current).find((snapshot) => snapshot.position.head === write.change.head)
-            if (seen === undefined) return yield* new ChangeMoved({ current: changeOf(current.current) })
+            const { seen } = yield* seenAt(write.change)
             const anchor = { path: write.path, range: write.range }
             const chunk = seen.stack.chunks.find((candidate) => candidate.id === write.chunk)
             const lines = chunk === undefined ? null : linesIn(chunk.files, anchor)
@@ -237,26 +245,24 @@ export class ChangeState extends Context.Service<ChangeState, {
           unresolve: (comment, change) =>
             onComment(comment, change).pipe(Effect.andThen(store.unresolve(comment)), Effect.andThen(refresh)),
           send: Effect.fn("ChangeState.send")(function*(write) {
-            const current = yield* against(write.change)
-            const sent = new Set((yield* store.facts(write.change)).sent)
-            const toSend = current.view.comments
-              .filter((comment) => isOpen(comment.state) && !sent.has(comment.id))
-              .map((comment) => comment.id)
+            const { current, seen } = yield* seenAt(write.change)
+            const open = current.view.comments.filter((comment) => isOpen(comment.state)).map((comment) => comment.id)
             yield* store.send(write.change, {
               _tag: "Send",
               id: write.id,
               head: write.change.head,
+              content: seen.content,
               summary: write.summary
-            }, toSend)
+            }, open)
             yield* refresh
           }),
           approve: Effect.fn("ChangeState.approve")(function*(write) {
-            yield* against(write.change)
+            const { seen } = yield* seenAt(write.change)
             yield* store.approve(write.change, {
               _tag: "Approval",
               id: write.id,
-              head: write.change.head,
-              approved: write.approved,
+              head: write.approved,
+              content: seen.content,
               summary: write.summary
             })
             yield* refresh

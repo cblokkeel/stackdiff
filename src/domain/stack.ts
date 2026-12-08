@@ -34,3 +34,6 @@ const contentOf = (file: FileDiff) => ({
 
 export const chunkHash = (files: ReadonlyArray<FileDiff>): ContentHash =>
   ContentHash.make(hashText(JSON.stringify(files.map(contentOf))))
+
+export const stackHash = (chunks: ReadonlyArray<Chunk>): ContentHash =>
+  ContentHash.make(hashText(chunks.map((chunk) => chunk.hash).toSorted().join("\n")))

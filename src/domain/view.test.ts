@@ -35,6 +35,7 @@ const input = {
   base: { ref: "main", sha: CommitSha.make("aaa") },
   head: CommitSha.make("bbb"),
   stack: perFileStack({ files: [commit, batch] }),
+  content: ContentHash.make("stack"),
   facts: noFacts,
   interdiffs: new Map(),
   places: new Map(),
@@ -115,7 +116,7 @@ describe("changeView", () => {
         comments: [written("c1", commitChunk!.id), written("c2", commitChunk!.id), written("c3", commitChunk!.id)],
         resolved: [CommentId.make("c3")],
         sent: [CommentId.make("c1")],
-        events: [{ _tag: "Send", id: SendId.make("s1"), head: CommitSha.make("bbb"), summary: null }]
+        events: [{ _tag: "Send", id: SendId.make("s1"), head: CommitSha.make("bbb"), content: input.content, summary: null }]
       },
       places: new Map([
         [CommentId.make("c1"), placed(commitChunk!.id)],

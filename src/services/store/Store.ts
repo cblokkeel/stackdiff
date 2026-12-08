@@ -68,6 +68,12 @@ const migrations = SqliteMigrator.layer({
           send TEXT NOT NULL REFERENCES review_events (id)
         )
       `
+    }),
+    "0003_review_events_cover_content": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`ALTER TABLE review_events ADD COLUMN content TEXT NOT NULL DEFAULT ''`
+      yield* sql`UPDATE review_events SET head = approved WHERE kind = 'Approval'`
+      yield* sql`ALTER TABLE review_events DROP COLUMN approved`
     })
   })
 })
@@ -85,8 +91,6 @@ const CommentRow = Schema.Struct({
 })
 
 const IdRow = Schema.Struct({ id: CommentId })
-
-const EventRow = Schema.Struct({ event: Schema.fromJsonString(ReviewEvent) })
 
 type Send = Extract<ReviewEvent, { _tag: "Send" }>
 type Approval = Extract<ReviewEvent, { _tag: "Approval" }>
@@ -153,13 +157,10 @@ export class Store extends Context.Service<Store, {
 
     const findEvents = SqlSchema.findAll({
       Request: ChangeRow,
-      Result: EventRow,
+      Result: ReviewEvent,
       execute: ({ branch, base }) =>
         sql`
-          SELECT CASE kind
-            WHEN 'Approval' THEN json_object('_tag', kind, 'id', id, 'head', head, 'approved', approved, 'summary', summary)
-            ELSE json_object('_tag', kind, 'id', id, 'head', head, 'summary', summary)
-          END AS event
+          SELECT kind AS _tag, id, head, content, summary
           FROM review_events WHERE branch = ${branch} AND base = ${base} ORDER BY rowid
         `
     })
@@ -178,7 +179,7 @@ export class Store extends Context.Service<Store, {
           ...changeRow(change),
           kind: event._tag,
           head: event.head,
-          approved: event._tag === "Approval" ? event.approved : null,
+          content: event.content,
           summary: event.summary
         })
       }
@@ -195,7 +196,7 @@ export class Store extends Context.Service<Store, {
           resolved: ids("resolutions", row),
           outdated: ids("outdated", row),
           sent: ids("sent", row),
-          events: findEvents(row).pipe(Effect.map((rows) => rows.map((event) => event.event)))
+          events: findEvents(row)
         }).pipe(Effect.orDie)
       },
       mark: (change, mark) =>

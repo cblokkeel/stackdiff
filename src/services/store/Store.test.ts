@@ -38,14 +38,15 @@ const send: Extract<ReviewEvent, { _tag: "Send" }> = {
   _tag: "Send",
   id: SendId.make("s1"),
   head: CommitSha.make("a1c9e2f"),
+  content: ContentHash.make("seen"),
   summary: "Two nits"
 }
 
 const approval: Extract<ReviewEvent, { _tag: "Approval" }> = {
   _tag: "Approval",
   id: ApprovalId.make("a1"),
-  head: CommitSha.make("b7d1e00"),
-  approved: CommitSha.make("a1c9e2f"),
+  head: CommitSha.make("a1c9e2f"),
+  content: ContentHash.make("seen"),
   summary: null
 }
 
