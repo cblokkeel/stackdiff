@@ -54,17 +54,21 @@ const facts = (...log: ReadonlyArray<readonly [SessionEvent, delivered: boolean]
 })
 
 const nobody: Presence = { listening: false, returned: null }
+const listening: Presence = { listening: true, returned: null }
+const returned = (last: string, at = 1_000): Presence => ({ listening: false, returned: { last: id(last), at } })
 
 describe("agentStatus (section 03, Agent session)", () => {
   const cases: ReadonlyArray<readonly [string, SessionFacts, Presence, AgentStatus]> = [
     ["opened, nobody listened yet", facts(), nobody, { _tag: "Offline", queued: 0 }],
-    ["wait is running: waiting (S-36)", facts([sent("e1"), true]), { listening: true, returned: null }, { _tag: "Waiting" }],
-    ["wait returned your comments, no new wait yet: working (S-37)", facts([sent("e1", 3), false]), { listening: false, returned: id("e1") }, { _tag: "Working", comments: 3 }],
-    ["working counts every comment that wait returned", facts([sent("e1", 2), false], [one("e2"), false]), { listening: false, returned: id("e2") }, { _tag: "Working", comments: 3 }],
-    ["working ignores sends made after wait returned", facts([one("e1"), false], [sent("e2"), false]), { listening: false, returned: id("e1") }, { _tag: "Working", comments: 1 }],
-    ["wait runs again: waiting (S-39)", facts([sent("e1"), true]), { listening: true, returned: null }, { _tag: "Waiting" }],
+    ["wait is running: waiting (S-36)", facts([sent("e1"), true]), listening, { _tag: "Waiting" }],
+    ["wait returned your comments, no new wait yet: working (S-37)", facts([sent("e1", 3), false]), returned("e1"), { _tag: "Working", comments: 3, since: 1_000 }],
+    ["working counts every comment that wait returned", facts([sent("e1", 2), false], [one("e2"), false]), returned("e2"), { _tag: "Working", comments: 3, since: 1_000 }],
+    ["working ignores sends made after wait returned", facts([one("e1"), false], [sent("e2"), false]), returned("e1"), { _tag: "Working", comments: 1, since: 1_000 }],
+    ["working says since when, so an agent that died while fixing shows its age", facts([sent("e1", 1), false]), returned("e1", 1_765_000_000_000), { _tag: "Working", comments: 1, since: 1_765_000_000_000 }],
+    ["what wait returned was acked already: offline, not working", facts([sent("e1"), true]), returned("e1"), { _tag: "Offline", queued: 0 }],
+    ["wait runs again: waiting (S-39)", facts([sent("e1"), true]), listening, { _tag: "Waiting" }],
     ["no wait, nothing returned, two sends queued: offline (S-41)", facts([sent("e1"), true], [one("e2"), false], [sent("e3"), false]), nobody, { _tag: "Offline", queued: 2 }],
-    ["approved: ended, even before the agent hears it (S-42)", facts([approved("e1"), false]), { listening: true, returned: null }, { _tag: "Ended" }],
+    ["approved: ended, even before the agent hears it (S-42)", facts([approved("e1"), false]), listening, { _tag: "Ended" }],
     ["closed: ended", facts([sent("e1"), true], [closed("e2"), false]), nobody, { _tag: "Ended" }]
   ]
 

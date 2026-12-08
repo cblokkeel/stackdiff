@@ -6,6 +6,7 @@ import { CommitSha, EventId, SessionId } from "../../../src/domain/ids"
 import type { AgentStatus } from "../../../src/domain/session"
 import type { ChangeView } from "../../../src/domain/view"
 import { AgentSessionMessage, AgentSessionNoDeps, EndSession, NewCloseId } from "./AgentSession"
+import { clockTime } from "./CommentThread"
 
 const head = CommitSha.make("a1c9e2f")
 
@@ -39,8 +40,8 @@ describe("AgentSession (section 03, Agent session)", () => {
 
   const cases: ReadonlyArray<readonly [AgentStatus, string, string]> = [
     [{ _tag: "Waiting" }, "waiting", "waiting"],
-    [{ _tag: "Working", comments: 3 }, "working", "working · 3 comments"],
-    [{ _tag: "Working", comments: 1 }, "working", "working · 1 comment"],
+    [{ _tag: "Working", comments: 3, since: 0 }, "working", `working · 3 comments · since ${clockTime(0)}`],
+    [{ _tag: "Working", comments: 1, since: 0 }, "working", `working · 1 comment · since ${clockTime(0)}`],
     [{ _tag: "Offline", queued: 2 }, "offline", "offline · 2 queued"],
     [{ _tag: "Offline", queued: 0 }, "offline", "offline"],
     [{ _tag: "Ended" }, "ended", "session ended"]

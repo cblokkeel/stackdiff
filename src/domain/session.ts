@@ -3,7 +3,7 @@ import { type CommentView, placeOf, Side } from "./comments"
 import { ChunkId, CommentId, CommitSha, EventId, FilePath, SessionId } from "./ids"
 import { LineSpan } from "./plan"
 
-export const EventReply = Schema.Struct({ from: Schema.Literals(["you", "agent"]), body: Schema.String })
+const EventReply = Schema.Struct({ from: Schema.Literals(["you", "agent"]), body: Schema.String })
 
 export const EventComment = Schema.Struct({
   id: CommentId,
@@ -41,14 +41,19 @@ export type LoggedEvent = typeof LoggedEvent.Type
 export const SessionFacts = Schema.Struct({ id: SessionId, agent: Schema.String, log: Schema.Array(LoggedEvent) })
 export type SessionFacts = typeof SessionFacts.Type
 
+export interface Returned {
+  readonly last: EventId
+  readonly at: number
+}
+
 export interface Presence {
   readonly listening: boolean
-  readonly returned: EventId | null
+  readonly returned: Returned | null
 }
 
 export const AgentStatus = Schema.Union([
   Schema.TaggedStruct("Waiting", {}),
-  Schema.TaggedStruct("Working", { comments: Schema.Int }),
+  Schema.TaggedStruct("Working", { comments: Schema.Int, since: Schema.Int }),
   Schema.TaggedStruct("Offline", { queued: Schema.Int }),
   Schema.TaggedStruct("Ended", {})
 ])
@@ -86,10 +91,17 @@ const commentsIn = (event: SessionEvent) => {
 export const agentStatus = (session: SessionFacts, presence: Presence): AgentStatus => {
   if (ended(session)) return { _tag: "Ended" }
   if (presence.listening) return { _tag: "Waiting" }
-  const working = presence.returned === null ? [] : upTo(session, presence.returned)
-  if (working.length > 0) return { _tag: "Working", comments: working.reduce((sum, event) => sum + commentsIn(event), 0) }
-  return { _tag: "Offline", queued: pending(session).length }
+  const { returned } = presence
+  const working = returned === null ? [] : upTo(session, returned.last)
+  if (returned === null || working.length === 0) return { _tag: "Offline", queued: pending(session).length }
+  return { _tag: "Working", comments: working.reduce((sum, event) => sum + commentsIn(event), 0), since: returned.at }
 }
+
+export const sessionView = (session: SessionFacts, presence: Presence): SessionView => ({
+  id: session.id,
+  agent: session.agent,
+  status: agentStatus(session, presence)
+})
 
 export const eventComment = (comment: CommentView, code: ReadonlyArray<string> | null): EventComment => {
   const place = placeOf(comment.state)

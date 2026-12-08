@@ -146,7 +146,7 @@ describe("the agent loop (section 11)", () => {
     expect(stackdiff("reply", "c-none", "Which one?").exitCode).toBe(5)
     expect(stackdiff("reply", "c-loop", "--commit", fix, "--question", "Both?").exitCode).toBe(1)
     expect(statusJson()).toEqual({
-      session: { id: session, agent: "Claude Code", status: { _tag: "Working", comments: 1 } },
+      session: { id: session, agent: "Claude Code", status: { _tag: "Working", comments: 1, since: expect.any(Number) } },
       head: fix,
       comments: { open: 0, sent: 0, addressed: 1 }
     })

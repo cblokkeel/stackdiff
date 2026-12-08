@@ -14,7 +14,7 @@ import {
   reviewState
 } from "./review"
 import { Overview, type Plan } from "./plan"
-import { agentStatus, type Presence, SessionView } from "./session"
+import { type Presence, SessionView, sessionView } from "./session"
 import type { Stack } from "./stack"
 
 const CountFields = Counts.fields
@@ -96,7 +96,7 @@ export const changeView = (input: {
   }))
   const resolved = new Set(facts.resolved)
   const outdated = new Set(facts.outdated)
-  const threads = facts.comments.map((comment): CommentView => {
+  const comments = facts.comments.map((comment): CommentView => {
     const thread = {
       place: input.places.get(comment.id)?.exact ?? null,
       near: input.places.get(comment.id)?.near ?? null,
@@ -108,7 +108,6 @@ export const changeView = (input: {
     const state = commentState(thread)
     return { ...comment, replies: thread.replies, state, unsent: needsSend(thread, state) }
   })
-  const comments: ReadonlyArray<CommentView> = threads
   const open = comments.filter((comment) => isOpen(comment.state))
   const { session } = facts
   return {
@@ -123,9 +122,7 @@ export const changeView = (input: {
     review: reviewState(input.content, facts.events, open.length),
     comments,
     unsent: comments.filter((comment) => comment.unsent).length,
-    session: session === null
-      ? null
-      : { id: session.id, agent: session.agent, status: agentStatus(session, input.presence) },
+    session: session === null ? null : sessionView(session, input.presence),
     settings: input.settings
   }
 }

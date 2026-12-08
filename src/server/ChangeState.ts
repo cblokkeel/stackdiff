@@ -34,8 +34,10 @@ import {
   eventComment,
   pending,
   type Presence,
+  type Returned,
   type SessionEvent,
   type SessionFacts,
+  sessionView,
   upTo
 } from "../domain/session"
 import { changeView, type ChangeView } from "../domain/view"
@@ -65,7 +67,7 @@ interface State {
 
 interface Listeners {
   readonly listening: number
-  readonly returned: EventId | null
+  readonly returned: Returned | null
 }
 
 const nobody: Listeners = { listening: 0, returned: null }
@@ -186,7 +188,9 @@ export class ChangeState extends Context.Service<ChangeState, {
         })
 
         const updateListeners = (session: SessionId, update: (current: Listeners) => Listeners) =>
-          Ref.update(listeners, (all) => new Map([...all, [session, update(all.get(session) ?? nobody)]]))
+          Ref.update(listeners, (all) => new Map([...all, [session, update(all.get(session) ?? nobody)]])).pipe(
+            Effect.andThen(showPresence(session))
+          )
 
         const deriveView = Effect.fnUntraced(function*(snapshot: Snapshot, last: ChangeView | null) {
           const { position, stack } = snapshot
@@ -229,6 +233,14 @@ export class ChangeState extends Context.Service<ChangeState, {
         })
         const oneAtATime = yield* Semaphore.make(1)
         const oneOpenAtATime = yield* Semaphore.make(1)
+
+        const showPresence = (session: SessionId) =>
+          Effect.gen(function*() {
+            const current = yield* SubscriptionRef.get(state)
+            if (current.session?.id !== session) return
+            const view = { ...current.view, session: sessionView(current.session, yield* presenceOf(session)) }
+            yield* SubscriptionRef.set(state, { ...current, view })
+          }).pipe(oneAtATime.withPermit)
 
         const refresh = SubscriptionRef.get(state).pipe(
           Effect.flatMap((current) =>
@@ -314,23 +326,21 @@ export class ChangeState extends Context.Service<ChangeState, {
         const deliver = Effect.fnUntraced(function*(session: SessionFacts) {
           const { returned } = yield* presenceOf(session.id)
           if (returned === null) return
-          yield* store.deliver(upTo(session, returned).map((event) => event.id))
+          yield* store.deliver(upTo(session, returned.last).map((event) => event.id))
           yield* updateListeners(session.id, (current) => ({ ...current, returned: null }))
           yield* refresh
         })
 
         const hand = Effect.fnUntraced(function*(session: SessionId, events: ReadonlyArray<SessionEvent>) {
           const last = events.at(-1)
-          if (last !== undefined) yield* updateListeners(session, (current) => ({ ...current, returned: last.id }))
-          yield* refresh
+          const at = yield* now
+          if (last !== undefined) yield* updateListeners(session, (current) => ({ ...current, returned: { last: last.id, at } }))
           return events
         })
 
         const listen = (session: SessionId) =>
           Effect.acquireUseRelease(
-            updateListeners(session, (current) => ({ ...current, listening: current.listening + 1 })).pipe(
-              Effect.andThen(refresh)
-            ),
+            updateListeners(session, (current) => ({ ...current, listening: current.listening + 1 })),
             () =>
               SubscriptionRef.changes(state).pipe(
                 Stream.map((current) => current.session),
@@ -339,10 +349,7 @@ export class ChangeState extends Context.Service<ChangeState, {
                 ),
                 Stream.runHead
               ),
-            () =>
-              updateListeners(session, (current) => ({ ...current, listening: current.listening - 1 })).pipe(
-                Effect.andThen(refresh)
-              )
+            () => updateListeners(session, (current) => ({ ...current, listening: current.listening - 1 }))
           )
 
         return ChangeState.of({

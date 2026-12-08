@@ -17,7 +17,7 @@ export const rangeLabel = (range: LineRange) => {
   return range.side === "old" ? `old ${lines}` : lines
 }
 
-const clockTime = (millis: number) =>
+export const clockTime = (millis: number) =>
   new Date(millis).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 
 const Resolution = Schema.Literals(["resolve", "unresolve"])

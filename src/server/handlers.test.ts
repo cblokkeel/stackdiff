@@ -634,7 +634,7 @@ describe("Agent sessions over the api (section 11)", () => {
         }])
         assert.deepStrictEqual([view.comments[0]?.state._tag, view.session?.status, view.review._tag], [
           "Sent",
-          { _tag: "Working", comments: 1 },
+          { _tag: "Working", comments: 1, since: 0 },
           "ReviewedWithComments"
         ])
       })

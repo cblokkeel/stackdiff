@@ -11,6 +11,7 @@ import { Button } from "../../kit/Button"
 import { ConfirmDialog } from "../../kit/Dialog"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient, settleWrite, WriteFailure } from "../services/ApiClient"
+import { clockTime } from "./CommentThread"
 import "./AgentSession.css"
 
 export const AgentSessionMessage = UiSchema.TaggedEnum({
@@ -47,12 +48,12 @@ export const NewCloseId = Command.make(
 
 const comments = (count: number) => count === 1 ? "1 comment" : `${count} comments`
 
-export const agentLabel = (status: Status): { readonly state: AgentState; readonly label: string } => {
+const agentLabel = (status: Status): { readonly state: AgentState; readonly label: string } => {
   switch (status._tag) {
     case "Waiting":
       return { state: "waiting", label: "waiting" }
     case "Working":
-      return { state: "working", label: `working · ${comments(status.comments)}` }
+      return { state: "working", label: `working · ${comments(status.comments)} · since ${clockTime(status.since)}` }
     case "Offline":
       return { state: "offline", label: status.queued === 0 ? "offline" : `offline · ${status.queued} queued` }
     case "Ended":
