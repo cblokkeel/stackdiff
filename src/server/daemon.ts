@@ -53,13 +53,14 @@ interface ServerFiles {
   readonly worktree: string
   readonly info: string
   readonly log: string
+  readonly lock: string
 }
 
 const serverFiles: Effect.Effect<ServerFiles, GitError, Git> = Effect.gen(function*() {
   const git = yield* Git
   const worktree = yield* git.worktreeRoot
   const stem = join(yield* git.commonDir, "stackdiff", "servers", hashText(worktree))
-  return { worktree, info: `${stem}.json`, log: `${stem}.log` }
+  return { worktree, info: `${stem}.json`, log: `${stem}.log`, lock: `${stem}.lock` }
 })
 
 const readServerInfo = (files: ServerFiles) =>
@@ -130,6 +131,38 @@ const waitUntilServing = Effect.fnUntraced(function*(files: ServerFiles, wanted:
     orElse: () => Effect.fail(new ServerStartTimeout({ logFile: files.log }))
   }))
 
+const lockHolder = (files: ServerFiles) =>
+  Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(files.lock)).pipe(
+    Effect.map(Number),
+    Effect.orElseSucceed(() => Number.NaN)
+  )
+
+const takeStartLock = Effect.fnUntraced(function*(files: ServerFiles) {
+  const fs = yield* FileSystem.FileSystem
+  yield* fs.makeDirectory(dirname(files.lock), { recursive: true })
+  while (true) {
+    const taken = yield* fs.writeFileString(files.lock, String(process.pid), { flag: "wx" }).pipe(
+      Effect.as(true),
+      Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.succeed(false))
+    )
+    if (taken) return
+    const holder = yield* lockHolder(files)
+    if (Number.isInteger(holder) && !(yield* isAlive(holder))) yield* fs.remove(files.lock, { force: true })
+    else yield* Effect.sleep("100 millis")
+  }
+}, (effect, files) =>
+  Effect.timeoutOrElse(effect, {
+    duration: "15 seconds",
+    orElse: () => Effect.fail(new ServerStartTimeout({ logFile: files.log }))
+  }))
+
+const whileStarting = <A, E, R>(files: ServerFiles, start: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    takeStartLock(files),
+    () => start,
+    () => Effect.ignore(Effect.flatMap(FileSystem.FileSystem, (fs) => fs.remove(files.lock, { force: true })))
+  )
+
 export const ensureServer = Effect.fnUntraced(function*(requestedBase: Option.Option<string>) {
   const git = yield* Git
   const base = Option.isSome(requestedBase) ? requestedBase.value : yield* git.defaultBase
@@ -138,10 +171,14 @@ export const ensureServer = Effect.fnUntraced(function*(requestedBase: Option.Op
   const wanted = { version: packageJson.version, base }
   const plan = yield* planFor(files, wanted)
   if (plan._tag === "Reuse") return plan.server
-  if (plan._tag === "Restart") yield* terminate(plan.server.pid)
-  yield* removeInfo(files)
-  yield* spawnServer(files, base)
-  return yield* waitUntilServing(files, wanted)
+  return yield* whileStarting(files, Effect.gen(function*() {
+    const now = yield* planFor(files, wanted)
+    if (now._tag === "Reuse") return now.server
+    if (now._tag === "Restart") yield* terminate(now.server.pid)
+    yield* removeInfo(files)
+    yield* spawnServer(files, base)
+    return yield* waitUntilServing(files, wanted)
+  }))
 })
 
 export const ensureServerKeepingBase = Effect.fnUntraced(function*(requestedBase: Option.Option<string>) {
