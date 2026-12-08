@@ -459,7 +459,6 @@ export class ChangeState extends Context.Service<ChangeState, {
             return facts.pushes.findLast((push) => push.pr === id)!
           }
           const below = current.view.prs.slice(0, index)
-          const directlyBelow = below.at(-1)
           const openBelow = below.findLast((candidate) => candidate.status?._tag !== "Merged")
           return {
             current,
@@ -467,13 +466,12 @@ export class ChangeState extends Context.Service<ChangeState, {
             shipped,
             stacked: [...below, pr],
             last: lastOf(number),
-            directlyBelow: directlyBelow === undefined ? undefined : lastOf(directlyBelow.number),
             openBelow: openBelow === undefined ? undefined : lastOf(openBelow.number),
             done: facts.pushes.some((push) => push.id === write.id)
           }
         })
 
-        const afterPrAction = (number: PrNumber) => fetchStatuses([number]).pipe(Effect.andThen(refresh))
+        const afterPrAction = refresh.pipe(Effect.andThen(refreshPrs))
 
         return ChangeState.of({
           views: Stream.unwrap(watched.pipe(Effect.as(SubscriptionRef.changes(state).pipe(Stream.map((current) => current.view))))),
@@ -688,7 +686,7 @@ export class ChangeState extends Context.Service<ChangeState, {
               built,
               hashes: hashesOf(stack, write.chunks)
             }, yield* now)
-            yield* afterPrAction(opened.number)
+            yield* afterPrAction
             return opened
           }, onePrActionAtATime.withPermit),
           pushPr: Effect.fn("ChangeState.pushPr")(function*(number, write) {
@@ -721,15 +719,15 @@ export class ChangeState extends Context.Service<ChangeState, {
               built,
               hashes: hashesOf(stack, pr.chunks)
             }, yield* now)
-            yield* afterPrAction(number)
+            yield* afterPrAction
           }, onePrActionAtATime.withPermit),
           retargetPr: Effect.fn("ChangeState.retargetPr")(function*(number, write) {
-            const { current, pr, shipped, last, directlyBelow, openBelow, done } = yield* onPr(number, write)
+            const { current, pr, shipped, last, openBelow, done } = yield* onPr(number, write)
             if (done || pr.next._tag !== "Retarget") return
             const { onto } = pr.next
             const tip = yield* git.fetch(onto).pipe(prFailure("retarget"))
             const commit = yield* restackOnto({
-              below: directlyBelow?.commit ?? last.on,
+              below: last.on,
               onto: tip,
               top: last.commit,
               message: `Restack ${pr.head} onto ${onto}`
@@ -747,7 +745,7 @@ export class ChangeState extends Context.Service<ChangeState, {
               },
               yield* now
             )
-            yield* afterPrAction(number)
+            yield* afterPrAction
           }, onePrActionAtATime.withPermit),
           refreshPrs,
           stackTool: Effect.all({ setting: store.stackTool, tool: stackTool.tool }),
