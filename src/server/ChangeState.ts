@@ -45,8 +45,8 @@ import {
 import { type Diff, type FileDiff, lineCounts, pathsOf } from "../domain/diff"
 import { type ChunkId, type CommentId, type CommitSha, type ContentHash, EventId, type PrNumber, PushId, SessionId } from "../domain/ids"
 import { type Change, type ChangeAt, changedSinceReview, type DiffSettings, sameChange } from "../domain/review"
-import { atPlanHead, checkPlan, clipToChunk, type Plan, type PlanFact, planStack, traceBack } from "../domain/plan"
-import { perFileStack, type Stack, stackHash } from "../domain/stack"
+import { atPlanHead, checkPlan, clipToChunk, type Plan, type PlanFact, traceBack } from "../domain/plan"
+import { perFileStack, planStack, type Stack, stackHash } from "../domain/stack"
 import {
   commentCounts,
   ended,

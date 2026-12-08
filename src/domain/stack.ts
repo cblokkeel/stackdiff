@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { type Diff, FileDiff } from "./diff"
 import { hashText } from "./hash"
 import { ChunkId, ContentHash } from "./ids"
+import { type Plan, plannedChunks, type Trace } from "./plan"
 
 export const Chunk = Schema.Struct({
   id: ChunkId,
@@ -41,3 +42,7 @@ export const chunkHash = (files: ReadonlyArray<FileDiff>): ContentHash =>
 
 export const stackHash = (chunks: ReadonlyArray<Chunk>): ContentHash =>
   ContentHash.make(hashText(chunks.map((chunk) => chunk.hash).toSorted().join("\n")))
+
+export const planStack = (plan: Plan, diff: Diff, trace: Trace): Stack => ({
+  chunks: plannedChunks(plan, diff, trace).map((chunk) => ({ ...chunk, hash: chunkHash(chunk.files) }))
+})

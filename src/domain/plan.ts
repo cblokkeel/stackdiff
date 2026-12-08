@@ -2,7 +2,7 @@ import { Schema, SchemaTransformation } from "effect"
 import { lineMover, pathOnSide, type Side } from "./comments"
 import type { Diff, FileDiff, Hunk, Line } from "./diff"
 import { ChunkId, CommitSha, FilePath, PlanId } from "./ids"
-import { type Chunk, chunkHash, type Stack } from "./stack"
+import type { Chunk, Stack } from "./stack"
 
 const LineNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 
@@ -335,7 +335,7 @@ const newChanges = {
   summary: "Lines from commits after the plan that fit no planned chunk.\nThe agent places them by sending a new plan."
 }
 
-export const planStack = (plan: Plan, diff: Diff, trace: Trace): Stack => {
+export const plannedChunks = (plan: Plan, diff: Diff, trace: Trace): ReadonlyArray<Omit<Chunk, "hash">> => {
   const ownersOf = ownersAtPlanHead(plan)
   const firstOwner = (owners: ReadonlyArray<ChunkId>): Owner => owners[0] ?? null
   const files = new Map<ChunkId, Array<FileDiff>>()
@@ -361,20 +361,11 @@ export const planStack = (plan: Plan, diff: Diff, trace: Trace): Stack => {
     for (const [owner, owned] of hunks) give(owner, { ...file, hunks: owned })
   }
   const planned = plan.chunks.map((chunk) => ({ ...chunk, dependsOn: chunk.dependsOn ?? [] }))
-  return {
-    chunks: [...planned, { id: newChangesId, ...newChanges, dependsOn: [] }].flatMap((chunk): ReadonlyArray<Chunk> => {
-      const owned = files.get(chunk.id)
-      if (owned === undefined) return []
-      return [{
-        id: chunk.id,
-        hash: chunkHash(owned),
-        title: chunk.title,
-        summary: chunk.summary,
-        dependsOn: chunk.dependsOn,
-        files: owned
-      }]
-    })
-  }
+  return [...planned, { id: newChangesId, ...newChanges, dependsOn: [] }].flatMap((chunk) => {
+    const owned = files.get(chunk.id)
+    if (owned === undefined) return []
+    return [{ id: chunk.id, title: chunk.title, summary: chunk.summary, dependsOn: chunk.dependsOn, files: owned }]
+  })
 }
 
 interface Placed {

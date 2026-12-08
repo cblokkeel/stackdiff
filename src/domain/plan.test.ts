@@ -2,7 +2,8 @@ import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { Added, Deleted, type Diff, type FileDiff, type Hunk, Modified, Renamed } from "./diff"
 import { ChunkId, FilePath } from "./ids"
-import { atPlanHead, checkPlan, clipToChunk, newChangesId, Plan, type PlanProblem, planStack, type Span, traceBack } from "./plan"
+import { atPlanHead, checkPlan, clipToChunk, newChangesId, Plan, type PlanProblem, type Span, traceBack } from "./plan"
+import { planStack } from "./stack"
 
 const path = FilePath.make
 const writer = path("src/writer.ts")
