@@ -57,7 +57,8 @@ const Handoffs = <M>(h: Html.H<M>, overview: Overview, numberOf: (id: ChunkId) =
   )
 
 const Continue = <M>(h: Html.H<M>, view: ChangeView) => {
-  const next = view.chunks.find((chunk) => chunk.id === firstToReview(view.chunks))
+  const first = firstToReview(view.chunks)
+  const next = view.chunks.find((chunk) => chunk.id === first)
   return next !== undefined &&
     h.div.class("overview-actions").children(
       ButtonLink(h, {
