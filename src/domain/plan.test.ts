@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { Added, Deleted, type Diff, type FileDiff, type Hunk, Modified, Renamed } from "./diff"
 import { ChunkId, FilePath } from "./ids"
-import { atPlanHead, checkPlan, clipToChunk, newChangesId, Plan, type PlanProblem, planStack, traceBack } from "./plan"
+import { atPlanHead, checkPlan, clipToChunk, newChangesId, Plan, type PlanProblem, planStack, type Span, traceBack } from "./plan"
 
 const path = FilePath.make
 const writer = path("src/writer.ts")
@@ -78,14 +78,14 @@ const id = ChunkId.make
 const spans = (...pairs: ReadonlyArray<readonly [number, number]>) => pairs.map(([start, end]) => ({ start, end }))
 
 describe("Plan", () => {
-  it("reads lines as \"12\" and ranges as \"12-14\", and refuses anything else", () => {
+  it("reads lines as \"12\" and ranges as \"12-14\", and refuses anything else, or an empty list", () => {
     const owning = (lines: ReadonlyArray<string>) =>
       Schema.decodeUnknownExit(Plan)({ ...planJson, chunks: [{ ...batchChunk, owns: [{ path: writer, new: lines }] }] })
 
-    assert.deepStrictEqual(decode({ ...planJson, chunks: [{ ...batchChunk, owns: [{ path: writer, new: ["3", "5-7"] }] }] })
-      .chunks[0].owns[0]?.new, spans([3, 3], [5, 7]))
-    assert.isTrue(owning(["7-5"])._tag === "Failure")
-    assert.isTrue(owning(["L5"])._tag === "Failure")
+    const owned: ReadonlyArray<Span> | undefined = decode({ ...planJson, chunks: [{ ...batchChunk, owns: [{ path: writer, new: ["3", "5-7"] }] }] })
+      .chunks[0].owns[0]?.new
+    assert.deepStrictEqual(owned, spans([3, 3], [5, 7]))
+    for (const lines of [["7-5"], ["L5"], []]) assert.isTrue(owning(lines)._tag === "Failure")
   })
 
   it("refuses chunk ids that are not kebab-case, and the id stackdiff keeps for new changes", () => {

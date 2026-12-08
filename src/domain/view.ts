@@ -13,7 +13,7 @@ import {
   ReviewState,
   reviewState
 } from "./review"
-import { agentOf, Overview, type Plan } from "./plan"
+import { Overview, type Plan } from "./plan"
 import type { Stack } from "./stack"
 
 const CountFields = Counts.fields
@@ -103,7 +103,7 @@ export const changeView = (input: {
     branch: input.branch,
     base: input.base,
     head: input.head,
-    chunker: input.plan === null ? { _tag: "PerFile" } : { _tag: "Plan", agent: agentOf(input.plan) },
+    chunker: input.plan === null ? { _tag: "PerFile" } : { _tag: "Plan", agent: input.plan.agent ?? "agent" },
     overview: input.plan?.overview ?? null,
     chunks,
     totals: { files: new Set(files.map((file) => file.path)).size, ...lineCounts(files) },

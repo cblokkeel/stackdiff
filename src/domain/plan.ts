@@ -11,7 +11,7 @@ const Span = Schema.Struct({ start: LineNumber, end: LineNumber }).check(
 )
 export type Span = typeof Span.Type
 
-export const LineSpan = Schema.String.check(
+const LineSpan = Schema.String.check(
   Schema.isPattern(/^\d+(-\d+)?$/, { message: "write a line as \"12\" and a range as \"12-14\"" })
 ).pipe(
   Schema.decodeTo(
@@ -26,30 +26,29 @@ export const LineSpan = Schema.String.check(
   )
 )
 
-export const FileOwnership = Schema.Struct({
+const FileOwnership = Schema.Struct({
   path: FilePath,
-  new: Schema.optional(Schema.Array(LineSpan)),
-  old: Schema.optional(Schema.Array(LineSpan))
+  new: Schema.optional(Schema.NonEmptyArray(LineSpan)),
+  old: Schema.optional(Schema.NonEmptyArray(LineSpan))
 })
-export type FileOwnership = typeof FileOwnership.Type
+type FileOwnership = typeof FileOwnership.Type
 
 export const newChangesId = ChunkId.make("new-changes")
 
-export const PlanChunkId = ChunkId.check(
+const PlanChunkId = ChunkId.check(
   Schema.isPattern(/^[a-z0-9]+(-[a-z0-9]+)*$/, { message: "a chunk id is kebab-case, like \"write-batch\"" }),
   Schema.makeFilter((id) => id !== newChangesId || "\"new-changes\" is the chunk stackdiff makes for unplanned lines")
 )
 
 const Text = Schema.String.check(Schema.isMinLength(1))
 
-export const PlanChunk = Schema.Struct({
+const PlanChunk = Schema.Struct({
   id: PlanChunkId,
   title: Text,
   summary: Text,
   dependsOn: Schema.optional(Schema.Array(ChunkId)),
   owns: Schema.NonEmptyArray(FileOwnership)
 })
-export type PlanChunk = typeof PlanChunk.Type
 
 export const WiringNode = Schema.Struct({
   id: Text,
@@ -61,8 +60,7 @@ export const WiringNode = Schema.Struct({
 })
 export type WiringNode = typeof WiringNode.Type
 
-export const WiringEdge = Schema.Struct({ from: Text, to: Text, label: Schema.optional(Schema.String) })
-export type WiringEdge = typeof WiringEdge.Type
+const WiringEdge = Schema.Struct({ from: Text, to: Text, label: Schema.optional(Schema.String) })
 
 export const Wiring = Schema.Struct({ nodes: Schema.Array(WiringNode), edges: Schema.Array(WiringEdge) })
 export type Wiring = typeof Wiring.Type
@@ -94,8 +92,6 @@ export const PlanJson = Schema.fromJsonString(Plan)
 
 export const PlanFact = Schema.Struct({ id: PlanId, head: CommitSha, base: CommitSha, plan: Plan })
 export type PlanFact = typeof PlanFact.Type
-
-export const agentOf = (plan: Plan) => plan.agent ?? "agent"
 
 const Spans = Schema.Array(LineSpan)
 

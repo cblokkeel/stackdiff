@@ -304,15 +304,12 @@ export class ChangeState extends Context.Service<ChangeState, {
           }),
           plan: Effect.fn("ChangeState.plan")(function*(write) {
             yield* followGit.pipe(Effect.orDie)
-            const { current } = yield* SubscriptionRef.get(state)
-            const now = changeOf(current)
-            if (!sameChange(write.change, now) || write.change.head !== current.position.head) {
-              return yield* new ChangeMoved({ current: now })
-            }
+            const { current } = yield* against(write.change)
+            const { head, base } = current.position
+            if (write.change.head !== head) return yield* new ChangeMoved({ current: changeOf(current) })
             const problems = checkPlan(write.plan, current.diff)
             if (problems.length > 0) return yield* new PlanRefused({ problems })
-            const { head, base } = current.position
-            yield* store.savePlan(now, { id: write.id, head, base, plan: write.plan })
+            yield* store.savePlan(write.change, { id: write.id, head, base, plan: write.plan })
             yield* moveTo(current.position).pipe(Effect.orDie)
           }, oneAtATime.withPermit),
           setDiffSettings: (settings) => store.setDiffSettings(settings).pipe(Effect.andThen(refresh))
