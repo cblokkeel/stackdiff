@@ -2,12 +2,13 @@ import { Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Head, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
+import { WriteMark, WriteUnmark } from "../../../src/api/Api"
 import { ChunkId } from "../../../src/domain/ids"
-import { type ChunkReview, Mark, nextToReview } from "../../../src/domain/review"
-import { type ChangeView, type ChunkSummary, neighbour } from "../../../src/domain/view"
+import { type ChunkReview, nextToReview } from "../../../src/domain/review"
+import { changeAt, type ChangeView, type ChunkSummary, neighbour } from "../../../src/domain/view"
 import { ChunkDiff } from "../../change/components/ChunkDiff"
 import { LiveChange } from "../../change/queries/LiveChange"
-import { ApiClient } from "../../change/services/ApiClient"
+import { ApiClient, settleWrite, WriteFailure } from "../../change/services/ApiClient"
 import { EmptyState, NoChanges } from "../../components/EmptyState"
 import { Button, ButtonLink } from "../../kit/Button"
 import { twoDigits } from "../../kit/ChunkRow"
@@ -23,34 +24,37 @@ export const ChunkPageMessage = UiSchema.TaggedEnum({
   ChoseShowing: { showing: Showing },
   SucceededMark: {},
   SucceededUnmark: {},
-  FailedReviewWrite: {}
+  FailedReviewWrite: { failure: WriteFailure }
 })
 
-const reportWrite = Effect.match({
-  onFailure: () => ChunkPageMessage.FailedReviewWrite(),
-  onSuccess: (message: typeof ChunkPageMessage.Type) => message
-})
+const failed = (failure: WriteFailure) => ChunkPageMessage.FailedReviewWrite({ failure })
 
 export class MarkChunk extends Command.Service<MarkChunk>()("stackdiff/web/pages/chunk/MarkChunk", {
-  args: { mark: Mark },
+  args: { write: WriteMark },
   success: ChunkPageMessage
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* ApiClient
-    return ({ mark }) => api.change.mark({ payload: mark }).pipe(Effect.as(ChunkPageMessage.SucceededMark()), reportWrite)
+    return ({ write }) =>
+      api.change.mark({ payload: write }).pipe(settleWrite<typeof ChunkPageMessage.Type>({ saved: ChunkPageMessage.SucceededMark(), failed }))
   }))
 }
 
 export class UnmarkChunk extends Command.Service<UnmarkChunk>()("stackdiff/web/pages/chunk/UnmarkChunk", {
-  args: { chunk: ChunkId },
+  args: { write: WriteUnmark },
   success: ChunkPageMessage
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* ApiClient
-    return ({ chunk }) =>
-      api.change.unmark({ payload: { chunk } }).pipe(Effect.as(ChunkPageMessage.SucceededUnmark()), reportWrite)
+    return ({ write }) =>
+      api.change.unmark({ payload: write }).pipe(settleWrite<typeof ChunkPageMessage.Type>({ saved: ChunkPageMessage.SucceededUnmark(), failed }))
   }))
 }
+
+const failureNote = {
+  ChangeMoved: "The branch changed before your review was saved. Nothing was saved.",
+  Unsaved: "Couldn't save your review. Press M to try again."
+} satisfies Record<WriteFailure, string>
 
 const ChunkHeading = <M>(h: Html.H<M>, chunk: ChunkSummary, total: number) =>
   h.header.class("chunk-head").children(
@@ -144,20 +148,21 @@ const Actions = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary, onMark:
 export const ChunkPageNoDeps = Html.component({
   name: "ChunkPage",
   props: Schema.Struct({ id: ChunkId }),
-  model: Schema.Struct({ failed: Schema.Boolean, showing: Showing }),
+  model: Schema.Struct({ failed: Schema.NullOr(WriteFailure), showing: Showing }),
   message: ChunkPageMessage,
   queries: { change: { query: LiveChange, args: () => ({}) } }
 }).make({
-  init: () => ({ failed: false, showing: "interdiff" as const }),
+  init: () => ({ failed: null, showing: "interdiff" as const }),
   update: {
     PressedMark: ($) => {
       const view = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value : undefined
       const chunk = view === undefined ? undefined : chunkOf(view, $.props.id)
       if (view === undefined || chunk === undefined) return $.model
-      const cleared = $.evolve({ failed: false })
+      const cleared = $.evolve({ failed: null })
+      const change = changeAt(view)
       return chunk.review._tag === "Reviewed"
-        ? cleared.run(UnmarkChunk.make({ chunk: chunk.id }))
-        : cleared.run(MarkChunk.make({ mark: { chunk: chunk.id, hash: chunk.hash, head: view.head } }))
+        ? cleared.run(UnmarkChunk.make({ write: { change, chunk: chunk.id } }))
+        : cleared.run(MarkChunk.make({ write: { change, chunk: chunk.id, hash: chunk.hash } }))
     },
     SucceededMark: ($) => {
       const chunks = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value.chunks : []
@@ -167,7 +172,7 @@ export const ChunkPageNoDeps = Html.component({
     },
     ChoseShowing: ($, { showing }) => $.evolve({ showing }),
     SucceededUnmark: ($) => $.model,
-    FailedReviewWrite: ($) => $.evolve({ failed: true })
+    FailedReviewWrite: ($, { failure }) => $.evolve({ failed: failure })
   },
   subscriptions: () => [HtmlSubscription.shortcuts([{ key: "m", message: ChunkPageMessage.PressedMark() }])],
   head: ({ props, queries }) => [
@@ -193,8 +198,7 @@ export const ChunkPageNoDeps = Html.component({
             props: { hash: chunk.hash, since: sinceFor(chunk, model.showing), ...view.settings }
           }),
           Actions(h, view, chunk, ChunkPageMessage.PressedMark()),
-          model.failed &&
-            h.p.class("chunk-error").attr("role", "alert").children("Couldn't save your review. Press M to try again.")
+          model.failed !== null && h.p.class("chunk-error").attr("role", "alert").children(failureNote[model.failed])
         )
       }
     })

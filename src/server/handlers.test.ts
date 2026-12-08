@@ -71,7 +71,7 @@ const latestView = Effect.gen(function*() {
   return yield* views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
 })
 
-const markOf = (chunk: ChunkSummary, head: CommitSha) => ({ chunk: chunk.id, hash: chunk.hash, head })
+const markOf = (chunk: ChunkSummary, head: CommitSha) => ({ change: changeAt(head), chunk: chunk.id, hash: chunk.hash })
 
 describe("Api handlers", () => {
   it.effect("reports the package version on health", () =>
@@ -108,8 +108,8 @@ describe("Api handlers", () => {
         yield* api.change.mark({ payload: markOf(a!, first.head) })
         yield* api.change.mark({ payload: markOf(a!, first.head) })
         states.push((yield* latestView).progress)
-        yield* api.change.unmark({ payload: { chunk: a!.id } })
-        yield* api.change.unmark({ payload: { chunk: a!.id } })
+        yield* api.change.unmark({ payload: { change: changeAt(first.head), chunk: a!.id } })
+        yield* api.change.unmark({ payload: { change: changeAt(first.head), chunk: a!.id } })
         states.push((yield* latestView).progress)
 
         assert.deepStrictEqual(states, [{ reviewed: 1, total: 2 }, { reviewed: 0, total: 2 }])
@@ -411,3 +411,16 @@ describe("Comments over the api", () => {
       })
     ))
 })
+
+it.effect("answers 409 to a mark made against another branch", () =>
+  withRepo(() =>
+    Effect.gen(function*() {
+      const api = yield* client
+      const [a] = (yield* latestView).chunks
+      const error = yield* Effect.flip(
+        api.change.mark({ payload: { ...markOf(a!, first.head), change: changeAt(first.head, "other") } })
+      )
+
+      assert.deepStrictEqual([error._tag, (yield* latestView).progress.reviewed], ["ChangeMoved", 0])
+    })
+  ))

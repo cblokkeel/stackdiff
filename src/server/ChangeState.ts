@@ -8,12 +8,14 @@ import {
   type WriteApproval,
   type WriteComment,
   type WriteReply,
-  type WriteSend
+  type WriteMark,
+  type WriteSend,
+  type WriteUnmark
 } from "../api/Api"
 import { type Comment, isOpen, linesIn, type Place, placeComment, type Side } from "../domain/comments"
 import { type Diff, type FileDiff, lineCounts, pathsOf } from "../domain/diff"
-import type { ChunkId, CommentId, CommitSha, ContentHash } from "../domain/ids"
-import { type Change, type ChangeAt, changedSinceReview, type DiffSettings, type Mark, sameChange } from "../domain/review"
+import type { CommentId, CommitSha, ContentHash } from "../domain/ids"
+import { type Change, type ChangeAt, changedSinceReview, type DiffSettings, sameChange } from "../domain/review"
 import { perFileStack, type Stack } from "../domain/stack"
 import { changeView, type ChangeView } from "../domain/view"
 import { Git } from "../services/git/Git"
@@ -46,8 +48,8 @@ export class ChangeState extends Context.Service<ChangeState, {
     hash: ContentHash,
     query: ChunkDiffQuery
   ) => Effect.Effect<ReadonlyArray<FileDiff>, ChunkNotFound>
-  readonly mark: (mark: Mark) => Effect.Effect<void>
-  readonly unmark: (chunk: ChunkId) => Effect.Effect<void>
+  readonly mark: (write: WriteMark) => Effect.Effect<void, ChangeMoved>
+  readonly unmark: (write: WriteUnmark) => Effect.Effect<void, ChangeMoved>
   readonly comment: (write: WriteComment) => Effect.Effect<void, ChangeMoved | RangeNotInChunk>
   readonly reply: (comment: CommentId, write: WriteReply) => Effect.Effect<void, ChangeMoved | CommentNotFound>
   readonly resolve: (comment: CommentId, change: ChangeAt) => Effect.Effect<void, ChangeMoved | CommentNotFound>
@@ -163,12 +165,6 @@ export class ChangeState extends Context.Service<ChangeState, {
           return undefined
         }
 
-        const recordFact = (write: (change: Change) => Effect.Effect<void>) =>
-          SubscriptionRef.get(state).pipe(
-            Effect.flatMap((current) => write(changeOf(current.current))),
-            Effect.andThen(refresh)
-          )
-
         const against = Effect.fnUntraced(function*(change: ChangeAt) {
           const current = yield* SubscriptionRef.get(state)
           const now = changeOf(current.current)
@@ -200,8 +196,13 @@ export class ChangeState extends Context.Service<ChangeState, {
             }).pipe(Effect.orDie)
             return diff.files
           }),
-          mark: (mark) => recordFact((change) => store.mark(change, mark)),
-          unmark: (chunk) => recordFact((change) => store.unmark(change, chunk)),
+          mark: ({ change, chunk, hash }) =>
+            against(change).pipe(
+              Effect.andThen(store.mark(change, { chunk, hash, head: change.head })),
+              Effect.andThen(refresh)
+            ),
+          unmark: ({ change, chunk }) =>
+            against(change).pipe(Effect.andThen(store.unmark(change, chunk)), Effect.andThen(refresh)),
           comment: Effect.fn("ChangeState.comment")(function*(write) {
             const current = yield* against(write.change)
             const seen = snapshots(current).find((snapshot) => snapshot.position.head === write.change.head)

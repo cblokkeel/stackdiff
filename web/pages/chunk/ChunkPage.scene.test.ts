@@ -38,7 +38,8 @@ const reviewedSecond = chunk(2, "src/b.ts", { _tag: "Reviewed" })
 const third = chunk(3, "src/c.ts")
 const view = viewOf(first, reviewedSecond, third)
 
-const markOf = (target: ChunkSummary) => ({ chunk: target.id, hash: target.hash, head: view.head })
+const change = { branch: "feature", base: "main", head: view.head }
+const markOf = (target: ChunkSummary) => ({ write: { change, chunk: target.id, hash: target.hash } })
 
 describe("ChunkPage", () => {
   it.effect("shows the chunk's number, title and counts", () =>
@@ -55,7 +56,7 @@ describe("ChunkPage", () => {
       const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: first.id })
       s.loaded("change", view)
         .fireDocument("keydown", { key: "m" })
-        .expectExact(MarkChunk.make({ mark: markOf(first) }))
+        .expectExact(MarkChunk.make(markOf(first)))
         .resolve(MarkChunk, ChunkPageMessage.SucceededMark())
         .expectExact(AppNavigation.Chunk.push({ params: { id: third.id } }))
         .resolve(Router.Push, "navigated")
@@ -66,7 +67,7 @@ describe("ChunkPage", () => {
       const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: third.id })
       s.loaded("change", view)
         .click(HtmlLocator.role("button", { name: /Mark reviewed/ }))
-        .expectExact(MarkChunk.make({ mark: markOf(third) }))
+        .expectExact(MarkChunk.make(markOf(third)))
         .resolve(MarkChunk, ChunkPageMessage.SucceededMark())
         .expectExact(AppNavigation.Chunk.push({ params: { id: first.id } }))
         .resolve(Router.Push, "navigated")
@@ -78,7 +79,7 @@ describe("ChunkPage", () => {
       s.loaded("change", view)
         .expect(HtmlLocator.role("button", { name: /Unmark reviewed/ })).toExist()
         .fireDocument("keydown", { key: "m" })
-        .expectExact(UnmarkChunk.make({ chunk: reviewedSecond.id }))
+        .expectExact(UnmarkChunk.make({ write: { change, chunk: reviewedSecond.id } }))
         .resolve(UnmarkChunk, ChunkPageMessage.SucceededUnmark())
         .expectExact()
     }))
@@ -88,8 +89,17 @@ describe("ChunkPage", () => {
       const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: first.id })
       s.loaded("change", view)
         .fireDocument("keydown", { key: "m" })
-        .resolve(MarkChunk, ChunkPageMessage.FailedReviewWrite())
+        .resolve(MarkChunk, ChunkPageMessage.FailedReviewWrite({ failure: "Unsaved" }))
         .expect(HtmlLocator.role("alert")).toHaveText("Couldn't save your review. Press M to try again.")
+    }))
+
+  it.effect("says nothing was saved when the branch changed under the mark", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: first.id })
+      s.loaded("change", view)
+        .fireDocument("keydown", { key: "m" })
+        .resolve(MarkChunk, ChunkPageMessage.FailedReviewWrite({ failure: "ChangeMoved" }))
+        .expect(HtmlLocator.role("alert")).toHaveText("The branch changed before your review was saved. Nothing was saved.")
     }))
 
   it.effect("ignores M while typing in a field", () =>

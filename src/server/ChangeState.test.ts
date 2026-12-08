@@ -73,7 +73,7 @@ describe("ChangeState", () => {
       const view = yield* Effect.gen(function*() {
         const state = yield* ChangeState
         const first = yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
-        for (const chunk of first.chunks) yield* state.mark({ chunk: chunk.id, hash: chunk.hash, head: first.head })
+        for (const chunk of first.chunks) yield* state.mark({ change: { branch: "feature", base: "main", head: first.head }, chunk: chunk.id, hash: chunk.hash })
         yield* commit(repo, after)
         return yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
       }).pipe(Effect.provide(live(repo)))
@@ -93,7 +93,7 @@ describe("ChangeState", () => {
       const view = yield* Effect.gen(function*() {
         const state = yield* ChangeState
         const first = yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
-        for (const chunk of first.chunks) yield* state.mark({ chunk: chunk.id, hash: chunk.hash, head: first.head })
+        for (const chunk of first.chunks) yield* state.mark({ change: { branch: "feature", base: "main", head: first.head }, chunk: chunk.id, hash: chunk.hash })
         yield* commit(repo, rebased)
         return yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
       }).pipe(Effect.provide(live(repo)))
@@ -109,7 +109,7 @@ describe("ChangeState", () => {
         const state = yield* ChangeState
         const first = yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
         const a = first.chunks[0]!
-        yield* state.mark({ chunk: a.id, hash: a.hash, head: CommitSha.make("gone") })
+        yield* state.mark({ change: { branch: "feature", base: "main", head: CommitSha.make("gone") }, chunk: a.id, hash: a.hash })
         yield* commit(repo, after)
         return yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
       }).pipe(Effect.provide(live(repo)))
