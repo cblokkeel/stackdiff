@@ -8,7 +8,7 @@
   },
   "scripts": {
     "stackdiff": "bun src/cli/main.ts",
-    "dev": "vite",
+    "dev": "bun scripts/dev.ts",
     "build:web": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "bun --bun vitest run",
