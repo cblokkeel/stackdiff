@@ -27,6 +27,7 @@ type Failure =
   | PlanNotSent
   | ServerUnreachable
   | ReplyKindsClash
+  | NoServer
 
 const describe = (error: Failure): string => {
   switch (error._tag) {
@@ -50,6 +51,8 @@ const describe = (error: Failure): string => {
       return `could not reach the review server: ${error.reason}`
     case "ReplyKindsClash":
       return "use --commit or --question, not both"
+    case "NoServer":
+      return "no review server for this worktree; run stackdiff open --plan again to rejoin the session"
   }
 }
 
@@ -106,6 +109,8 @@ const exitWith = <E>(error: E, message: string) =>
 
 class ReplyKindsClash extends Data.TaggedError("ReplyKindsClash") {}
 
+class NoServer extends Data.TaggedError("NoServer") {}
+
 const PlanRefusal = Schema.Union([
   Schema.Struct({ malformed: Schema.String }),
   Schema.Struct({ problems: Schema.Array(PlanProblem) })
@@ -151,7 +156,7 @@ const openSession = Effect.fnUntraced(function*(server: ServerInfo, plan: Plan) 
 
 const inSession = Effect.gen(function*() {
   const server = yield* runningServer
-  if (Option.isNone(server)) return yield* exitWith(new SessionOver(), "no review server for this worktree; run stackdiff open")
+  if (Option.isNone(server)) return yield* new NoServer()
   return { client: yield* clientFor(server.value), change: yield* changeOf(server.value) }
 })
 
