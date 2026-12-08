@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { type Diff, FileDiff } from "./diff"
-import { ChunkId } from "./ids"
+import { hashText } from "./hash"
+import { ChunkId, ContentHash } from "./ids"
 
 export const Chunk = Schema.Struct({
   id: ChunkId,
@@ -25,3 +26,13 @@ export const perFileStack = (diff: Diff): Stack => ({
     files: [file]
   }))
 })
+
+const contentOf = (file: FileDiff) => ({
+  tag: file._tag,
+  path: file.path,
+  from: file._tag === "Renamed" ? file.from : null,
+  hunks: file.hunks.map((hunk) => hunk.lines.map((line) => [line.kind, line.text]))
+})
+
+export const chunkHash = (chunk: Chunk): ContentHash =>
+  ContentHash.make(hashText(JSON.stringify(chunk.files.map(contentOf))))

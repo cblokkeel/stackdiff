@@ -8,3 +8,6 @@ export type CommitSha = typeof CommitSha.Type
 
 export const ChunkId = Schema.String.pipe(Schema.brand("ChunkId"))
 export type ChunkId = typeof ChunkId.Type
+
+export const ContentHash = Schema.String.pipe(Schema.brand("ContentHash"))
+export type ContentHash = typeof ContentHash.Type

@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { type FileDiff, type Hunk, lineCounts, Modified, Added } from "./diff"
-import { FilePath } from "./ids"
-import { perFileStack } from "./stack"
+import { ChunkId, FilePath } from "./ids"
+import { chunkHash, perFileStack, type Chunk } from "./stack"
 
 const hunk = (lines: Hunk["lines"]): Hunk => ({
   oldStart: 1,
@@ -67,5 +67,35 @@ describe("perFileStack", () => {
 describe("lineCounts", () => {
   it("counts added and deleted lines, not context", () => {
     assert.deepStrictEqual(lineCounts([commit, batch]), { adds: 3, dels: 1 })
+  })
+})
+
+describe("chunkHash", () => {
+  const chunkOf = (file: FileDiff): Chunk => ({ id: ChunkId.make("file:any"), title: file.path, files: [file] })
+  const shifted = Modified.make({
+    ...commit,
+    hunks: commit.hunks.map((h) => ({ ...h, oldStart: h.oldStart + 40, newStart: h.newStart + 42 }))
+  })
+
+  it("keeps the hash when only line numbers move", () => {
+    assert.strictEqual(chunkHash(chunkOf(shifted)), chunkHash(chunkOf(commit)))
+  })
+
+  it("changes the hash when a line's text changes", () => {
+    const edited = Modified.make({
+      ...commit,
+      hunks: commit.hunks.map((h) => ({
+        ...h,
+        lines: h.lines.map((line) => line.text === "})" ? { ...line, text: "});" } : line)
+      }))
+    })
+
+    assert.notStrictEqual(chunkHash(chunkOf(edited)), chunkHash(chunkOf(commit)))
+  })
+
+  it("changes the hash when the path changes", () => {
+    const moved = Modified.make({ ...commit, path: FilePath.make("src/frames/save.ts") })
+
+    assert.notStrictEqual(chunkHash(chunkOf(moved)), chunkHash(chunkOf(commit)))
   })
 })
