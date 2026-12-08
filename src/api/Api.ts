@@ -1,13 +1,45 @@
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
+import { Anchor } from "../domain/comments"
 import { FileDiff } from "../domain/diff"
-import { ChunkId, CommitSha, ContentHash } from "../domain/ids"
-import { DiffSettings, Mark } from "../domain/review"
+import { ApprovalId, ChunkId, CommentId, CommitSha, ContentHash, ReplyId, SendId } from "../domain/ids"
+import { Change, ChangeAt, DiffSettings, Mark } from "../domain/review"
 import { ChangeView } from "../domain/view"
 
 export class ChunkNotFound extends Schema.TaggedError<ChunkNotFound>()("ChunkNotFound", {
   hash: ContentHash
 }, { httpApiStatus: 404 }) {}
+
+export class ChangeMoved extends Schema.TaggedError<ChangeMoved>()("ChangeMoved", {
+  current: Change
+}, { httpApiStatus: 409 }) {}
+
+export class RangeNotInChunk extends Schema.TaggedError<RangeNotInChunk>()("RangeNotInChunk", {
+  chunk: ChunkId
+}, { httpApiStatus: 400 }) {}
+
+export class CommentNotFound extends Schema.TaggedError<CommentNotFound>()("CommentNotFound", {
+  comment: CommentId
+}, { httpApiStatus: 404 }) {}
+
+const Text = Schema.String.check(Schema.isMinLength(1))
+const Summary = Schema.NullOr(Text)
+
+export const WriteComment = Schema.Struct({ change: ChangeAt, id: CommentId, chunk: ChunkId, ...Anchor.fields, body: Text })
+export type WriteComment = typeof WriteComment.Type
+
+export const WriteReply = Schema.Struct({ change: ChangeAt, id: ReplyId, body: Text })
+export type WriteReply = typeof WriteReply.Type
+
+export const WriteSend = Schema.Struct({ change: ChangeAt, id: SendId, summary: Summary })
+export type WriteSend = typeof WriteSend.Type
+
+export const WriteApproval = Schema.Struct({ change: ChangeAt, id: ApprovalId, approved: CommitSha, summary: Summary })
+export type WriteApproval = typeof WriteApproval.Type
+
+export const WriteOnComment = Schema.Struct({ change: ChangeAt })
+
+const OnComment = { params: { comment: CommentId }, error: [ChangeMoved, CommentNotFound] }
 
 export const ChunkDiffQuery = Schema.Struct({
   whitespace: DiffSettings.fields.whitespace,
@@ -28,7 +60,13 @@ class ChangeGroup extends HttpApiGroup.make("change")
     }),
     HttpApiEndpoint.post("mark", "/review/mark", { payload: Mark }),
     HttpApiEndpoint.post("unmark", "/review/unmark", { payload: Schema.Struct({ chunk: ChunkId }) }),
-    HttpApiEndpoint.put("setDiffSettings", "/settings/diff", { payload: DiffSettings })
+    HttpApiEndpoint.put("setDiffSettings", "/settings/diff", { payload: DiffSettings }),
+    HttpApiEndpoint.post("comment", "/comments", { payload: WriteComment, error: [ChangeMoved, RangeNotInChunk] }),
+    HttpApiEndpoint.post("reply", "/comments/:comment/replies", { ...OnComment, payload: WriteReply }),
+    HttpApiEndpoint.post("resolve", "/comments/:comment/resolve", { ...OnComment, payload: WriteOnComment }),
+    HttpApiEndpoint.post("unresolve", "/comments/:comment/unresolve", { ...OnComment, payload: WriteOnComment }),
+    HttpApiEndpoint.post("send", "/review/send", { payload: WriteSend, error: ChangeMoved }),
+    HttpApiEndpoint.post("approve", "/review/approve", { payload: WriteApproval, error: ChangeMoved })
   )
 {}
 

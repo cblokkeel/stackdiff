@@ -6,7 +6,7 @@ import { TestClock } from "effect/testing"
 import packageJson from "../../package.json" with { type: "json" }
 import { Api } from "../api/Api"
 import { Added, type FileDiff, Modified } from "../domain/diff"
-import { CommitSha, FilePath } from "../domain/ids"
+import { ApprovalId, CommentId, CommitSha, FilePath, ReplyId, SendId } from "../domain/ids"
 import type { ChunkSummary } from "../domain/view"
 import { Git, type TestRepo } from "../services/git/Git"
 import { Store } from "../services/store/Store"
@@ -193,6 +193,221 @@ describe("Api handlers", () => {
 
         const error = yield* Effect.flip(api.change.chunk({ params: { hash: old.hash }, query: { whitespace: "show" } }))
         assert.strictEqual(error._tag, "ChunkNotFound")
+      })
+    ))
+})
+
+const lines = (path: string, texts: ReadonlyArray<string>): FileDiff =>
+  Added.make({
+    path: FilePath.make(path),
+    hunks: [{
+      oldStart: 0,
+      oldLines: 0,
+      newStart: 1,
+      newLines: texts.length,
+      section: "",
+      lines: texts.map((text) => ({ kind: "add", text }))
+    }]
+  })
+
+const hunkOf = (oldStart: number, oldLines: number, newStart: number, rows: ReadonlyArray<readonly ["add" | "del", string]>) => ({
+  oldStart,
+  oldLines,
+  newStart,
+  newLines: rows.filter(([kind]) => kind === "add").length,
+  section: "",
+  lines: rows.map(([kind, text]) => ({ kind, text }))
+})
+
+const written: TestRepo = {
+  head: CommitSha.make("a1c9e2f"),
+  mergeBase: CommitSha.make("base"),
+  branch: "feature",
+  diff: { files: [lines("commit.ts", ["const draft", "if (stale) {", "  throw new VersionConflict()"])] }
+}
+const lineAddedAbove = Modified.make({ path: FilePath.make("commit.ts"), hunks: [hunkOf(0, 0, 1, [["add", "// atomic"]])] })
+const shifted: TestRepo = {
+  ...written,
+  head: CommitSha.make("b7d1e00"),
+  diff: { files: [lines("commit.ts", ["// atomic", "const draft", "if (stale) {", "  throw new VersionConflict()"])] },
+  diffsSince: new Map([[written.head, { files: [lineAddedAbove] }]])
+}
+const edited: TestRepo = {
+  ...written,
+  head: CommitSha.make("c2e4f11"),
+  diff: { files: [lines("commit.ts", ["// atomic", "const draft", "if (stale) {", "  throw new VersionConflict(id)"])] },
+  diffsSince: new Map([[written.head, {
+    files: [Modified.make({
+      path: FilePath.make("commit.ts"),
+      hunks: [
+        hunkOf(0, 0, 1, [["add", "// atomic"]]),
+        hunkOf(3, 1, 4, [["del", "  throw new VersionConflict()"], ["add", "  throw new VersionConflict(id)"]])
+      ]
+    })]
+  }]])
+}
+const reverted: TestRepo = { ...shifted, head: CommitSha.make("d0d0d0d") }
+
+const withCommentRepo = <A, E, R>(effect: (repo: Ref.Ref<TestRepo>) => Effect.Effect<A, E, R>) =>
+  Effect.gen(function*() {
+    const repo = yield* Ref.make(written)
+    return yield* effect(repo).pipe(Effect.provide(testLayer(repo)))
+  })
+
+const changeAt = (head: CommitSha, branch = "feature") => ({ branch, base: "main", head })
+const commentId = CommentId.make("c-7f3")
+
+const writeNit = (head = written.head) =>
+  Effect.gen(function*() {
+    const api = yield* client
+    const [chunk] = (yield* latestView).chunks
+    yield* api.change.comment({
+      payload: {
+        change: changeAt(head),
+        id: commentId,
+        chunk: chunk!.id,
+        path: FilePath.make("commit.ts"),
+        range: { side: "new", start: 2, end: 3 },
+        body: "VersionConflict should carry frameId"
+      }
+    })
+  })
+
+const stateOf = Effect.map(latestView, (view) => view.comments.map((comment) => comment.state))
+
+describe("Comments over the api", () => {
+  it.effect("stores a comment at once with its lines, and a retry with the same id is harmless (S-11)", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        yield* writeNit()
+        yield* writeNit()
+        const view = yield* latestView
+
+        assert.deepStrictEqual(view.comments.map((comment) => [comment.lines, comment.commit, comment.state._tag]), [
+          [["if (stale) {", "  throw new VersionConflict()"], written.head, "Open"]
+        ])
+        assert.strictEqual(view.unsent, 1)
+      })
+    ))
+
+  it.effect("follows its lines through a commit, then goes Outdated when they change, for good (R05)", () =>
+    withCommentRepo((repo) =>
+      Effect.gen(function*() {
+        yield* writeNit()
+        yield* commit(repo, shifted)
+        const afterShift = yield* stateOf
+        yield* commit(repo, edited)
+        const afterEdit = yield* stateOf
+        yield* commit(repo, reverted)
+        const afterRevert = yield* stateOf
+
+        const chunk = (yield* latestView).chunks[0]!.id
+        assert.deepStrictEqual(afterShift, [{
+          _tag: "Open",
+          place: { chunk, path: FilePath.make("commit.ts"), range: { side: "new", start: 3, end: 4 } }
+        }])
+        assert.deepStrictEqual([afterEdit, afterRevert], [[{ _tag: "Outdated" }], [{ _tag: "Outdated" }]])
+      })
+    ))
+
+  it.effect("replies, resolves and unresolves, each harmless to retry (S-25)", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const change = changeAt(written.head)
+        const params = { comment: commentId }
+        yield* writeNit()
+        const reply = { change, id: ReplyId.make("r1"), body: "Or rebase instead?" }
+        yield* api.change.reply({ params, payload: reply })
+        yield* api.change.reply({ params, payload: reply })
+        yield* api.change.resolve({ params, payload: { change } })
+        yield* api.change.resolve({ params, payload: { change } })
+        const resolved = (yield* latestView).comments[0]!
+        yield* api.change.unresolve({ params, payload: { change } })
+
+        assert.deepStrictEqual(
+          [resolved.replies.map((r) => r.body), resolved.state._tag, (yield* stateOf)[0]?._tag],
+          [["Or rebase instead?"], "Resolved", "Open"]
+        )
+      })
+    ))
+
+  it.effect("refuses a range outside the chunk, and an unknown comment", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const [chunk] = (yield* latestView).chunks
+        const outside = yield* Effect.flip(api.change.comment({
+          payload: {
+            change: changeAt(written.head),
+            id: commentId,
+            chunk: chunk!.id,
+            path: FilePath.make("commit.ts"),
+            range: { side: "new", start: 3, end: 9 },
+            body: "Too far"
+          }
+        }))
+        const unknown = yield* Effect.flip(
+          api.change.resolve({ params: { comment: CommentId.make("nope") }, payload: { change: changeAt(written.head) } })
+        )
+
+        assert.deepStrictEqual([outside._tag, unknown._tag], ["RangeNotInChunk", "CommentNotFound"])
+      })
+    ))
+
+  it.effect("answers 409 ChangeMoved to a write made against another branch, and saves nothing", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const error = yield* Effect.flip(
+          api.change.send({ payload: { change: changeAt(written.head, "other"), id: SendId.make("s1"), summary: null } })
+        )
+
+        assert.deepStrictEqual([error._tag, (yield* latestView).review], ["ChangeMoved", { _tag: "Unreviewed" }])
+      })
+    ))
+
+  it.effect("answers 409 to a comment written against a head two pushes old", () =>
+    withCommentRepo((repo) =>
+      Effect.gen(function*() {
+        yield* commit(repo, shifted)
+        yield* commit(repo, edited)
+        const error = yield* Effect.flip(writeNit(written.head))
+
+        assert.strictEqual(error._tag, "ChangeMoved")
+      })
+    ))
+
+  it.effect("sends the open comments, then the next commit returns the change to Unreviewed (S-16)", () =>
+    withCommentRepo((repo) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        yield* writeNit()
+        const send = { change: changeAt(written.head), id: SendId.make("s1"), summary: "One nit" }
+        yield* api.change.send({ payload: send })
+        yield* api.change.send({ payload: send })
+        const sent = yield* latestView
+        yield* commit(repo, shifted)
+
+        assert.deepStrictEqual([sent.review, sent.unsent, (yield* latestView).review], [
+          { _tag: "ReviewedWithComments", since: written.head },
+          0,
+          { _tag: "Unreviewed" }
+        ])
+      })
+    ))
+
+  it.effect("approves the head you saw, with open comments counted (S-14, S-18)", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        yield* writeNit()
+        yield* api.change.send({ payload: { change: changeAt(written.head), id: SendId.make("s1"), summary: null } })
+        yield* api.change.approve({
+          payload: { change: changeAt(written.head), id: ApprovalId.make("a1"), approved: written.head, summary: null }
+        })
+
+        assert.deepStrictEqual((yield* latestView).review, { _tag: "Approved", head: written.head, openComments: 1 })
       })
     ))
 })

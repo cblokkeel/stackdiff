@@ -14,7 +14,13 @@ const ChangeHandlers = HttpApiBuilder.group(
       chunk: ({ params, query }) => state.chunkFiles(params.hash, query),
       mark: ({ payload }) => state.mark(payload),
       unmark: ({ payload }) => state.unmark(payload.chunk),
-      setDiffSettings: ({ payload }) => state.setDiffSettings(payload)
+      setDiffSettings: ({ payload }) => state.setDiffSettings(payload),
+      comment: ({ payload }) => state.comment(payload),
+      reply: ({ params, payload }) => state.reply(params.comment, payload),
+      resolve: ({ params, payload }) => state.resolve(params.comment, payload.change),
+      unresolve: ({ params, payload }) => state.unresolve(params.comment, payload.change),
+      send: ({ payload }) => state.send(payload),
+      approve: ({ payload }) => state.approve(payload)
     })
   })
 )
