@@ -1,0 +1,78 @@
+import { describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
+import { CommitSha, EventId, SessionId } from "../../../src/domain/ids"
+import type { AgentStatus } from "../../../src/domain/session"
+import type { ChangeView } from "../../../src/domain/view"
+import { AgentSessionMessage, AgentSessionNoDeps, EndSession, NewCloseId } from "./AgentSession"
+
+const head = CommitSha.make("a1c9e2f")
+
+const viewWith = (status: AgentStatus | null): ChangeView => ({
+  branch: "feature",
+  base: { ref: "main", sha: CommitSha.make("base") },
+  head,
+  chunker: { _tag: "Plan", agent: "Claude Code" },
+  overview: null,
+  chunks: [],
+  totals: { files: 0, adds: 0, dels: 0 },
+  progress: { reviewed: 0, total: 0 },
+  review: { _tag: "Unreviewed" },
+  comments: [],
+  unsent: 0,
+  session: status === null ? null : { id: SessionId.make("s_7f3a"), agent: "Claude Code", status },
+  settings: { layout: "unified", whitespace: "show" }
+})
+
+const closeId = EventId.make("e-close")
+
+const mounted = Effect.map(HtmlScene.make(AgentSessionNoDeps, {}), (s) =>
+  s.expectExact(NewCloseId.make()).resolve(NewCloseId, AgentSessionMessage.MadeCloseId({ id: closeId })))
+
+describe("AgentSession (section 03, Agent session)", () => {
+  it.effect("shows nothing when the agent didn't open the review", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      s.loaded("change", viewWith(null)).expect(Locator.className("ag")).toHaveCount(0)
+    }))
+
+  const cases: ReadonlyArray<readonly [AgentStatus, string, string]> = [
+    [{ _tag: "Waiting" }, "waiting", "waiting"],
+    [{ _tag: "Working", comments: 3 }, "working", "working · 3 comments"],
+    [{ _tag: "Working", comments: 1 }, "working", "working · 1 comment"],
+    [{ _tag: "Offline", queued: 2 }, "offline", "offline · 2 queued"],
+    [{ _tag: "Offline", queued: 0 }, "offline", "offline"],
+    [{ _tag: "Ended" }, "ended", "session ended"]
+  ]
+
+  for (const [status, state, label] of cases) {
+    it.effect(`shows Claude Code · ${label}`, () =>
+      Effect.gen(function*() {
+        const s = yield* mounted
+        s.loaded("change", viewWith(status))
+          .expect(Locator.className("ag")).toHaveAttribute("data-state", state)
+          .expect(Locator.className("ag-name")).toHaveText("Claude Code")
+          .expect(Locator.className("ag-label")).toHaveText(label)
+      }))
+  }
+
+  it.effect("ends the session from stackdiff after asking (closed event)", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      s.loaded("change", viewWith({ _tag: "Waiting" }))
+        .click(HtmlLocator.role("button", { name: /End the session/ }))
+        .expect(HtmlLocator.role("heading", { name: "End the session with Claude Code?" })).toExist()
+        .click(HtmlLocator.role("button", { name: /^End session/ }))
+        .expectExact(EndSession.make({ change: { branch: "feature", base: "main", head }, id: closeId }))
+        .resolve(EndSession, AgentSessionMessage.SucceededEnd())
+        .resolve(NewCloseId, AgentSessionMessage.MadeCloseId({ id: EventId.make("e-close-2") }))
+    }))
+
+  it.effect("offers no end once the session has ended", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      s.loaded("change", viewWith({ _tag: "Ended" }))
+        .expect(HtmlLocator.role("button", { name: /End the session/ })).toHaveCount(0)
+    }))
+})

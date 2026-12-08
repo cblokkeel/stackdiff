@@ -7,6 +7,7 @@ export type ThreadReplyProps = {
   readonly author: string
   readonly time: string
   readonly body: string
+  readonly commit?: string | undefined
 }
 
 export const ThreadReply = <M>(h: Html.H<M>, props: ThreadReplyProps) =>
@@ -15,7 +16,9 @@ export const ThreadReply = <M>(h: Html.H<M>, props: ThreadReplyProps) =>
       h.span.class("tr-av").attr("aria-hidden", "true").children(props.initials),
       h.span.class("tr-author").children(props.author),
       props.role === "agent" && h.span.class("tr-tag").children("agent"),
-      h.span.class("tr-time").children(props.time)
+      h.span.class("tr-time").children(props.time),
+      props.commit !== undefined &&
+        h.span.class("tr-commit").children(h.span.class("tr-commit-l").children("Addressed in"), h.span(props.commit))
     ),
     h.p.class("tr-body").children(props.body)
   )

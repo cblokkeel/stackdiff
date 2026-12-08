@@ -4,7 +4,7 @@ import { Command, Component, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { ApprovalId, ChunkId, CommitSha, ContentHash, SendId } from "../../../src/domain/ids"
 import { approveCheck, ChangeAt } from "../../../src/domain/review"
-import { changeAt, type ChangeView, type ChunkSummary } from "../../../src/domain/view"
+import { changeAt, type ChangeView, type ChunkSummary, listeningAgent } from "../../../src/domain/view"
 import { Button } from "../../kit/Button"
 import { twoDigits } from "../../kit/ChunkRow"
 import { ConfirmDialog } from "../../kit/Dialog"
@@ -134,11 +134,14 @@ const ApproveDialog = (h: Html.H<ReviewActionsMessage>, input: {
   const { view, seen, check } = input
   const fields = [SummaryField(h, input.summary, changeSummary), FailureNote(h, input.failed)]
   const close = ReviewActionsMessage.ClosedDialog()
+  const agent = listeningAgent(view)
   const shared = {
     key: "approve",
     open: input.open,
     eyebrow: "Approve",
-    note: "Approval stays on this machine. Nothing goes to GitHub.",
+    note: agent === null
+      ? "Approval stays on this machine. Nothing goes to GitHub."
+      : `Ends the session with ${agent}. Nothing goes to GitHub.`,
     onClose: close
   }
   if (check.changed.length > 0) {
@@ -254,6 +257,7 @@ export const ReviewActionsNoDeps = Html.component({
   view: (h, model) => {
     if (!AsyncResult.isSuccess(h.queries.change)) return h.div.class("ra")
     const view = h.queries.change.value
+    const agent = listeningAgent(view)
     const check = model.seen === null ? null : approveCheck(view.chunks, model.seen.chunks)
     const close = ReviewActionsMessage.ClosedDialog()
     const failure = FailureNote(h, model.failed)
@@ -268,7 +272,9 @@ export const ReviewActionsNoDeps = Html.component({
         eyebrow: "Send comments",
         title: `Send ${plural(view.unsent, "open comment", "open comments")}`,
         meta: shortSha(view.head),
-        note: "No agent session: nothing leaves this machine.",
+        note: agent === null
+          ? "No agent session: nothing leaves this machine."
+          : `Goes to ${agent} on this machine, when it next listens.`,
         body: [
           h.p.class("ra-text").children(
             "Your review becomes Reviewed with comments until the next commit. The comments stay open as the to-do list."

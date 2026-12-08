@@ -2,8 +2,8 @@ import { Effect, Layer, Schema } from "effect"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html, HtmlKeyboard } from "effect/ui/html"
 import { ChangeAt } from "../../../src/domain/review"
-import { type CommentState, CommentView, isOpen, type LineRange, placeOf } from "../../../src/domain/comments"
-import { CommentId, ReplyId } from "../../../src/domain/ids"
+import { type CommentState, CommentView, isOpen, type LineRange, placeOf, type Reply } from "../../../src/domain/comments"
+import { CommentId, EventId, ReplyId } from "../../../src/domain/ids"
 import { Button } from "../../kit/Button"
 import { CommentCard } from "../../kit/CommentCard"
 import { Tag } from "../../kit/Tag"
@@ -30,6 +30,9 @@ export const CommentThreadMessage = UiSchema.TaggedEnum({
   CancelledReply: {},
   SubmittedReply: {},
   PressedResolution: { resolution: Resolution },
+  PressedSendToAgent: {},
+  MadeToAgentId: { id: EventId },
+  SucceededSendToAgent: {},
   SucceededReply: {},
   SucceededResolution: {},
   FailedWrite: { failure: WriteFailure }
@@ -70,14 +73,83 @@ export class SetResolution extends Command.Service<SetResolution>()("stackdiff/w
   }))
 }
 
-const statusOf = {
-  Open: { status: "open", label: "Open", hint: "Saved on this machine. Resolve it once it's addressed." },
-  Sent: { status: "sent", label: "Sent to agent", hint: "The agent has it. A reply goes out with your next send." },
-  Asked: { status: "sent", label: "Agent asked", hint: "Your reply goes to the agent at once." },
-  Addressed: { status: "addressed", label: "Addressed", hint: "Check the change, then resolve. A reply reopens it for the agent." },
-  Outdated: { status: "resolved", label: "Outdated", hint: "Its lines changed or went away. It stays here and won't reopen." },
-  Resolved: { status: "resolved", label: "Resolved", hint: "You resolved it." }
-} as const satisfies Record<CommentState["_tag"], { status: ThreadStatus; label: string; hint: string }>
+export class SendToAgent extends Command.Service<SendToAgent>()("stackdiff/web/change/SendToAgent", {
+  args: { comment: CommentId, change: ChangeAt, id: EventId },
+  success: CommentThreadMessage
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const api = yield* ApiClient
+    return ({ comment, ...payload }) =>
+      api.change.sendToAgent({ params: { comment }, payload }).pipe(
+        settleWrite<CommentThreadMessage>({ saved: CommentThreadMessage.SucceededSendToAgent(), failed })
+      )
+  }))
+}
+
+export const NewToAgentId = Command.make(
+  "NewToAgentId",
+  {},
+  () => Effect.sync(() => CommentThreadMessage.MadeToAgentId({ id: EventId.make(crypto.randomUUID()) }))
+)
+
+const openHint = (comment: CommentView, agent: string | null) => {
+  if (agent === null) return "Saved on this machine. Resolve it once it's addressed."
+  return comment.unsent
+    ? `Goes to ${agent} with your next send, or send it now.`
+    : `${agent} replied. Resolve it, or reply to send it back.`
+}
+
+const footerOf = (
+  comment: CommentView,
+  agent: string | null
+): { readonly status: ThreadStatus; readonly label: string; readonly hint: string } => {
+  const { state } = comment
+  switch (state._tag) {
+    case "Open":
+      return { status: "open", label: "Open", hint: openHint(comment, agent) }
+    case "Sent":
+      return {
+        status: "sent",
+        label: "Sent to agent",
+        hint: agent === null
+          ? "Sent to the agent before its session ended."
+          : `Handed to ${agent}. A reply goes out with your next send.`
+      }
+    case "Asked":
+      return {
+        status: "sent",
+        label: "Agent asked",
+        hint: agent === null
+          ? "The agent asked before its session ended."
+          : `${agent} asked. Your reply goes to it at once.`
+      }
+    case "Addressed":
+      return { status: "addressed", label: "Addressed", hint: "Check the change, then resolve. A reply reopens it for the agent." }
+    case "Outdated":
+      return { status: "resolved", label: "Outdated", hint: "Its lines changed or went away. It stays here and won't reopen." }
+    case "Resolved":
+      return { status: "resolved", label: "Resolved", hint: "You resolved it." }
+  }
+}
+
+const initialsOf = (name: string) =>
+  name.split(/\s+/).filter((word) => word !== "").map((word) => word[0]?.toUpperCase()).join("").slice(0, 2)
+
+const ReplyRow = <M>(h: Html.H<M>, reply: Reply) => {
+  const time = clockTime(reply.createdAt)
+  if (reply.author._tag === "You") {
+    return ThreadReply(h, { role: "reviewer", initials: "Y", author: "You", time, body: reply.body })
+  }
+  const { name, reply: kind } = reply.author
+  return ThreadReply(h, {
+    role: "agent",
+    initials: initialsOf(name),
+    author: name,
+    time,
+    body: reply.body,
+    commit: kind._tag === "Fix" ? kind.commit.slice(0, 7) : undefined
+  })
+}
 
 const failureNote = {
   ChangeMoved: "The branch changed before this was saved. Nothing was saved.",
@@ -113,17 +185,18 @@ const ReplyBox = <M>(h: Html.H<M>, draft: string, messages: {
 
 export const CommentThreadNoDeps = Html.component({
   name: "CommentThread",
-  props: Schema.Struct({ comment: CommentView, change: ChangeAt }),
+  props: Schema.Struct({ comment: CommentView, change: ChangeAt, agent: Schema.NullOr(Schema.String) }),
   model: Schema.Struct({
     expanded: Schema.Boolean,
     replying: Schema.Boolean,
     replyId: Schema.NullOr(ReplyId),
+    toAgentId: Schema.NullOr(EventId),
     draft: Schema.String,
     failed: Schema.NullOr(WriteFailure)
   }),
   message: CommentThreadMessage
 }).make({
-  init: () => ({ expanded: false, replying: false, replyId: null, draft: "", failed: null }),
+  init: () => ({ expanded: false, replying: false, replyId: null, toAgentId: null, draft: "", failed: null }),
   update: {
     PressedToggle: ($) => $.evolve({ expanded: !$.model.expanded }),
     PressedReply: ($) => $.evolve({ replying: true, failed: null }).run(NewReplyId.make()),
@@ -142,13 +215,21 @@ export const CommentThreadNoDeps = Html.component({
       $.evolve({ failed: null }).run(
         SetResolution.make({ comment: $.props.comment.id, change: $.props.change, resolution })
       ),
+    PressedSendToAgent: ($) => {
+      const id = $.model.toAgentId
+      if (id === null) return $.evolve({ failed: null }).run(NewToAgentId.make())
+      return $.evolve({ failed: null }).run(SendToAgent.make({ comment: $.props.comment.id, change: $.props.change, id }))
+    },
+    MadeToAgentId: ($, { id }) =>
+      $.evolve({ toAgentId: id }).run(SendToAgent.make({ comment: $.props.comment.id, change: $.props.change, id })),
+    SucceededSendToAgent: ($) => $.evolve({ toAgentId: null }),
     SucceededReply: ($) => $.evolve({ replying: false, replyId: null, draft: "" }),
     SucceededResolution: ($) => $.evolve({ expanded: false }),
     FailedWrite: ($, { failure }) => $.evolve({ failed: failure })
   },
   view: (h, model) => {
-    const { comment } = h.props
-    const status = statusOf[comment.state._tag]
+    const { comment, agent } = h.props
+    const status = footerOf(comment, agent)
     const range = rangeLabel(placeOf(comment.state)?.range ?? comment.range)
     if (collapses(comment.state) && !model.expanded) {
       return h.button.class("thread-collapsed").attr("type", "button").attr("aria-expanded", "false")
@@ -170,11 +251,7 @@ export const CommentThreadNoDeps = Html.component({
           ),
           h.pre.class("thread-written-lines").children(comment.lines.join("\n"))
         ),
-      comment.replies.map((reply) =>
-        h.div.key(reply.id).children(
-          ThreadReply(h, { role: "reviewer", initials: "Y", author: "You", time: clockTime(reply.createdAt), body: reply.body })
-        )
-      ),
+      comment.replies.map((reply) => h.div.key(reply.id).children(ReplyRow(h, reply))),
       model.replying &&
         ReplyBox(h, model.draft, {
           change: (text) => CommentThreadMessage.ChangedDraft({ text }),
@@ -186,6 +263,8 @@ export const CommentThreadNoDeps = Html.component({
         actions: [
           collapses(comment.state) && Button(h, { tone: "ghost", label: "Hide", onClick: CommentThreadMessage.PressedToggle() }),
           !model.replying && Button(h, { tone: "ghost", label: "Reply", onClick: CommentThreadMessage.PressedReply() }),
+          agent !== null && comment.unsent &&
+            Button(h, { tone: "ghost", label: "Send to agent", onClick: CommentThreadMessage.PressedSendToAgent() }),
           Button(h, {
             tone: "secondary",
             label: resolved ? "Unresolve" : "Resolve",
@@ -199,5 +278,7 @@ export const CommentThreadNoDeps = Html.component({
 })
 
 export const CommentThread = CommentThreadNoDeps.pipe(
-  Component.provide(Layer.mergeAll(ReplyToComment.layer, SetResolution.layer).pipe(Layer.provide(ApiClient.layer)))
+  Component.provide(
+    Layer.mergeAll(ReplyToComment.layer, SetResolution.layer, SendToAgent.layer).pipe(Layer.provide(ApiClient.layer))
+  )
 )

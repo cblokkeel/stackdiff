@@ -4,7 +4,7 @@ import { Router } from "effect/ui"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Dialog } from "effect/ui/kit"
 import { Locator } from "effect/ui/testing"
-import { ApprovalId, ChunkId, CommitSha, ContentHash, FilePath, SendId } from "../../../src/domain/ids"
+import { ApprovalId, ChunkId, CommitSha, ContentHash, FilePath, SendId, SessionId } from "../../../src/domain/ids"
 import type { ChunkReview } from "../../../src/domain/review"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
 import { AppNavigation } from "../../routes"
@@ -88,6 +88,20 @@ describe("ReviewActions", () => {
         .resolve(SendComments, ReviewActionsMessage.SucceededSend())
         .resolve(NewSendId, ReviewActionsMessage.MadeSendId({ id: SendId.make("send-2") }))
         .expect(HtmlLocator.role("heading", { name: "Send 2 open comments" })).toHaveCount(0)
+    }))
+
+  it.effect("S-37: in a session the dialogs say the comments go to the agent and Approve ends the session", () =>
+    Effect.gen(function*() {
+      const session = { id: SessionId.make("s_7f3a"), agent: "Claude Code", status: { _tag: "Waiting" as const } }
+      const inSession = { ...viewOf(a1c9, [chunk(1, unreviewed)], 2), session }
+      const sending = yield* mounted
+      sending.loaded("change", inSession)
+        .fireDocument("keydown", { key: "s" })
+        .expect(Locator.className("dlg-note")).toHaveText("Goes to Claude Code on this machine, when it next listens.")
+      const approving = yield* mounted
+      approving.loaded("change", inSession)
+        .fireDocument("keydown", { key: "a" })
+        .expect(Locator.className("dlg-note")).toHaveText("Ends the session with Claude Code. Nothing goes to GitHub.")
     }))
 
   it.effect("has no Send button, and ignores S, when every open comment was sent", () =>

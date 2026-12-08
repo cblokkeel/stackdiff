@@ -16,7 +16,7 @@ import {
 import { type FileDiff, lineCounts } from "../../../src/domain/diff"
 import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
 import { type ChangeAt, DiffSettings } from "../../../src/domain/review"
-import { changeAt } from "../../../src/domain/view"
+import { changeAt, listeningAgent } from "../../../src/domain/view"
 import { FileHeader } from "../../kit/FileHeader"
 import { ChunkFiles } from "../queries/ChunkFiles"
 import { LiveChange } from "../queries/LiveChange"
@@ -181,8 +181,8 @@ const emptyNote = (props: typeof ChunkDiffProps.Type) => {
   return props.since === null ? "This chunk has no changed lines." : "Nothing changed in this chunk's files since your review."
 }
 
-const Thread = <M>(h: Html.H<M>, comment: CommentView, change: ChangeAt) =>
-  CommentThread(h, { key: comment.id, props: { comment, change } })
+const Thread = <M>(h: Html.H<M>, comment: CommentView, change: ChangeAt, agent: string | null) =>
+  CommentThread(h, { key: comment.id, props: { comment, change, agent } })
 
 export const ChunkDiffNoDeps = Html.component({
   name: "ChunkDiff",
@@ -225,6 +225,7 @@ export const ChunkDiffNoDeps = Html.component({
       onSuccess: ({ value: files }) => {
         if (files.length === 0) return h.p.class("chunk-diff-note").children(emptyNote(h.props))
         const change = view === undefined ? null : changeAt(view)
+        const agent = view === undefined ? null : listeningAgent(view)
         const here = view?.comments.filter((comment) => shownIn(comment) === h.props.chunk) ?? []
         const placed = files.map((file) => placedOn(file, here, h.props.since))
         const drawn = new Set(placed.flat().map(({ comment }) => comment.id))
@@ -239,7 +240,7 @@ export const ChunkDiffNoDeps = Html.component({
               inline: change === null ? [] : [
                 ...(placed[index] ?? []).map(({ comment, place }) => ({
                   range: place.range,
-                  node: Thread(h, comment, change)
+                  node: Thread(h, comment, change, agent)
                 })),
                 ...(composing ?
                   [{
@@ -265,7 +266,7 @@ export const ChunkDiffNoDeps = Html.component({
           change !== null && offLines.length > 0 &&
             h.section.class("chunk-off-lines").attr("aria-label", "Comments not on a shown line").children(
               h.h2.class("chunk-off-lines-title").children("Comments not on a shown line"),
-              offLines.map((comment) => Thread(h, comment, change))
+              offLines.map((comment) => Thread(h, comment, change, agent))
             )
         )
       }

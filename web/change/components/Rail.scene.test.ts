@@ -109,7 +109,7 @@ describe("Rail", () => {
         .expectIgnored()
     }))
 
-  it.effect("marks chunks with open comments (S-24)", () =>
+  it.effect("marks chunks with open comments (S-24), and where the agent asked (S-40)", () =>
     Effect.gen(function*() {
       const place = (start: number) => ({ chunk: third.id, path: FilePath.make("c.ts"), range: { side: "new", start, end: start } } as const)
       const comment = (id: string, state: ChangeView["comments"][number]["state"]) => ({
@@ -136,6 +136,8 @@ describe("Rail", () => {
       }).expectMount(ScrollIntoView())
         .expect(rowOf(/c\.ts/, "cr-note")).toHaveText("2 comments")
         .expect(Locator.className("cr-note")).toHaveCount(1)
+      s.loaded("change", { ...view, comments: [comment("c1", { _tag: "Asked", place: place(1) })] })
+        .expect(rowOf(/c\.ts/, "cr-note")).toHaveText("agent asked")
     }))
 
   it.effect("pins the Overview on top and says who chunked when the plan has overview notes (S-34)", () =>

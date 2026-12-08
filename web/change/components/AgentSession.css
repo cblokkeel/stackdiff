@@ -1,0 +1,12 @@
+.as-text {
+  margin: 0;
+  padding: 16px 20px;
+  font: var(--text-md) / 1.5 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.as-error {
+  margin: 0;
+  padding: 0 20px 16px;
+  font: var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-del);
+}

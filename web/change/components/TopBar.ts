@@ -7,6 +7,7 @@ import type { ChangeView } from "../../../src/domain/view"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
 import { Tag } from "../../kit/Tag"
+import { AgentSession } from "./AgentSession"
 import { DiffSettingsMenu } from "./DiffSettingsMenu"
 import { chunkRowState } from "./Rail"
 import { plural, ReviewActions } from "./ReviewActions"
@@ -68,6 +69,7 @@ export const TopBarNoDeps = Html.component({
       h.span.class("top-space"),
       h.queries.change.waiting &&
         h.span.class("top-status").attr("role", "status").children("Reconnecting…"),
+      AgentSession(h, { key: "agent-session" }),
       DiffSettingsMenu(h, { key: "diff-settings" }),
       AsyncResult.isSuccess(h.queries.change) && h.queries.change.value.chunks.length > 0 && [
         h.span.class("top-divider"),

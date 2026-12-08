@@ -3,7 +3,7 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Mount, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { ChunkId } from "../../../src/domain/ids"
-import { type CommentView, openCommentsIn } from "../../../src/domain/comments"
+import { askedIn, type CommentView, openCommentsIn } from "../../../src/domain/comments"
 import { firstToReview } from "../../../src/domain/review"
 import { type ChangeView, type Chunker, type ChunkSummary, neighbour } from "../../../src/domain/view"
 import { ChunkRow, type ChunkRowState, fileCount } from "../../kit/ChunkRow"
@@ -45,7 +45,9 @@ const rowMeta = (chunk: ChunkSummary) => {
   return interdiff === null ? "changed since review" : `+${interdiff.adds} −${interdiff.dels} since review`
 }
 
-const commentNote = (open: number) => {
+const commentNote = (comments: ReadonlyArray<CommentView>, chunk: ChunkId) => {
+  if (askedIn(comments, chunk)) return "agent asked"
+  const open = openCommentsIn(comments, chunk)
   if (open === 0) return undefined
   return open === 1 ? "1 comment" : `${open} comments`
 }
@@ -62,7 +64,7 @@ const Row = <M>(h: Html.H<M>, chunk: ChunkSummary, comments: ReadonlyArray<Comme
         num: chunk.num,
         title: chunk.title,
         meta: rowMeta(chunk),
-        note: commentNote(openCommentsIn(comments, chunk.id)),
+        note: commentNote(comments, chunk.id),
         adds: chunk.adds,
         dels: chunk.dels
       })
