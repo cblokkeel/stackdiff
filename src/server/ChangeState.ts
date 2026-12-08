@@ -73,8 +73,9 @@ export class ChangeState extends Context.Service<ChangeState, {
             base: { ref: baseRef, sha: position.base },
             head: position.head,
             stack,
-            marks,
+            facts: { marks, comments: [], replies: [], resolved: [], outdated: [], sent: [], events: [] },
             interdiffs,
+            places: new Map(),
             settings: yield* store.diffSettings
           })
         })

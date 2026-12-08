@@ -28,6 +28,9 @@ const view: ChangeView = {
   chunks: [first, second, third],
   totals: { files: 3, adds: 3, dels: 0 },
   progress: { reviewed: 0, total: 3 },
+  review: { _tag: "Unreviewed" },
+  comments: [],
+  unsent: 0,
   settings: { layout: "unified", whitespace: "show" }
 }
 

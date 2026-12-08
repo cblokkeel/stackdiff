@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
-import { ChunkId, CommitSha, ContentHash } from "./ids"
+import { ApprovalId, ChunkId, CommitSha, ContentHash, SendId } from "./ids"
 import {
+  approveCheck,
   changedSinceReview,
   type ChunkReview,
   chunkReview,
@@ -8,7 +9,10 @@ import {
   firstToReview,
   type Mark,
   nextToReview,
-  progress
+  progress,
+  type ReviewEvent,
+  type ReviewState,
+  reviewState
 } from "./review"
 
 const id = ChunkId.make
@@ -90,4 +94,65 @@ describe("nextToReview (S-08: after Mark reviewed)", () => {
       assert.strictEqual(nextToReview(stack(...reviews), id(current)), expected)
     })
   }
+})
+
+describe("reviewState (S-13 to S-18)", () => {
+  const a1c9 = CommitSha.make("a1c9e2f")
+  const b7d1 = CommitSha.make("b7d1e00")
+  const sendAt = (head: CommitSha): ReviewEvent => ({ _tag: "Send", id: SendId.make(`s-${head}`), head, summary: null })
+  const approveAt = (head: CommitSha, approved = head): ReviewEvent => ({
+    _tag: "Approval",
+    id: ApprovalId.make(`a-${head}`),
+    head,
+    approved,
+    summary: null
+  })
+  const cases: ReadonlyArray<readonly [string, CommitSha, ReadonlyArray<ReviewEvent>, number, ReviewState]> = [
+    ["nothing sent or approved", a1c9, [], 0, { _tag: "Unreviewed" }],
+    ["S-13 approved at the head on screen", a1c9, [approveAt(a1c9)], 0, { _tag: "Approved", head: a1c9, openComments: 0 }],
+    ["S-14 approved with open comments", a1c9, [approveAt(a1c9)], 2, { _tag: "Approved", head: a1c9, openComments: 2 }],
+    ["S-16 comments sent", a1c9, [sendAt(a1c9)], 2, { _tag: "ReviewedWithComments", since: a1c9 }],
+    ["S-16 the next commit after sending", b7d1, [sendAt(a1c9)], 2, { _tag: "Unreviewed" }],
+    ["S-18 approve after sending replaces it", a1c9, [sendAt(a1c9), approveAt(a1c9)], 1, {
+      _tag: "Approved",
+      head: a1c9,
+      openComments: 1
+    }],
+    ["S-18 a commit after approving", b7d1, [approveAt(a1c9)], 0, { _tag: "Unreviewed" }],
+    ["send after approving, same head", a1c9, [approveAt(a1c9), sendAt(a1c9)], 1, {
+      _tag: "ReviewedWithComments",
+      since: a1c9
+    }],
+    ["S-17 approve anyway: the head you saw, pressed at the newer head", b7d1, [approveAt(b7d1, a1c9)], 0, {
+      _tag: "Approved",
+      head: a1c9,
+      openComments: 0
+    }]
+  ]
+
+  for (const [name, head, events, open, expected] of cases) {
+    it(name, () => {
+      assert.deepStrictEqual(reviewState(head, events, open), expected)
+    })
+  }
+})
+
+describe("approveCheck (S-15, S-17)", () => {
+  const chunks = [
+    { ...chunk("04", "d04f"), review: changed(null) },
+    { ...chunk("05", "b2b2"), review: reviewed },
+    { ...chunk("06", "c3c3"), review: unreviewed }
+  ]
+
+  it("lists chunks whose content moved since the view you opened, and the unreviewed ones", () => {
+    const seen = [chunk("04", "a1c9"), chunk("05", "b2b2")]
+    const { changed: moved, unreviewed: open } = approveCheck(chunks, seen)
+
+    assert.deepStrictEqual([moved.map((c) => c.id), open.map((c) => c.id)], [[id("04"), id("06")], [id("04"), id("06")]])
+  })
+
+  it("is empty when nothing moved and everything is reviewed", () => {
+    const all = chunks.map((c) => ({ ...c, review: reviewed }))
+    assert.deepStrictEqual(approveCheck(all, all), { changed: [], unreviewed: [] })
+  })
 })

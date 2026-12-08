@@ -1,8 +1,14 @@
 import { Schema } from "effect"
-import { ChunkId, CommitSha, ContentHash } from "./ids"
+import { Comment, Reply } from "./comments"
+import { ApprovalId, ChunkId, CommentId, CommitSha, ContentHash, SendId } from "./ids"
 
 export const Change = Schema.Struct({ branch: Schema.NullOr(Schema.String), base: Schema.String })
 export type Change = typeof Change.Type
+
+export const ChangeAt = Schema.Struct({ ...Change.fields, head: CommitSha })
+export type ChangeAt = typeof ChangeAt.Type
+
+export const sameChange = (a: Change, b: Change) => a.branch === b.branch && a.base === b.base
 
 export const Mark = Schema.Struct({ chunk: ChunkId, hash: ContentHash, head: CommitSha })
 export type Mark = typeof Mark.Type
@@ -69,3 +75,54 @@ export const nextToReview = (chunks: ReadonlyArray<Reviewable>, current: ChunkId
   const after = [...chunks.slice(index + 1), ...chunks.slice(0, Math.max(index, 0))]
   return after.find((chunk) => chunk.id !== current && toReview(chunk))?.id
 }
+
+export const ReviewEvent = Schema.Union([
+  Schema.TaggedStruct("Send", { id: SendId, head: CommitSha, summary: Schema.NullOr(Schema.String) }),
+  Schema.TaggedStruct("Approval", {
+    id: ApprovalId,
+    head: CommitSha,
+    approved: CommitSha,
+    summary: Schema.NullOr(Schema.String)
+  })
+])
+export type ReviewEvent = typeof ReviewEvent.Type
+
+export const ReviewState = Schema.Union([
+  Schema.TaggedStruct("Unreviewed", {}),
+  Schema.TaggedStruct("ReviewedWithComments", { since: CommitSha }),
+  Schema.TaggedStruct("Approved", { head: CommitSha, openComments: Schema.Int })
+])
+export type ReviewState = typeof ReviewState.Type
+
+export const reviewState = (
+  head: CommitSha,
+  events: ReadonlyArray<ReviewEvent>,
+  openComments: number
+): ReviewState => {
+  const last = events.findLast((event) => event.head === head)
+  if (last === undefined) return { _tag: "Unreviewed" }
+  return last._tag === "Send"
+    ? { _tag: "ReviewedWithComments", since: last.head }
+    : { _tag: "Approved", head: last.approved, openComments }
+}
+
+interface Seen {
+  readonly id: ChunkId
+  readonly hash: ContentHash
+}
+
+export const approveCheck = <C extends Seen & Reviewable>(chunks: ReadonlyArray<C>, seen: ReadonlyArray<Seen>) => ({
+  changed: chunks.filter((chunk) => seen.find((before) => before.id === chunk.id)?.hash !== chunk.hash),
+  unreviewed: chunks.filter(toReview)
+})
+
+export const ReviewFacts = Schema.Struct({
+  marks: Schema.Array(Mark),
+  comments: Schema.Array(Comment),
+  replies: Schema.Array(Reply),
+  resolved: Schema.Array(CommentId),
+  outdated: Schema.Array(CommentId),
+  sent: Schema.Array(CommentId),
+  events: Schema.Array(ReviewEvent)
+})
+export type ReviewFacts = typeof ReviewFacts.Type

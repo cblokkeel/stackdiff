@@ -1,7 +1,18 @@
 import { Schema } from "effect"
 import { type FileDiff, lineCounts } from "./diff"
-import { ChunkId, CommitSha, ContentHash, FilePath } from "./ids"
-import { ChunkReview, chunkReview, Counts, DiffSettings, type Mark, progress } from "./review"
+import { commentState, CommentView, isOpen, openCommentsIn, type Place } from "./comments"
+import { ChunkId, type CommentId, CommitSha, ContentHash, FilePath } from "./ids"
+import {
+  ChunkReview,
+  chunkReview,
+  Counts,
+  DiffSettings,
+  firstToReview,
+  progress,
+  type ReviewFacts,
+  ReviewState,
+  reviewState
+} from "./review"
 import type { Stack } from "./stack"
 
 const CountFields = Counts.fields
@@ -30,6 +41,9 @@ export const ChangeView = Schema.Struct({
   chunks: Schema.Array(ChunkSummary),
   totals: Schema.Struct({ files: Schema.Int, ...CountFields }),
   progress: Schema.Struct({ reviewed: Schema.Int, total: Schema.Int }),
+  review: ReviewState,
+  comments: Schema.Array(CommentView),
+  unsent: Schema.Int,
   settings: DiffSettings
 })
 export type ChangeView = typeof ChangeView.Type
@@ -46,10 +60,12 @@ export const changeView = (input: {
   readonly base: { readonly ref: string; readonly sha: CommitSha }
   readonly head: CommitSha
   readonly stack: Stack
-  readonly marks: ReadonlyArray<Mark>
+  readonly facts: ReviewFacts
   readonly interdiffs: ReadonlyMap<ChunkId, Counts | null>
+  readonly places: ReadonlyMap<CommentId, Place | null>
   readonly settings: DiffSettings
 }): ChangeView => {
+  const { facts } = input
   const files = input.stack.chunks.flatMap((chunk) => chunk.files)
   const chunks = input.stack.chunks.map((chunk, index): ChunkSummary => ({
     id: chunk.id,
@@ -57,9 +73,17 @@ export const changeView = (input: {
     num: index + 1,
     title: chunk.title,
     files: chunk.files.map(fileSummary),
-    review: chunkReview(chunk, input.marks, input.interdiffs),
+    review: chunkReview(chunk, facts.marks, input.interdiffs),
     ...lineCounts(chunk.files)
   }))
+  const settled = { resolved: new Set(facts.resolved), outdated: new Set(facts.outdated) }
+  const comments = facts.comments.map((comment): CommentView => ({
+    ...comment,
+    replies: facts.replies.filter((reply) => reply.comment === comment.id),
+    state: commentState(comment.id, input.places.get(comment.id) ?? null, settled)
+  }))
+  const open = comments.filter((comment) => isOpen(comment.state))
+  const sent = new Set(facts.sent)
   return {
     branch: input.branch,
     base: input.base,
@@ -67,9 +91,17 @@ export const changeView = (input: {
     chunks,
     totals: { files: files.length, ...lineCounts(files) },
     progress: progress(chunks),
+    review: reviewState(input.head, facts.events, open.length),
+    comments,
+    unsent: open.filter((comment) => !sent.has(comment.id)).length,
     settings: input.settings
   }
 }
+
+export const landing = (view: ChangeView): ChunkId | undefined =>
+  view.chunks.find((chunk) => openCommentsIn(view.comments, chunk.id) > 0)?.id ?? firstToReview(view.chunks)
+
+export const changeAt = (view: ChangeView) => ({ branch: view.branch, base: view.base.ref, head: view.head })
 
 export const neighbour = <C extends { readonly id: ChunkId }>(
   chunks: ReadonlyArray<C>,

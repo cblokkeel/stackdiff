@@ -1,10 +1,13 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { Added, type Hunk, Renamed } from "./diff"
-import { CommitSha, ContentHash, FilePath } from "./ids"
-import { defaultDiffSettings } from "./review"
+import type { Comment } from "./comments"
+import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, SendId } from "./ids"
+import { defaultDiffSettings, type ReviewFacts } from "./review"
 import { perFileStack } from "./stack"
-import { ChangeView, changeView } from "./view"
+import { ChangeView, changeView, landing } from "./view"
+
+const noFacts: ReviewFacts = { marks: [], comments: [], replies: [], resolved: [], outdated: [], sent: [], events: [] }
 
 const hunk = (lines: Hunk["lines"]): Hunk => ({
   oldStart: 1,
@@ -27,15 +30,17 @@ const commit = Renamed.make({
   hunks: [hunk([{ kind: "del", text: "save()" }, { kind: "add", text: "commit()" }])]
 })
 
-const view = changeView({
+const input = {
   branch: "feature",
   base: { ref: "main", sha: CommitSha.make("aaa") },
   head: CommitSha.make("bbb"),
   stack: perFileStack({ files: [commit, batch] }),
-  marks: [],
+  facts: noFacts,
   interdiffs: new Map(),
+  places: new Map(),
   settings: defaultDiffSettings
-})
+}
+const view = changeView(input)
 
 describe("changeView", () => {
   it("numbers chunks from 1 in stack order", () => {
@@ -58,11 +63,9 @@ describe("changeView", () => {
 
   it("has no chunks and zero totals for an empty diff", () => {
     const empty = changeView({
-      ...view,
+      ...input,
       stack: perFileStack({ files: [] }),
-      marks: [],
-      interdiffs: new Map(),
-      settings: defaultDiffSettings
+      interdiffs: new Map()
     })
 
     assert.deepStrictEqual([empty.chunks, empty.totals], [[], { files: 0, adds: 0, dels: 0 }])
@@ -73,14 +76,16 @@ describe("changeView", () => {
     const [first, second] = stack.chunks
     const head = CommitSha.make("bbb")
     const reviewed = changeView({
-      ...view,
+      ...input,
       stack,
-      marks: [
-        { chunk: first!.id, hash: first!.hash, head },
-        { chunk: second!.id, hash: ContentHash.make("old"), head: CommitSha.make("aaa1") }
-      ],
-      interdiffs: new Map([[second!.id, { adds: 1, dels: 1 }]]),
-      settings: defaultDiffSettings
+      facts: {
+        ...noFacts,
+        marks: [
+          { chunk: first!.id, hash: first!.hash, head },
+          { chunk: second!.id, hash: ContentHash.make("old"), head: CommitSha.make("aaa1") }
+        ]
+      },
+      interdiffs: new Map([[second!.id, { adds: 1, dels: 1 }]])
     })
 
     assert.deepStrictEqual(reviewed.chunks.map((chunk) => chunk.review), [
@@ -88,6 +93,51 @@ describe("changeView", () => {
       { _tag: "Changed", since: CommitSha.make("aaa1"), interdiff: { adds: 1, dels: 1 } }
     ])
     assert.deepStrictEqual(reviewed.progress, { reviewed: 1, total: 2 })
+  })
+
+  describe("comments", () => {
+    const [batchChunk, commitChunk] = view.chunks
+    const written = (id: string, chunk: ChunkId): Comment => ({
+      id: CommentId.make(id),
+      chunk,
+      path: FilePath.make("src/commit.ts"),
+      range: { side: "new", start: 1, end: 1 },
+      commit: CommitSha.make("bbb"),
+      lines: ["commit()"],
+      body: "Name it commitDraft",
+      createdAt: 0
+    })
+    const placed = (chunk: ChunkId) => ({ chunk, path: FilePath.make("src/commit.ts"), range: written("x", chunk).range })
+    const withComments = changeView({
+      ...input,
+      facts: {
+        ...noFacts,
+        comments: [written("c1", commitChunk!.id), written("c2", commitChunk!.id), written("c3", commitChunk!.id)],
+        resolved: [CommentId.make("c3")],
+        sent: [CommentId.make("c1")],
+        events: [{ _tag: "Send", id: SendId.make("s1"), head: CommitSha.make("bbb"), summary: null }]
+      },
+      places: new Map([
+        [CommentId.make("c1"), placed(commitChunk!.id)],
+        [CommentId.make("c2"), null],
+        [CommentId.make("c3"), placed(commitChunk!.id)]
+      ])
+    })
+
+    it("derives each comment's state from its place and facts", () => {
+      assert.deepStrictEqual(withComments.comments.map((comment) => comment.state._tag), ["Open", "Outdated", "Resolved"])
+    })
+
+    it("counts open comments not yet sent, and the review state", () => {
+      assert.deepStrictEqual([withComments.unsent, withComments.review], [0, {
+        _tag: "ReviewedWithComments",
+        since: CommitSha.make("bbb")
+      }])
+    })
+
+    it("S-24: lands on the first chunk with open comments, before an unreviewed one", () => {
+      assert.deepStrictEqual([landing(view), landing(withComments)], [batchChunk!.id, commitChunk!.id])
+    })
   })
 
   it("round-trips through its schema as JSON", () => {
