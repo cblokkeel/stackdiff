@@ -18,14 +18,13 @@ import {
 } from "../../../src/domain/ship"
 import { changeAt, type ChangeView, type ChunkSummary } from "../../../src/domain/view"
 import { Button } from "../../kit/Button"
-import { fileCount } from "../../kit/ChunkRow"
+import { fileCount, plural } from "../../kit/ChunkRow"
 import { ConfirmDialog } from "../../kit/Dialog"
 import { Field } from "../../kit/Field"
 import { ShipChunkRow } from "../../kit/ShipChunkRow"
 import { Tag } from "../../kit/Tag"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
-import { plural } from "./ReviewActions"
 import "./PrActions.css"
 
 export const PrActionsMessage = UiSchema.TaggedEnum({

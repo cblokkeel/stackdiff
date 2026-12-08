@@ -6,7 +6,7 @@ import { ApprovalId, ChunkId, CommitSha, ContentHash, SendId } from "../../../sr
 import { approveCheck, ChangeAt } from "../../../src/domain/review"
 import { changeAt, type ChangeView, type ChunkSummary, listeningAgent } from "../../../src/domain/view"
 import { Button } from "../../kit/Button"
-import { twoDigits } from "../../kit/ChunkRow"
+import { plural, twoDigits } from "../../kit/ChunkRow"
 import { ConfirmDialog } from "../../kit/Dialog"
 import { Tag } from "../../kit/Tag"
 import { AppNavigation } from "../../routes"
@@ -84,8 +84,6 @@ const seenOf = (view: ChangeView): Seen => ({
 })
 
 const shortSha = (sha: string) => sha.slice(0, 7)
-
-export const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
 const nums = (chunks: ReadonlyArray<ChunkSummary>) => chunks.map((chunk) => twoDigits(chunk.num)).join(", ")
 
