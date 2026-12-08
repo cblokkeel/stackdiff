@@ -32,3 +32,12 @@ export type SessionId = typeof SessionId.Type
 
 export const EventId = Schema.String.pipe(Schema.brand("EventId"))
 export type EventId = typeof EventId.Type
+
+export const PrNumber = Schema.Int.pipe(Schema.brand("PrNumber"))
+export type PrNumber = typeof PrNumber.Type
+
+export const ShipId = Schema.String.pipe(Schema.brand("ShipId"))
+export type ShipId = typeof ShipId.Type
+
+export const PushId = Schema.String.pipe(Schema.brand("PushId"))
+export type PushId = typeof PushId.Type
