@@ -8,10 +8,9 @@ import { ChunkDiff } from "../../change/components/ChunkDiff"
 import { LiveChange } from "../../change/queries/LiveChange"
 import { ApiClient } from "../../change/services/ApiClient"
 import { EmptyState, NoChanges } from "../../components/EmptyState"
+import { twoDigits } from "../../kit/ChunkRow"
 import { AppRoute } from "../../routes"
 import "./ChunkPage.css"
-
-const twoDigits = (num: number) => String(num).padStart(2, "0")
 
 const ChunkHeading = <M>(h: Html.H<M>, chunk: ChunkSummary, total: number) =>
   h.header.class("chunk-head").children(
