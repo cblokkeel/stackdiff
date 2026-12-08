@@ -66,7 +66,6 @@ const shipped = (number: number, status: PrStatus, next: NextStep = { _tag: "Non
   number: PrNumber.make(number),
   url: "",
   head: `feature-${number - 1289}`,
-  onto: "main",
   commit: CommitSha.make("c1"),
   chunks: [ChunkId.make(number === 1290 ? "write-batch" : "commit-draft")],
   status,

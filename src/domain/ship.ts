@@ -38,8 +38,7 @@ export const GitHubPr = Schema.Struct({
   state: Schema.Literals(["open", "closed", "merged"]),
   draft: Schema.Boolean,
   decision: Schema.Literals(["none", "approved", "changes_requested"]),
-  comments: Schema.Int,
-  base: Schema.String
+  comments: Schema.Int
 })
 export type GitHubPr = typeof GitHubPr.Type
 
@@ -72,7 +71,6 @@ export const PrView = Schema.Struct({
   number: PrNumber,
   url: Schema.String,
   head: Schema.String,
-  onto: Schema.String,
   commit: CommitSha,
   chunks: Schema.Array(ChunkId),
   status: Schema.NullOr(PrStatus),
@@ -101,7 +99,7 @@ export const trunkOf = (baseRef: string) => baseRef.replace(/^(refs\/remotes\/)?
 
 const isMerged = (pr: { readonly status: PrStatus | null }) => pr.status?._tag === "Merged"
 
-const isFinished = (pr: { readonly status: PrStatus | null }) =>
+export const isFinished = (pr: { readonly status: PrStatus | null }) =>
   pr.status?._tag === "Merged" || pr.status?._tag === "Closed"
 
 const ontoBelow = (below: ReadonlyArray<{ readonly head: string; readonly status: PrStatus | null }>, trunk: string) =>
@@ -144,7 +142,6 @@ export const prViews = (input: {
       number: shipped.number,
       url: shipped.url,
       head: shipped.head,
-      onto: last.onto,
       commit: last.commit,
       chunks: shipped.cover._tag === "Branch" ? input.chunks.map((chunk) => chunk.id) : shipped.cover.ids,
       status,
@@ -308,11 +305,6 @@ export const shipBlocked = (view: {
   const reviewed = unshipped(view.chunks, view.prs).some((chunk) => chunk.review._tag === "Reviewed")
   return reviewed ? null : "Review a chunk first"
 }
-
-export const sliceChunks = (prs: ReadonlyArray<PrView>, ticked: ReadonlyArray<ChunkId>) => [
-  ...prs.flatMap((pr) => pr.chunks),
-  ...ticked
-]
 
 export type SliceFile =
   | { readonly _tag: "FromHead"; readonly path: FilePath; readonly drop: FilePath | null }

@@ -175,7 +175,6 @@ describe("Rail", () => {
         number: PrNumber.make(number),
         url: "",
         head: `feature-${number}`,
-        onto: "main",
         commit: CommitSha.make("c"),
         chunks: chunks.map((chunk) => chunk.id),
         status,

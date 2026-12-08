@@ -57,7 +57,6 @@ const pr = (number: number, overrides: Partial<GitHubPr> = {}): GitHubPr => ({
   draft: true,
   decision: "none",
   comments: 0,
-  base: "main",
   ...overrides
 })
 
@@ -252,7 +251,7 @@ describe("PR handlers (S-20 to S-23)", () => {
           payload: { change: change(first.head), id: PushId.make("restack-1") }
         })
 
-        assert.deepStrictEqual([next, (yield* Ref.get(github.calls)).retarget, (yield* latestView).prs[1]?.onto], [
+        assert.deepStrictEqual([next, (yield* Ref.get(github.calls)).retarget, (yield* latestView).prs[1]?.next], [
           [{ _tag: "None" }, { _tag: "Retarget", onto: "main" }],
           [{
             number: PrNumber.make(1291),
@@ -261,7 +260,7 @@ describe("PR handlers (S-20 to S-23)", () => {
             lease: CommitSha.make("commit-of-tree"),
             onto: "main"
           }],
-          "main"
+          { _tag: "None" }
         ])
       })
     ))
@@ -297,6 +296,22 @@ describe("PR handlers (S-20 to S-23)", () => {
 
         assert.deepStrictEqual([shown?.status, shown?.unreachable], [{ _tag: "Draft" }, "error connecting to api.github.com"])
       })
+    ))
+
+  it.effect("checks GitHub every minute only while a page watches the change", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const [a] = yield* markAll(first.head, 1)
+        yield* open("sh-1", [a!])
+        yield* Ref.update(github.prs, (prs) => new Map([...prs, [1290, pr(1290, { draft: false })]]))
+        yield* TestClock.adjust("60 seconds")
+        const unwatched = (yield* latestView).prs[0]?.status
+        yield* (yield* api.change.view()).pipe(Stream.runDrain, Effect.forkScoped)
+        yield* TestClock.adjust("60 seconds")
+
+        assert.deepStrictEqual([unwatched, (yield* latestView).prs[0]?.status], [{ _tag: "Draft" }, { _tag: "Published" }])
+      }).pipe(Effect.scoped)
     ))
 
   it.effect("stores the stack tool setting whole", () =>

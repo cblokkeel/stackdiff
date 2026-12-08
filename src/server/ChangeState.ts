@@ -50,11 +50,11 @@ import {
 import {
   type Fetched,
   isClosedSelection,
+  isFinished,
   PrActionFailed,
   type PrView,
   shipBlocked,
   shipTarget,
-  sliceChunks,
   type StackToolSetting,
   trunkOf,
   unshipped
@@ -426,7 +426,14 @@ export class ChangeState extends Context.Service<ChangeState, {
           if (yield* fetchStatuses(view.prs.map((pr) => pr.number))) yield* refresh
         })
 
-        yield* refreshPrs.pipe(
+        const viewers = yield* Ref.make(0)
+
+        const watched = Effect.acquireRelease(
+          Ref.update(viewers, (count) => count + 1),
+          () => Ref.update(viewers, (count) => count - 1)
+        )
+
+        yield* Effect.flatMap(Ref.get(viewers), (count) => count === 0 ? Effect.void : refreshPrs).pipe(
           Effect.repeat(Schedule.spaced("60 seconds")),
           Effect.catchCause((cause) => Effect.logWarning("stackdiff could not read PR status", cause)),
           Effect.forkScoped
@@ -434,8 +441,6 @@ export class ChangeState extends Context.Service<ChangeState, {
 
         const hashesOf = (stack: Stack, ids: ReadonlyArray<ChunkId>) =>
           stack.chunks.filter((chunk) => ids.includes(chunk.id)).map((chunk) => ({ chunk: chunk.id, hash: chunk.hash }))
-
-        const isFinished = (pr: PrView) => pr.status?._tag === "Merged" || pr.status?._tag === "Closed"
 
         const atHead = Effect.fnUntraced(function*(change: ChangeAt) {
           const current = yield* against(change)
@@ -471,7 +476,7 @@ export class ChangeState extends Context.Service<ChangeState, {
         const afterPrAction = (number: PrNumber) => fetchStatuses([number]).pipe(Effect.andThen(refresh))
 
         return ChangeState.of({
-          views: SubscriptionRef.changes(state).pipe(Stream.map((current) => current.view)),
+          views: Stream.unwrap(watched.pipe(Effect.as(SubscriptionRef.changes(state).pipe(Stream.map((current) => current.view))))),
           chunkFiles: Effect.fn("ChangeState.chunkFiles")(function*(hash, query) {
             const found = findChunk(yield* SubscriptionRef.get(state), hash, query.head)
             if (found === undefined) return yield* new ChunkNotFound({ hash, head: query.head })
@@ -648,7 +653,7 @@ export class ChangeState extends Context.Service<ChangeState, {
               : yield* Effect.gen(function*() {
                 const fresh = yield* buildSlice({
                   stack,
-                  chunks: sliceChunks(view.prs, write.chunks),
+                  chunks: [...view.prs.flatMap((pr) => pr.chunks), ...write.chunks],
                   base: position.base,
                   head: position.head,
                   parents: [target.on ?? position.base],

@@ -159,7 +159,6 @@ const github = (overrides: Partial<GitHubPr>): GitHubPr => ({
   draft: false,
   decision: "none",
   comments: 0,
-  base: "main",
   ...overrides
 })
 
@@ -305,7 +304,6 @@ const prView = (n: number, chunks: ReadonlyArray<string>, status: PrStatus | nul
   number: number(1289 + n),
   url: "",
   head: `feature-${n}`,
-  onto: n === 1 ? "main" : `feature-${n - 1}`,
   commit: sha(`c${n}`),
   chunks: chunks.map((chunk) => id(chunk)),
   status,

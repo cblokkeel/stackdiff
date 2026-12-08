@@ -13,7 +13,6 @@ const pr = (number: number, status: PrStatus | null, next: NextStep = { _tag: "N
   number: PrNumber.make(number),
   url: `https://github.invalid/pull/${number}`,
   head: `feature-${number - 1289}`,
-  onto: "main",
   commit: CommitSha.make("c"),
   chunks: [ChunkId.make("a")],
   status,

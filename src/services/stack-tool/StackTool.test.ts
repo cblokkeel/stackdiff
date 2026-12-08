@@ -294,8 +294,7 @@ describe("StackTool with git + gh", () => {
         isDraft: false,
         reviewDecision: "CHANGES_REQUESTED",
         comments: [{}, {}],
-        reviews: [{ state: "CHANGES_REQUESTED" }, { state: "APPROVED" }],
-        baseRefName: "main"
+        reviews: [{ state: "CHANGES_REQUESTED" }, { state: "APPROVED" }]
       }))
       const tool = yield* StackTool
       const status = yield* tool.status([PrNumber.make(1290)])
@@ -307,8 +306,7 @@ describe("StackTool with git + gh", () => {
         state: "open",
         draft: false,
         decision: "changes_requested",
-        comments: 3,
-        base: "main"
+        comments: 3
       }], "error connecting to api.github.com"])
     }).pipe(Effect.provide(services())), 30_000)
 })

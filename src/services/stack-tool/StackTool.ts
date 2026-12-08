@@ -42,8 +42,7 @@ const GhPr = Schema.Struct({
   isDraft: Schema.Boolean,
   reviewDecision: Schema.String,
   comments: Schema.Array(Schema.Unknown),
-  reviews: Schema.Array(Schema.Struct({ state: Schema.String })),
-  baseRefName: Schema.String
+  reviews: Schema.Array(Schema.Struct({ state: Schema.String }))
 })
 
 const GhPrJson = Schema.fromJsonString(GhPr)
@@ -59,11 +58,10 @@ const fromGh = (pr: typeof GhPr.Type): GitHubPr => ({
   state: pr.state === "OPEN" ? "open" : pr.state === "MERGED" ? "merged" : "closed",
   draft: pr.isDraft,
   decision: decisions[pr.reviewDecision] ?? "none",
-  comments: pr.comments.length + pr.reviews.filter((review) => asks.has(review.state)).length,
-  base: pr.baseRefName
+  comments: pr.comments.length + pr.reviews.filter((review) => asks.has(review.state)).length
 })
 
-const prFields = "number,state,isDraft,reviewDecision,comments,reviews,baseRefName"
+const prFields = "number,state,isDraft,reviewDecision,comments,reviews"
 
 const graphite = ["--no-interactive", "--no-edit", "--no-ai"]
 
