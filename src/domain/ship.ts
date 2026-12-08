@@ -112,8 +112,11 @@ export const prsUnder = <P extends { readonly status: PrStatus | null; readonly 
 export const isFinished = (pr: { readonly status: PrStatus | null }) =>
   pr.status?._tag === "Merged" || pr.status?._tag === "Closed"
 
+export const lastUnmerged = <P extends { readonly status: PrStatus | null }>(prs: ReadonlyArray<P>) =>
+  prs.findLast((pr) => !isMerged(pr))
+
 const ontoBelow = (below: ReadonlyArray<{ readonly head: string; readonly status: PrStatus | null }>, trunk: string) =>
-  below.findLast((pr) => !isMerged(pr))?.head ?? trunk
+  lastUnmerged(below)?.head ?? trunk
 
 const behind = (cover: Cover, last: Pushed, chunks: ReadonlyArray<Hashed>, head: CommitSha) => {
   if (cover._tag === "Branch") return last.commit !== head

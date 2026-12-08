@@ -63,6 +63,7 @@ import {
   type Fetched,
   isClosedSelection,
   isFinished,
+  lastUnmerged,
   notClosed,
   PrActionFailed,
   prsUnder,
@@ -495,7 +496,7 @@ export class ChangeState extends Context.Service<ChangeState, {
           }
           const last = lastOf(number)
           const below = prsUnder(current.view.prs.slice(0, index), last.onto)
-          const openBelow = below.findLast((candidate) => candidate.status?._tag !== "Merged")
+          const openBelow = lastUnmerged(below)
           return {
             current,
             pr,
@@ -724,7 +725,7 @@ export class ChangeState extends Context.Service<ChangeState, {
               pr: write.id,
               commit,
               onto: target.onto,
-              on: inStack.findLast((pr) => pr.status?._tag !== "Merged")?.commit ?? position.base,
+              on: lastUnmerged(inStack)?.commit ?? position.base,
               built,
               hashes: hashesOf(stack, write.chunks)
             }, yield* now)
