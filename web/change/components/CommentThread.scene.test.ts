@@ -3,12 +3,19 @@ import { Effect } from "effect"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
 import { CommitSha, ReplyId } from "../../../src/domain/ids"
-import { CommentThreadMessage, CommentThreadNoDeps, ReplyToComment, SetResolution } from "./CommentThread"
+import { CommentThreadMessage, CommentThreadNoDeps, NewReplyId, ReplyToComment, SetResolution } from "./CommentThread"
 import { commentAt, openAt } from "./testComments"
 
 const change = { branch: "feature", base: "main", head: CommitSha.make("a1c9e2f") }
 const open = openAt("c1", 53, 55)
 const placeOfOpen = { chunk: open.chunk, path: open.path, range: open.range }
+const box = HtmlLocator.role("textbox", { name: "Reply" })
+const replyId = ReplyId.make("r-draft")
+
+const replying = Effect.map(HtmlScene.make(CommentThreadNoDeps, { comment: open, change }), (s) =>
+  s.click(HtmlLocator.role("button", { name: "Reply" }))
+    .expectExact(NewReplyId.make())
+    .resolve(NewReplyId, CommentThreadMessage.MadeReplyId({ id: replyId })))
 
 describe("CommentThread (S-25)", () => {
   it.effect("shows the comment, its replies and its state, with Reply and Resolve", () =>
@@ -27,14 +34,23 @@ describe("CommentThread (S-25)", () => {
 
   it.effect("replies with the trimmed text, then closes the reply box", () =>
     Effect.gen(function*() {
-      const box = HtmlLocator.role("textbox", { name: "Reply" })
-      const s = yield* HtmlScene.make(CommentThreadNoDeps, { comment: open, change })
-      s.click(HtmlLocator.role("button", { name: "Reply" }))
-        .type(box, " Fine as is \n")
+      const s = yield* replying
+      s.type(box, " Fine as is \n")
         .keydown(box, "Enter", { meta: true })
-        .expectExact(ReplyToComment.make({ comment: open.id, change, body: "Fine as is" }))
+        .expectExact(ReplyToComment.make({ comment: open.id, change, id: replyId, body: "Fine as is" }))
         .resolve(ReplyToComment, CommentThreadMessage.SucceededReply())
         .expect(box).toHaveCount(0)
+    }))
+
+  it.effect("retries a reply with the same id after Couldn't save", () =>
+    Effect.gen(function*() {
+      const s = yield* replying
+      s.type(box, "Fine as is")
+        .submit(box)
+        .resolve(ReplyToComment, CommentThreadMessage.FailedWrite({ failure: "Unsaved" }))
+        .submit(box)
+        .expectExact(ReplyToComment.make({ comment: open.id, change, id: replyId, body: "Fine as is" }))
+        .resolve(ReplyToComment, CommentThreadMessage.SucceededReply())
     }))
 
   it.effect("resolves an open comment (R15: only you resolve)", () =>

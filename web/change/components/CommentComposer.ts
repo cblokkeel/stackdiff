@@ -13,6 +13,7 @@ const ComposerFailure = Schema.Literals([...WriteFailure.literals, "RangeNotInCh
 type ComposerFailure = typeof ComposerFailure.Type
 
 export const CommentComposerMessage = UiSchema.TaggedEnum({
+  MadeDraftId: { id: CommentId },
   ChangedBody: { text: Schema.String },
   Submitted: {},
   Cancelled: {},
@@ -24,14 +25,13 @@ type CommentComposerMessage = typeof CommentComposerMessage.Type
 export const CommentComposerEvents = UiSchema.TaggedEnum({ Closed: {} })
 
 export class WriteComment extends Command.Service<WriteComment>()("stackdiff/web/change/WriteComment", {
-  args: { change: ChangeAt, chunk: ChunkId, path: FilePath, range: LineRange, body: Schema.String },
+  args: { change: ChangeAt, id: CommentId, chunk: ChunkId, path: FilePath, range: LineRange, body: Schema.String },
   success: CommentComposerMessage
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* ApiClient
-    return (args) => {
-      const id = CommentId.make(crypto.randomUUID())
-      return api.change.comment({ payload: { ...args, id } }).pipe(
+    return (payload) =>
+      api.change.comment({ payload }).pipe(
         Effect.catchTag("RangeNotInChunk", () =>
           Effect.succeed(CommentComposerMessage.FailedComment({ failure: "RangeNotInChunk" }))),
         settleWrite<CommentComposerMessage>({
@@ -39,9 +39,14 @@ export class WriteComment extends Command.Service<WriteComment>()("stackdiff/web
           failed: (failure) => CommentComposerMessage.FailedComment({ failure })
         })
       )
-    }
   }))
 }
+
+export const NewCommentId = Command.make(
+  "NewCommentId",
+  {},
+  () => Effect.sync(() => CommentComposerMessage.MadeDraftId({ id: CommentId.make(crypto.randomUUID()) }))
+)
 
 const nextFrame = Effect.callback<void>((resume) => {
   const frame = requestAnimationFrame(() => resume(Effect.void))
@@ -64,6 +69,7 @@ export const CommentComposerNoDeps = Html.component({
   name: "CommentComposer",
   props: Schema.Struct({ change: ChangeAt, chunk: ChunkId, path: FilePath, range: LineRange }),
   model: Schema.Struct({
+    id: Schema.NullOr(CommentId),
     body: Schema.String,
     saving: Schema.Boolean,
     failed: Schema.NullOr(ComposerFailure)
@@ -71,14 +77,16 @@ export const CommentComposerNoDeps = Html.component({
   message: CommentComposerMessage,
   events: CommentComposerEvents
 }).make({
-  init: () => ({ body: "", saving: false, failed: null }),
+  init: ($) => $.set({ id: null, body: "", saving: false, failed: null }).run(NewCommentId.make()),
   update: {
+    MadeDraftId: ($, { id }) => $.evolve({ id }),
     ChangedBody: ($, { text }) => $.evolve({ body: text }),
     Submitted: ($) => {
+      const { id, saving } = $.model
       const body = $.model.body.trim()
-      if (body === "" || $.model.saving) return $.model
+      if (body === "" || saving || id === null) return $.model
       const { change, chunk, path, range } = $.props
-      return $.evolve({ saving: true, failed: null }).run(WriteComment.make({ change, chunk, path, range, body }))
+      return $.evolve({ saving: true, failed: null }).run(WriteComment.make({ change, id, chunk, path, range, body }))
     },
     Cancelled: ($) => $.emit(CommentComposerEvents.Closed()),
     SucceededComment: ($) => $.evolve({ saving: false, body: "" }).emit(CommentComposerEvents.Closed()),

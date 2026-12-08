@@ -25,6 +25,7 @@ const Resolution = Schema.Literals(["resolve", "unresolve"])
 export const CommentThreadMessage = UiSchema.TaggedEnum({
   PressedToggle: {},
   PressedReply: {},
+  MadeReplyId: { id: ReplyId },
   ChangedDraft: { text: Schema.String },
   CancelledReply: {},
   SubmittedReply: {},
@@ -38,19 +39,23 @@ type CommentThreadMessage = typeof CommentThreadMessage.Type
 const failed = (failure: WriteFailure) => CommentThreadMessage.FailedWrite({ failure })
 
 export class ReplyToComment extends Command.Service<ReplyToComment>()("stackdiff/web/change/ReplyToComment", {
-  args: { comment: CommentId, change: ChangeAt, body: Schema.String },
+  args: { comment: CommentId, change: ChangeAt, id: ReplyId, body: Schema.String },
   success: CommentThreadMessage
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* ApiClient
-    return ({ comment, change, body }) => {
-      const id = ReplyId.make(crypto.randomUUID())
-      return api.change.reply({ params: { comment }, payload: { change, id, body } }).pipe(
+    return ({ comment, ...payload }) =>
+      api.change.reply({ params: { comment }, payload }).pipe(
         settleWrite<CommentThreadMessage>({ saved: CommentThreadMessage.SucceededReply(), failed })
       )
-    }
   }))
 }
+
+export const NewReplyId = Command.make(
+  "NewReplyId",
+  {},
+  () => Effect.sync(() => CommentThreadMessage.MadeReplyId({ id: ReplyId.make(crypto.randomUUID()) }))
+)
 
 export class SetResolution extends Command.Service<SetResolution>()("stackdiff/web/change/SetResolution", {
   args: { comment: CommentId, change: ChangeAt, resolution: Resolution },
@@ -109,29 +114,32 @@ export const CommentThreadNoDeps = Html.component({
   model: Schema.Struct({
     expanded: Schema.Boolean,
     replying: Schema.Boolean,
+    replyId: Schema.NullOr(ReplyId),
     draft: Schema.String,
     failed: Schema.NullOr(WriteFailure)
   }),
   message: CommentThreadMessage
 }).make({
-  init: () => ({ expanded: false, replying: false, draft: "", failed: null }),
+  init: () => ({ expanded: false, replying: false, replyId: null, draft: "", failed: null }),
   update: {
     PressedToggle: ($) => $.evolve({ expanded: !$.model.expanded }),
-    PressedReply: ($) => $.evolve({ replying: true, failed: null }),
+    PressedReply: ($) => $.evolve({ replying: true, failed: null }).run(NewReplyId.make()),
+    MadeReplyId: ($, { id }) => $.evolve({ replyId: id }),
     ChangedDraft: ($, { text }) => $.evolve({ draft: text }),
-    CancelledReply: ($) => $.evolve({ replying: false, draft: "" }),
+    CancelledReply: ($) => $.evolve({ replying: false, replyId: null, draft: "" }),
     SubmittedReply: ($) => {
+      const { replyId } = $.model
       const body = $.model.draft.trim()
-      if (body === "") return $.model
+      if (body === "" || replyId === null) return $.model
       return $.evolve({ failed: null }).run(
-        ReplyToComment.make({ comment: $.props.comment.id, change: $.props.change, body })
+        ReplyToComment.make({ comment: $.props.comment.id, change: $.props.change, id: replyId, body })
       )
     },
     PressedResolution: ($, { resolution }) =>
       $.evolve({ failed: null }).run(
         SetResolution.make({ comment: $.props.comment.id, change: $.props.change, resolution })
       ),
-    SucceededReply: ($) => $.evolve({ replying: false, draft: "" }),
+    SucceededReply: ($) => $.evolve({ replying: false, replyId: null, draft: "" }),
     SucceededResolution: ($) => $.evolve({ expanded: false }),
     FailedWrite: ($, { failure }) => $.evolve({ failed: failure })
   },
