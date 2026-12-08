@@ -95,6 +95,43 @@ a chunk whose code is all reverted leaves the rail. Chunk ids never change, so
 review marks and comments follow them. The agent sends a new plan to place new
 changes.
 
+## Agent sessions
+
+`open --plan` also starts a session: the agent that wrote the change listens
+for your review and answers it on your machine. Nothing goes over the network.
+
+```sh
+stackdiff open --plan .stackdiff/plan.json   # session s_7f3a09c1 · 5 chunks · opened in stackdiff
+stackdiff wait                               # blocks, prints one JSON event per line
+git commit -am "Sort frames before the transaction"
+stackdiff reply c-8f2 --commit ac76e94 "Sorted once before the transaction opens"
+stackdiff wait                               # … until approved or closed
+```
+
+| Command | Does | Exits |
+|---|---|---|
+| `wait [--timeout 30m]` | Blocks until you send something and prints it: `review_comments`, `comment`, `answer`, `approved`, `closed` | 0 events · 3 timeout · 4 session ended |
+| `reply <comment> "<text>" [--commit <sha> \| --question]` | The agent's reply under a comment: a fix, a note, or a question | 0 · 5 unknown or resolved comment |
+| `status` | The session, `HEAD`, and counts of open, sent and addressed comments, as JSON | 0 |
+| `close` | Ends the session; the review carries on as a normal local review | 0 |
+
+The agent hears only what you send (R13): Send comments (`s`) hands it every
+open comment not yet sent, with your summary; Send to agent on a thread hands
+that one at once; your reply on a thread where the agent asked goes at once as
+the answer. Chat, marks and Viewed never go. A thread reads Sent to agent, then
+Addressed when the agent replies with a fix commit (its claim, not your
+sign-off), or Agent asked (the rail marks the chunk). Your reply on an Addressed
+or Sent thread reopens it for your next send. Only you resolve. Approve ends the
+session; stackdiff never tells the agent to push.
+
+The top bar shows the agent: waiting (a `wait` is running), working · N comments
+(a `wait` returned your comments and no new `wait` has run yet), offline · N
+queued (no `wait` running: what you send is kept and goes out in order on the
+next one), or session ended. Click it to end the session from stackdiff.
+Every event has an id and counts as delivered once the next `wait` runs, so an
+agent that dies mid-way gets the same events again. `open` without `--plan`
+starts no session.
+
 ## Options
 
 - `--base <ref>` diffs against another branch or commit. The default is
@@ -156,6 +193,5 @@ Tests sit next to the file they test, as `*.test.ts`.
 
 ## What's next
 
-- Agent sessions: the agent waits for your comments and answers them
 - Chat with the agent from the review page
 - PR management

@@ -1,6 +1,6 @@
 ---
 name: stackdiff
-description: Hand a finished change to the user for local review with stackdiff. Write a chunk plan for the change and open the review UI on the current branch, so the user reads the diff in the browser as an ordered stack of chunks with an overview. Use when you finish a change over ~300 lines, when the user asks to review your work locally, or mentions stackdiff.
+description: Hand a finished change to the user for local review with stackdiff. Write a chunk plan for the change, open the review UI on the current branch, then wait for the user's comments and answer them with commits and replies until they approve. Use when you finish a change over ~300 lines, when the user asks to review your work locally, or mentions stackdiff.
 ---
 
 stackdiff shows the current branch's diff against its base in the browser, as
@@ -76,8 +76,9 @@ git diff --find-renames $(git merge-base main HEAD) HEAD
 stackdiff open --plan .stackdiff/plan.json --no-browser
 ```
 
-- Exit 0: it prints the URL. Tell the user in one line that the review is
-  ready, give the URL, and end your turn.
+- Exit 0: it prints two lines, `session s_7f3a09c1 · 5 chunks · opened in stackdiff`
+  and the URL. Tell the user in one line that the review is ready, give the
+  URL, then go to step 4.
 - Exit 2: the plan was refused and nothing changed. Stdout is JSON:
   `{"malformed": "..."}` (fix the JSON or the field it names), or
   `{"problems": [...]}`, each with a `_tag`: `Unowned` and `OwnedTwice` (with
@@ -86,17 +87,55 @@ stackdiff open --plan .stackdiff/plan.json --no-browser
   `UnknownChunk`, `UnknownNode`, `DuplicateNode`. Fix the plan and run it again.
 - Exit 1 "the branch moved": you committed while it checked; run it again.
 
-Drop `--no-browser` when the user sits at the same machine. Without `--plan`,
-stackdiff shows one chunk per file.
+Drop `--no-browser` when the user sits at the same machine. Without `--plan`
+there is no session and stackdiff shows one chunk per file.
 
-After later commits stackdiff keeps your chunks; lines that fit none go to a
-"New changes" chunk until you send an updated plan with the same command.
+## 4. Wait for the review, answer, repeat
 
-## What does not exist yet
+```sh
+stackdiff wait
+```
 
-Review sessions are not built: there is no `stackdiff wait`, `reply`,
-`status` or `close`. Do not wait for a review. The user's comments stay on the
-user's machine; the user gives feedback in the chat as usual.
+It blocks until the user sends you something, prints one JSON event per line,
+and exits. If your shell kills long commands, run it in the background, or pass
+`--timeout` under your limit (`--timeout 9m`; default `30m`).
+
+| Exit | Means | Do |
+|---|---|---|
+| 0 | events printed | handle each one, then run `stackdiff wait` again |
+| 3 | timed out | run `stackdiff wait` again |
+| 4 | the session ended | stop; tell the user in one line |
+| 1 | no review server (it stopped or restarted) | run step 3 again: it rejoins the open session |
+
+The same event can come twice: skip an `id` you already handled.
+
+```json
+{"type":"review_comments","id":"…","session":"s_7f3a09c1","summary":"two nits","comments":[{"id":"c-8f2","chunk":"commit-draft","file":"src/frames/commit.ts","side":"new","lines":"53-55","body":"VersionConflict should carry frameId","code":["…"],"replies":[{"from":"agent","body":"…"},{"from":"you","body":"…"}]}]}
+{"type":"comment","id":"…","session":"…","comment":{…same fields…}}
+{"type":"answer","id":"…","session":"…","comment":"c-8f2","body":"Keep the named type"}
+{"type":"approved","id":"…","session":"…","head":"3e1a9f0…"}
+{"type":"closed","id":"…","session":"…"}
+```
+
+- `side` `new`: `lines` are lines of `file` at `HEAD`; `old`: lines of the base
+  file (a deleted line). `code` is the text there. `replies` is the thread so far.
+- `review_comments` / `comment`: for each comment, fix it in a commit, then
+  `stackdiff reply <id> --commit <sha> "<what you changed>"`. To disagree or
+  explain without a change: `stackdiff reply <id> "<why>"`. To ask the user:
+  `stackdiff reply <id> --question "<question>"`; the answer comes back as an
+  `answer` event. `--commit` and `--question` don't go together.
+- `answer`: finish that comment with the answer, as above.
+- `approved`: the user approved `head`. Tell them in one line and stop. Do not
+  push or open a PR unless they ask.
+- `closed`: the user ended the session. Stop.
+- `reply` exit 5: the comment is unknown or the user resolved it; skip it.
+  Only the user resolves comments.
+- A fix that adds lines no chunk owns lands in "New changes"; send an updated
+  plan (same ids) with step 3 if they belong to a chunk.
+
+Other session commands: `stackdiff status` prints the session, `HEAD` and counts
+of open, sent and addressed comments as JSON. `stackdiff close` ends the
+session when you have to stop before the user approves.
 
 ## Other commands
 

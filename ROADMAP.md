@@ -35,11 +35,20 @@ hide-whitespace keep only the chunk's own hunks. The Overview (headline, paragra
 handoffs) is pinned in the rail and is where the first open lands (S-06); chunk pages show the summary and
 what it relies on (S-09). Chunk files are fetched by hash and head; a draft keeps one id until it is saved.
 
+**4b. Agent sessions** — `open --plan` starts a session (the plan is what marks an agent; a plain `open` has
+none) that lasts until Approve or close. What reaches the agent is a log of events with ids, in order
+(`review_comments` on Send, `comment` on Send to agent, `answer` when you reply where it asked, `approved`,
+`closed`); `wait` long-polls for the undelivered ones and the next `wait` counts them delivered, so nothing is
+lost and the offline queue is just the undelivered rows (S-41). `reply` takes one of Note, Fix (`--commit`) or
+Question (`--question`). Comment state gains Sent, Asked and Addressed, derived from the thread's last move;
+your reply reopens a thread for the next send, and a thread the agent is in stays at the code that replaced
+its lines. The agent pill (waiting, working, offline, ended) is derived from the log and the waits open right
+now (S-34–S-42, R13, R15).
+
 ## Next
 
 | # | Feature | Spec | Scope |
 |---|---|---|---|
-| 4b | Agent sessions | R13, R15, S-36–S-42, section 11 | `wait`, `reply`, `status`, `close`: events with ids, delivered at least once; Sent to agent, Addressed, Agent asked |
 | 5 | Chat per chunk | S-10 | open question, see below |
 | 6 | PR management | section 08, S-20–S-23, section 13 | Open PR dialog (ship some chunks, dependencies ticked), stacked PRs, PR status read from GitHub; code only, never review data (R12) |
 
@@ -77,6 +86,9 @@ A setting overrides the detection. The backend is the service's secret: the dial
 - §12 "chunk splits in two / two chunks merge" only happen through a new plan; review marks follow the id.
 - S-19 (verdict disabled once the PR is merged or closed) waits for PR status (feature 6).
 - Comments can't be edited or deleted yet.
+- An agent that dies while working shows "working" until its next `wait`: the server only sees open requests.
+- Events name chunks by id (`commit-draft`), not by number, since numbers change.
+- §10 "Addressed in 04" on a comment fixed in another chunk is not built; only the agent's `--commit` marks Addressed.
 - pierre tints the thread row with the line selection while the comment box is open.
 - S-07's "if nothing changed, land on the chunk you left": stackdiff does not record the last chunk yet,
   so it lands on the first chunk.
