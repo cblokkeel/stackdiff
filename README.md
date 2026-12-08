@@ -21,7 +21,23 @@ stackdiff open
 ```
 
 This starts a review server for the worktree (if one is not already running),
-prints its URL and opens it in your browser. `j` / `k` move between chunks.
+prints its URL and opens it in your browser.
+
+| Key | What it does |
+| --- | --- |
+| `j` / `k` | Next / previous chunk |
+| `m` | Mark the chunk reviewed and go to the next one left to review; press again to unmark |
+
+Reviewed is pinned to the chunk's content: a rebase that keeps the content keeps
+it reviewed, and a commit that changes it shows "+1 −1 since review" in the rail
+and opens the chunk on its interdiff (what changed since the commit you
+reviewed), with a toggle to the full chunk. The top bar counts reviewed chunks,
+and opening the review lands on the first chunk left to review. The Diff menu in
+the top bar sets Unified / Split and Hide whitespace for every chunk.
+
+Review marks and the diff settings live in `.git/stackdiff/review.db` (SQLite),
+so they survive restarts and stay on your machine. Two windows on one review
+stay in sync.
 
 - `--base <ref>` diffs against another branch or commit. The default is
   `origin/HEAD`, else `main`, else `master`.
@@ -58,16 +74,16 @@ The code uses [Effect](https://effect.website) 4 and runs on Bun.
 
 | Folder | What it holds |
 | --- | --- |
-| `src/domain/` | Pure code: Schema types (diff, chunk, stack, view) and pure functions. No IO. |
-| `src/services/` | One service per outside system, each with a real and a test Layer. Today: `git/`. |
+| `src/domain/` | Pure code: Schema types (diff, chunk, stack, review, view) and pure functions. No IO. |
+| `src/services/` | One service per outside system, each with a real and a test Layer: `git/`, `store/` (SQLite). |
 | `src/api/` | The one HttpApi contract the server, CLI and browser share. |
 | `src/server/` | Handlers, the Sync loop that watches the branch, the daemon, the static web app. |
 | `src/cli/` | The `stackdiff` command: parse, start the server if needed, call, print. |
 | `web/` | The Effect UI app: `main.ts` (entry), `App.ts`, `routes.ts`. |
-| `web/kit/` | Design-system pieces and CSS (tokens, ChunkRow, FileHeader, Kbd). Imports no app code. |
+| `web/kit/` | Design-system pieces and CSS (tokens, Button, ChunkRow, FileHeader, Kbd, SettingRow, …). Imports no app code. |
 | `web/pages/` | One file per route. |
 | `web/components/` | Components no slice owns. |
-| `web/change/` | The change slice: API client, live queries, rail, top bar, chunk diff. |
+| `web/change/` | The change slice: API client, live queries, rail, top bar, diff settings, chunk diff. |
 | `scripts/` | `dev.ts` and `fixture.ts`. |
 
 Imports point one way:
@@ -82,7 +98,6 @@ Tests sit next to the file they test, as `*.test.ts`.
 
 ## What's next
 
-- Mark chunks reviewed, with state kept in a local SQLite file
 - Comments on lines and ranges
 - Agent sessions: the agent opens a review, waits, and answers comments
 - AI chunking into ordered, reviewable steps, plus an overview page
