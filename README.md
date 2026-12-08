@@ -77,7 +77,7 @@ The code uses [Effect](https://effect.website) 4 and runs on Bun.
 | `src/domain/` | Pure code: Schema types (diff, chunk, stack, review, view) and pure functions. No IO. |
 | `src/services/` | One service per outside system, each with a real and a test Layer: `git/`, `store/` (SQLite). |
 | `src/api/` | The one HttpApi contract the server, CLI and browser share. |
-| `src/server/` | Handlers, the Sync loop that watches the branch, the daemon, the static web app. |
+| `src/server/` | Handlers, ChangeState (watches the branch and derives the view), the daemon, the static web app. |
 | `src/cli/` | The `stackdiff` command: parse, start the server if needed, call, print. |
 | `web/` | The Effect UI app: `main.ts` (entry), `App.ts`, `routes.ts`. |
 | `web/kit/` | Design-system pieces and CSS (tokens, Button, ChunkRow, FileHeader, Kbd, SettingRow, …). Imports no app code. |

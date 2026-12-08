@@ -6,7 +6,6 @@ import { CommitSha, FilePath } from "../domain/ids"
 import { Git, type TestRepo } from "../services/git/Git"
 import { Store } from "../services/store/Store"
 import { ChangeState } from "./ChangeState"
-import { SyncedChangeState } from "./Sync"
 
 const file = (path: string, text: string): FileDiff =>
   Added.make({
@@ -41,12 +40,12 @@ const after: TestRepo = {
 }
 
 const live = (repo: Ref.Ref<TestRepo>) =>
-  SyncedChangeState({ baseRef: "main" }).pipe(Layer.provide([Git.layerTest(repo), Store.layerMemory]))
+  ChangeState.layer({ baseRef: "main" }).pipe(Layer.provide([Git.layerTest(repo), Store.layerMemory]))
 
 const commit = (repo: Ref.Ref<TestRepo>, next: TestRepo) =>
   Ref.set(repo, next).pipe(Effect.andThen(TestClock.adjust("1 second")))
 
-describe("SyncedChangeState", () => {
+describe("ChangeState", () => {
   it.effect("publishes a new view when a new commit lands", () =>
     Effect.gen(function*() {
       const repo = yield* Ref.make(before)

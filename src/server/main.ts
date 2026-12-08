@@ -8,7 +8,7 @@ import { Store } from "../services/store/Store"
 import { registerServer } from "./daemon"
 import { Handlers } from "./handlers"
 import { HostGuard } from "./HostGuard"
-import { SyncedChangeState } from "./Sync"
+import { ChangeState } from "./ChangeState"
 import { WebApp } from "./WebApp"
 
 interface ServeOptions {
@@ -20,7 +20,7 @@ const ApiRoutes = HttpApiBuilder.layer(Api).pipe(Layer.provide(Handlers))
 
 const serverLayer = (options: { readonly baseRef: string; readonly port: number }) =>
   HttpRouter.serve(Layer.mergeAll(ApiRoutes, WebApp, HostGuard), { disableListenLog: true, disableLogger: true }).pipe(
-    Layer.provide(SyncedChangeState(options)),
+    Layer.provide(ChangeState.layer(options)),
     Layer.provide(Store.layer),
     Layer.provideMerge(BunHttpServer.layer({ hostname: "127.0.0.1", port: options.port }))
   )

@@ -11,7 +11,7 @@ import type { ChunkSummary } from "../domain/view"
 import { Git, type TestRepo } from "../services/git/Git"
 import { Store } from "../services/store/Store"
 import { Handlers } from "./handlers"
-import { SyncedChangeState } from "./Sync"
+import { ChangeState } from "./ChangeState"
 
 const addedFile = (path: string, text = path): FileDiff =>
   Added.make({
@@ -50,7 +50,7 @@ const client = HttpApiTest.groups(Api, ["change", "system"])
 const testLayer = (repo: Ref.Ref<TestRepo>) =>
   Layer.mergeAll(
     Handlers.pipe(
-      Layer.provide(SyncedChangeState({ baseRef: "main" })),
+      Layer.provide(ChangeState.layer({ baseRef: "main" })),
       Layer.provide([Git.layerTest(repo), Store.layerMemory])
     ),
     HttpServer.layerServices
