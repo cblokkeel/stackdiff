@@ -1,0 +1,26 @@
+.tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  font: var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-base);
+  white-space: nowrap;
+}
+.tag[data-tone="accent"] {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  border-color: transparent;
+}
+.tag[data-tone="add"] {
+  color: var(--color-add);
+  background: var(--color-add-soft);
+  border-color: transparent;
+}
+.tag[data-tone="del"] {
+  color: var(--color-del);
+  background: var(--color-del-soft);
+  border-color: transparent;
+}

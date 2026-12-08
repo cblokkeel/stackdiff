@@ -3,7 +3,7 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Head, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ChunkId } from "../../src/domain/ids"
-import { firstToReview } from "../../src/domain/review"
+import { landing } from "../../src/domain/view"
 import { LiveChange } from "../change/queries/LiveChange"
 import { ApiClient } from "../change/services/ApiClient"
 import { NoChanges } from "../components/EmptyState"
@@ -22,8 +22,8 @@ export const IndexPageNoDeps = Html.component({
       query: LiveChange,
       args: () => ({}),
       onChange: (result) => {
-        const landing = AsyncResult.isSuccess(result) ? firstToReview(result.value.chunks) : undefined
-        return landing === undefined ? undefined : IndexPageMessage.FoundLanding({ id: landing })
+        const target = AsyncResult.isSuccess(result) ? landing(result.value) : undefined
+        return target === undefined ? undefined : IndexPageMessage.FoundLanding({ id: target })
       }
     }
   }

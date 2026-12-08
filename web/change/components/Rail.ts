@@ -3,6 +3,7 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Mount, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { ChunkId } from "../../../src/domain/ids"
+import { type CommentView, openCommentsIn } from "../../../src/domain/comments"
 import { type ChangeView, type ChunkSummary, neighbour } from "../../../src/domain/view"
 import { ChunkRow, type ChunkRowState, fileCount } from "../../kit/ChunkRow"
 import { Kbd } from "../../kit/Kbd"
@@ -33,7 +34,12 @@ const rowMeta = (chunk: ChunkSummary) => {
   return interdiff === null ? "changed since review" : `+${interdiff.adds} −${interdiff.dels} since review`
 }
 
-const Row = <M>(h: Html.H<M>, chunk: ChunkSummary, current: ChunkId | null) => {
+const commentNote = (open: number) => {
+  if (open === 0) return undefined
+  return open === 1 ? "1 comment" : `${open} comments`
+}
+
+const Row = <M>(h: Html.H<M>, chunk: ChunkSummary, comments: ReadonlyArray<CommentView>, current: ChunkId | null) => {
   const isCurrent = chunk.id === current
   const link = h.a.key(chunk.id).class("rail-link")
     .attr("href", AppRoute.Chunk.href({ params: { id: chunk.id } }))
@@ -45,6 +51,7 @@ const Row = <M>(h: Html.H<M>, chunk: ChunkSummary, current: ChunkId | null) => {
         num: chunk.num,
         title: chunk.title,
         meta: rowMeta(chunk),
+        note: commentNote(openCommentsIn(comments, chunk.id)),
         adds: chunk.adds,
         dels: chunk.dels
       })
@@ -61,6 +68,11 @@ const Footer = <M>(h: Html.H<M>, view: ChangeView) =>
     ),
     h.span.class("rail-keys").children(Kbd(h, "J"), Kbd(h, "K"), " move")
   )
+
+const Rows = <M>(h: Html.H<M>, view: ChangeView, current: ChunkId | null) => [
+  h.div.class("rail-rows").children(view.chunks.map((chunk) => Row(h, chunk, view.comments, current))),
+  Footer(h, view)
+]
 
 export const RailNoDeps = Html.component({
   name: "Rail",
@@ -85,12 +97,7 @@ export const RailNoDeps = Html.component({
   view: (h) =>
     h.nav.class("rail").attr("aria-label", "Chunks").children(
       h.div.class("rail-label").children("Chunks"),
-      AsyncResult.isSuccess(h.queries.change) && [
-        h.div.class("rail-rows").children(
-          h.queries.change.value.chunks.map((chunk) => Row(h, chunk, h.props.current))
-        ),
-        Footer(h, h.queries.change.value)
-      ]
+      AsyncResult.isSuccess(h.queries.change) && Rows(h, h.queries.change.value, h.props.current)
     )
 })
 

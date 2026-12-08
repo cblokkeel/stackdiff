@@ -59,7 +59,7 @@ const linesOnSide = (hunk: Hunk, side: Side): ReadonlyArray<Numbered> => {
     .map((line, index) => ({ number: first + index, text: line.text }))
 }
 
-const pathOnSide = (file: FileDiff, side: Side): FilePath | null => {
+export const pathOnSide = (file: FileDiff, side: Side): FilePath | null => {
   if (side === "new") return file._tag === "Deleted" ? null : file.path
   if (file._tag === "Added") return null
   return file._tag === "Renamed" ? file.from : file.path

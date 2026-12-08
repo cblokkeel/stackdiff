@@ -72,3 +72,8 @@
 .cr[data-state="current"] .cr-num {
   color: var(--color-accent);
 }
+.cr-note {
+  font: var(--text-xs) / 16px var(--font-mono);
+  color: var(--color-accent);
+  white-space: nowrap;
+}

@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Router } from "effect/ui"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
-import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
+import { ChunkId, CommentId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
 import { AppNavigation } from "../../routes"
 import { RailNoDeps, ScrollIntoView } from "./Rail"
@@ -89,5 +89,33 @@ describe("Rail", () => {
       s.loaded("change", view).expectMount(ScrollIntoView())
         .fireDocument("keydown", { key: "j", editable: true })
         .expectIgnored()
+    }))
+
+  it.effect("marks chunks with open comments (S-24)", () =>
+    Effect.gen(function*() {
+      const place = (start: number) => ({ chunk: third.id, path: FilePath.make("c.ts"), range: { side: "new", start, end: start } } as const)
+      const comment = (id: string, state: ChangeView["comments"][number]["state"]) => ({
+        id: CommentId.make(id),
+        chunk: third.id,
+        path: FilePath.make("c.ts"),
+        range: { side: "new", start: 1, end: 1 } as const,
+        commit: CommitSha.make("head"),
+        lines: ["x"],
+        body: "nit",
+        createdAt: 0,
+        replies: [],
+        state
+      })
+      const s = yield* HtmlScene.make(RailNoDeps, { current: first.id })
+      s.loaded("change", {
+        ...view,
+        comments: [
+          comment("c1", { _tag: "Open", place: place(1) }),
+          comment("c2", { _tag: "Open", place: place(2) }),
+          comment("c3", { _tag: "Resolved", place: place(3) })
+        ]
+      }).expectMount(ScrollIntoView())
+        .expect(rowOf(/c\.ts/, "cr-note")).toHaveText("2 comments")
+        .expect(Locator.className("cr-note")).toHaveCount(1)
     }))
 })

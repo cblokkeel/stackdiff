@@ -1,24 +1,126 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { HtmlScene } from "effect/ui/html/testing"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
-import { CommitSha, ContentHash } from "../../../src/domain/ids"
-import { ChunkDiffNoDeps } from "./ChunkDiff"
+import type { LineRange } from "../../../src/domain/comments"
+import { Modified } from "../../../src/domain/diff"
+import { ChunkId, CommitSha, ContentHash } from "../../../src/domain/ids"
+import type { ChangeView } from "../../../src/domain/view"
+import { ChunkDiffNoDeps, RenderDiff } from "./ChunkDiff"
+import { CommentComposer, CommentComposerEvents } from "./CommentComposer"
+import { toPatch } from "./patch"
+import { commentAt, commitChunk, commitPath, openAt } from "./testComments"
 
-const props = { hash: ContentHash.make("hash-a"), since: null, layout: "unified", whitespace: "hide" } as const
+const props = { chunk: ChunkId.make("file:a.ts"), hash: ContentHash.make("hash-a"), since: null, layout: "unified", whitespace: "hide" } as const
+
+const file = Modified.make({
+  path: commitPath,
+  hunks: [{
+    oldStart: 1,
+    oldLines: 2,
+    newStart: 1,
+    newLines: 3,
+    section: "",
+    lines: [
+      { kind: "context", text: "const draft = load()" },
+      { kind: "del", text: "save(draft)" },
+      { kind: "add", text: "if (stale) {" },
+      { kind: "add", text: "  throw new VersionConflict()" }
+    ]
+  }]
+})
+
+const viewWith = (comments: ChangeView["comments"]): ChangeView => ({
+  branch: "feature",
+  base: { ref: "main", sha: CommitSha.make("base") },
+  head: CommitSha.make("a1c9e2f"),
+  chunks: [],
+  totals: { files: 1, adds: 2, dels: 1 },
+  progress: { reviewed: 0, total: 1 },
+  review: { _tag: "Unreviewed" },
+  comments,
+  unsent: 0,
+  settings: { layout: "unified", whitespace: "show" }
+})
+
+const onCommit = { ...props, chunk: commitChunk, whitespace: "show" } as const
+
+const rendered = (
+  annotations: ReadonlyArray<{ side: "additions" | "deletions"; lineNumber: number }>,
+  selection: LineRange | null = null
+) =>
+  RenderDiff({ patch: toPatch(file), layout: "unified", annotations, selection })
+
+const childKeys = (node: Locator.Node) =>
+  (node.children ?? []).flatMap((child) => "key" in child && typeof child.key === "string" ? [child.key] : [])
 
 describe("ChunkDiff", () => {
   it.effect("says when a chunk's changes are all whitespace and whitespace is hidden (S-12)", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, props)
-      s.loaded("files", [])
+      s.keepPending("change").loaded("files", [])
         .expect(Locator.className("chunk-diff-note")).toHaveText("Only whitespace changed in this chunk.")
     }))
 
   it.effect("says when only whitespace changed since your review", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, { ...props, since: CommitSha.make("old") })
-      s.loaded("files", [])
+      s.keepPending("change").loaded("files", [])
         .expect(Locator.className("chunk-diff-note")).toHaveText("Only whitespace changed since your review.")
     }))
+
+  it.effect("shows an open comment under the last line of its range, in pierre's slot for that line", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
+      s.loaded("files", [file]).loaded("change", viewWith([openAt("c1", 2, 3)]))
+        .expectMount(rendered([{ side: "additions", lineNumber: 3 }]))
+      assert.deepStrictEqual(childKeys(s.get(Locator.attr("slot", "annotation-additions-3"))), ["c1"])
+    }))
+
+  it.effect("opens the composer under selected lines, and Esc closes it", () =>
+    Effect.gen(function*() {
+      const range = { side: "old", start: 2, end: 2 } as const
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
+      s.loaded("files", [file]).loaded("change", viewWith([]))
+        .expectMount(rendered([]))
+        .mounted(RenderDiff, range)
+        .expectMount(rendered([{ side: "deletions", lineNumber: 2 }], range))
+      assert.deepStrictEqual(childKeys(s.get(Locator.attr("slot", "annotation-deletions-2"))), ["composer"])
+      s.fireDocument("keydown", { key: "Escape" })
+        .expectMount(rendered([]))
+        .expect(Locator.attr("slot")).toHaveCount(0)
+    }))
+
+  it.effect("closes the composer once the comment is saved", () =>
+    Effect.gen(function*() {
+      const range = { side: "new", start: 2, end: 3 } as const
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
+      s.loaded("files", [file]).loaded("change", viewWith([]))
+        .expectMount(rendered([]))
+        .mounted(RenderDiff, range)
+        .expectMount(rendered([{ side: "additions", lineNumber: 3 }], range))
+        .childEmit(CommentComposer, "composer", CommentComposerEvents.Closed())
+        .expectMount(rendered([]))
+    }))
+
+  it.effect("lists an outdated comment written in this chunk below the files, collapsed", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
+      s.loaded("files", [file]).loaded("change", viewWith([commentAt("c2", { _tag: "Outdated" })]))
+        .expectMount(rendered([]))
+      assert.deepStrictEqual(
+        childKeys(s.get(HtmlLocator.role("region", { name: "Comments not on a shown line" }))).slice(-1),
+        ["c2"]
+      )
+    }))
+
+  it.effect("keeps old-side selection off in the interdiff view", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, { ...onCommit, since: CommitSha.make("3e1a9f0") })
+      s.loaded("files", [file]).loaded("change", viewWith([]))
+        .expectMount(rendered([]))
+        .mounted(RenderDiff, { side: "old", start: 2, end: 2 })
+        .expect(Locator.attr("slot")).toHaveCount(0)
+    }))
 })
+

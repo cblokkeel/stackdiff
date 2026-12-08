@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Router } from "effect/ui"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
-import { ChunkId, CommitSha, ContentHash, FilePath } from "../../src/domain/ids"
+import { ChunkId, CommentId, CommitSha, ContentHash, FilePath } from "../../src/domain/ids"
 import type { ChangeView } from "../../src/domain/view"
 import { AppNavigation } from "../routes"
 import { IndexPageNoDeps } from "./IndexPage"
@@ -58,5 +58,26 @@ describe("IndexPage", () => {
         .expectExact()
         .expect(HtmlLocator.role("heading", { name: "Nothing to review" })).toExist()
         .expect(Locator.className("empty-body")).toHaveText("No changes between main and 0123456.")
+    }))
+
+  it.effect("lands on the first chunk with open comments, before an unreviewed one (S-24)", () =>
+    Effect.gen(function*() {
+      const second = { ...first, id: ChunkId.make("file:b.ts"), num: 2, title: "b.ts" }
+      const comment = {
+        id: CommentId.make("c1"),
+        chunk: second.id,
+        path: FilePath.make("b.ts"),
+        range: { side: "new", start: 1, end: 1 } as const,
+        commit: CommitSha.make("head"),
+        lines: ["x"],
+        body: "nit",
+        createdAt: 0,
+        replies: [],
+        state: { _tag: "Open" as const, place: { chunk: second.id, path: FilePath.make("b.ts"), range: { side: "new", start: 1, end: 1 } as const } }
+      }
+      const s = yield* HtmlScene.make(IndexPageNoDeps, {})
+      s.loaded("change", { ...empty, chunks: [first, second], comments: [comment], totals: { files: 2, adds: 2, dels: 0 } })
+        .expectExact(AppNavigation.Chunk.replace({ params: { id: second.id } }))
+        .resolve(Router.Replace, "navigated")
     }))
 })

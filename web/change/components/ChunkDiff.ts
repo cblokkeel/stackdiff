@@ -1,56 +1,173 @@
-import { FileDiff as DiffView, getSingularPatch } from "@pierre/diffs"
-import { Effect, Layer, Option, Schema, Stream } from "effect"
+import { FileDiff as DiffView, getSingularPatch, type SelectedLineRange } from "@pierre/diffs"
+import { Effect, Layer, Option, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Component, Mount } from "effect/ui"
-import { Html } from "effect/ui/html"
+import { Component, Mount, UiSchema, type View } from "effect/ui"
+import { Html, HtmlSubscription } from "effect/ui/html"
+import {
+  type CommentView,
+  LineRange,
+  linesIn,
+  type Place,
+  placeOf,
+  pathOnSide,
+  shownIn,
+  type Side
+} from "../../../src/domain/comments"
 import { type FileDiff, lineCounts } from "../../../src/domain/diff"
-import { CommitSha, ContentHash } from "../../../src/domain/ids"
-import { DiffSettings } from "../../../src/domain/review"
+import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
+import { type ChangeAt, DiffSettings } from "../../../src/domain/review"
+import { changeAt } from "../../../src/domain/view"
 import { FileHeader } from "../../kit/FileHeader"
 import { ChunkFiles } from "../queries/ChunkFiles"
+import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
 import "./ChunkDiff.css"
+import { CommentComposer } from "./CommentComposer"
+import { CommentThread } from "./CommentThread"
 import { toPatch } from "./patch"
 import { syntaxTheme } from "./syntaxTheme"
 
 const Layout = DiffSettings.fields.layout
 
-const optionsFor = (layout: typeof Layout.Type) => ({
+const PierreSide = Schema.Literals(["additions", "deletions"])
+const pierreSide = (side: Side) => side === "new" ? "additions" : "deletions"
+
+const Annotation = Schema.Struct({ side: PierreSide, lineNumber: Schema.Int })
+
+const optionsFor = (layout: typeof Layout.Type, onSelected: (range: SelectedLineRange | null) => void) => ({
   theme: syntaxTheme,
   themeType: "dark" as const,
   diffStyle: layout,
   diffIndicators: "classic" as const,
   hunkSeparators: "metadata" as const,
-  disableFileHeader: true
+  disableFileHeader: true,
+  enableLineSelection: true,
+  onLineSelectionEnd: onSelected
 })
 
-const RenderDiff = Mount.make(
+const selectedRange = (range: SelectedLineRange | null): LineRange | null => {
+  if (range === null) return null
+  const side = range.side ?? "additions"
+  if ((range.endSide ?? side) !== side) return null
+  return {
+    side: side === "additions" ? "new" : "old",
+    start: Math.min(range.start, range.end),
+    end: Math.max(range.start, range.end)
+  }
+}
+
+export const RenderDiff = Mount.makeStream(
   "RenderDiff",
-  { args: { patch: Schema.String, layout: Layout } },
+  {
+    args: {
+      patch: Schema.String,
+      layout: Layout,
+      annotations: Schema.Array(Annotation),
+      selection: Schema.NullOr(LineRange)
+    }
+  },
   (node: HTMLElement, _args, changes) =>
-    Effect.gen(function*() {
+    Stream.callback<LineRange>(Effect.fnUntraced(function*(queue) {
+      const onSelected = (range: SelectedLineRange | null) => {
+        const picked = selectedRange(range)
+        if (picked !== null) Queue.offerUnsafe(queue, picked)
+      }
       const view = yield* Effect.acquireRelease(
-        Effect.sync(() => new DiffView(optionsFor("unified"))),
+        Effect.sync(() => new DiffView(optionsFor("unified", onSelected))),
         (view) => Effect.sync(() => view.cleanUp())
       )
-      yield* Stream.runForEach(changes, ({ patch, layout }) =>
+      yield* Stream.runForEach(changes, ({ patch, layout, annotations, selection }) =>
         Effect.sync(() => {
-          view.setOptions(optionsFor(layout))
-          view.render({ fileDiff: getSingularPatch(patch), containerWrapper: node, forceRender: true })
-        }))
-      return Component.noop
-    })
+          view.setOptions(optionsFor(layout, onSelected))
+          view.render({
+            fileDiff: getSingularPatch(patch),
+            fileContainer: node,
+            lineAnnotations: [...annotations],
+            forceRender: true
+          })
+          view.setSelectedLines(
+            selection === null ? null : { start: selection.start, end: selection.end, side: pierreSide(selection.side) }
+          )
+        })).pipe(Effect.forkScoped)
+    }))
 )
+
+const DiffsContainer = Html.customElement({ tag: "diffs-container" })
+
+const Composer = Schema.Struct({ path: FilePath, range: LineRange })
+type Composer = typeof Composer.Type
+
+export const ChunkDiffMessage = UiSchema.TaggedEnum({
+  SelectedLines: { path: FilePath, range: LineRange },
+  ClosedComposer: {}
+})
 
 const shownPath = (file: FileDiff) => file._tag === "Renamed" ? `${file.from} → ${file.path}` : file.path
 
-const File = <M>(h: Html.H<M>, file: FileDiff, layout: typeof Layout.Type) =>
-  h.section.key(file.path).class("chunk-file").children(
-    FileHeader(h, { path: shownPath(file), ...lineCounts([file]) }),
-    h.div.class("chunk-file-diff").onMount(RenderDiff({ patch: toPatch(file), layout }))
+const onFile = (file: FileDiff, place: Place) => pathOnSide(file, place.range.side) === place.path
+
+const drawnIn = (file: FileDiff, place: Place, since: CommitSha | null) =>
+  (place.range.side === "new" || since === null) &&
+  linesIn([file], { path: place.path, range: { ...place.range, start: place.range.end } }) !== null
+
+const slotOf = (side: Side, line: number) => `annotation-${pierreSide(side)}-${line}`
+
+interface Inline<M, R> {
+  readonly range: LineRange
+  readonly node: View.Node<M, R>
+}
+
+interface Slot<M, R> {
+  readonly side: Side
+  readonly line: number
+  readonly nodes: ReadonlyArray<View.Node<M, R>>
+}
+
+const slotsOf = <M, R>(inline: ReadonlyArray<Inline<M, R>>): ReadonlyArray<Slot<M, R>> => {
+  const slots = new Map<string, Slot<M, R>>()
+  for (const { range, node } of inline) {
+    const name = slotOf(range.side, range.end)
+    slots.set(name, { side: range.side, line: range.end, nodes: [...(slots.get(name)?.nodes ?? []), node] })
+  }
+  return [...slots.values()]
+}
+
+const File = <M, R>(h: Html.H<M>, input: {
+  readonly file: FileDiff
+  readonly layout: typeof Layout.Type
+  readonly inline: ReadonlyArray<Inline<M, R>>
+  readonly selection: LineRange | null
+  readonly selected: (range: LineRange) => M
+}) => {
+  const slots = slotsOf(input.inline)
+  return h.section.key(input.file.path).class("chunk-file").children(
+    FileHeader(h, { path: shownPath(input.file), ...lineCounts([input.file]) }),
+    DiffsContainer(h).class("chunk-file-diff")
+      .onMount(
+        RenderDiff({
+          patch: toPatch(input.file),
+          layout: input.layout,
+          annotations: slots.map((slot) => ({ side: pierreSide(slot.side), lineNumber: slot.line })),
+          selection: input.selection
+        }).pipe(Mount.map(input.selected))
+      )
+      .children(
+        slots.map((slot) => {
+          const name = slotOf(slot.side, slot.line)
+          return h.div.key(name).attr("slot", name).class("chunk-threads").children(slot.nodes)
+        })
+      )
   )
+}
+
+const placedOn = (file: FileDiff, comments: ReadonlyArray<CommentView>, since: CommitSha | null) =>
+  comments.flatMap((comment) => {
+    const place = placeOf(comment.state)
+    return place !== null && onFile(file, place) && drawnIn(file, place, since) ? [{ comment, place }] : []
+  })
 
 const ChunkDiffProps = Schema.Struct({
+  chunk: ChunkId,
   hash: ContentHash,
   since: Schema.NullOr(CommitSha),
   ...DiffSettings.fields
@@ -63,11 +180,14 @@ const emptyNote = (props: typeof ChunkDiffProps.Type) => {
   return props.since === null ? "This chunk has no changed lines." : "Nothing changed in this chunk's files since your review."
 }
 
+const Thread = <M>(h: Html.H<M>, comment: CommentView, change: ChangeAt) =>
+  CommentThread(h, { key: comment.id, props: { comment, change } })
+
 export const ChunkDiffNoDeps = Html.component({
   name: "ChunkDiff",
   props: ChunkDiffProps,
-  model: Schema.Null,
-  message: Schema.Never,
+  model: Schema.Struct({ composer: Schema.NullOr(Composer) }),
+  message: ChunkDiffMessage,
   queries: {
     files: {
       query: ChunkFiles,
@@ -75,13 +195,23 @@ export const ChunkDiffNoDeps = Html.component({
         params: { hash: props.hash },
         query: props.since === null ? { whitespace: props.whitespace } : { whitespace: props.whitespace, since: props.since }
       })
-    }
+    },
+    change: { query: LiveChange, args: () => ({}) }
   }
 }).make({
-  init: () => null,
-  update: {},
-  view: (h) =>
-    AsyncResult.match(h.queries.files, {
+  init: () => ({ composer: null }),
+  update: {
+    SelectedLines: ($, composer) => {
+      if (composer.range.side === "old" && $.props.since !== null) return $.model
+      return $.evolve({ composer: { path: composer.path, range: composer.range } })
+    },
+    ClosedComposer: ($) => $.evolve({ composer: null })
+  },
+  subscriptions: ({ model }) =>
+    model.composer === null ? [] : [HtmlSubscription.shortcuts([{ key: "Escape", message: ChunkDiffMessage.ClosedComposer() }])],
+  view: (h, model) => {
+    const view = AsyncResult.isSuccess(h.queries.change) ? h.queries.change.value : undefined
+    return AsyncResult.match(h.queries.files, {
       onInitial: () => h.p.class("chunk-diff-note").children("Loading the diff…"),
       onFailure: (failure) =>
         h.p.class("chunk-diff-note").attr("role", "alert").children(
@@ -89,11 +219,52 @@ export const ChunkDiffNoDeps = Html.component({
             ? "This chunk changed. Loading the new version…"
             : "Couldn't load the diff."
         ),
-      onSuccess: ({ value }) =>
-        value.length === 0
-          ? h.p.class("chunk-diff-note").children(emptyNote(h.props))
-          : h.div.class("chunk-files").children(value.map((file) => File(h, file, h.props.layout)))
+      onSuccess: ({ value: files }) => {
+        if (files.length === 0) return h.p.class("chunk-diff-note").children(emptyNote(h.props))
+        const change = view === undefined ? null : changeAt(view)
+        const here = view?.comments.filter((comment) => shownIn(comment) === h.props.chunk) ?? []
+        const placed = files.map((file) => placedOn(file, here, h.props.since))
+        const drawn = new Set(placed.flat().map(({ comment }) => comment.id))
+        const offLines = here.filter((comment) => !drawn.has(comment.id))
+        return h.div.class("chunk-files").children(
+          files.map((file, index) => {
+            const { composer } = model
+            const composing = composer !== null && pathOnSide(file, composer.range.side) === composer.path
+            return File(h, {
+              file,
+              layout: h.props.layout,
+              inline: change === null ? [] : [
+                ...(placed[index] ?? []).map(({ comment, place }) => ({
+                  range: place.range,
+                  node: Thread(h, comment, change)
+                })),
+                ...(composing ?
+                  [{
+                    range: composer.range,
+                    node: CommentComposer(h, {
+                      key: "composer",
+                      props: { change, chunk: h.props.chunk, path: composer.path, range: composer.range },
+                      onEmit: { Closed: () => ChunkDiffMessage.ClosedComposer() }
+                    })
+                  }] :
+                  [])
+              ],
+              selection: composing ? composer.range : null,
+              selected: (range) =>
+                ChunkDiffMessage.SelectedLines({ path: pathOnSide(file, range.side) ?? file.path, range })
+            })
+          }),
+          change !== null && offLines.length > 0 &&
+            h.section.class("chunk-off-lines").attr("aria-label", "Comments not on a shown line").children(
+              h.h2.class("chunk-off-lines-title").children("Comments not on a shown line"),
+              offLines.map((comment) => Thread(h, comment, change))
+            )
+        )
+      }
     })
+  }
 })
 
-export const ChunkDiff = ChunkDiffNoDeps.pipe(Component.provide(ChunkFiles.layer.pipe(Layer.provide(ApiClient.layer))))
+export const ChunkDiff = ChunkDiffNoDeps.pipe(
+  Component.provide(Layer.mergeAll(ChunkFiles.layer, LiveChange.layer).pipe(Layer.provide(ApiClient.layer)))
+)

@@ -195,7 +195,7 @@ export const ChunkPageNoDeps = Html.component({
             ChangedBanner(h, chunk.review, model.showing, (showing) => ChunkPageMessage.ChoseShowing({ showing })),
           ChunkDiff(h, {
             key: chunk.hash,
-            props: { hash: chunk.hash, since: sinceFor(chunk, model.showing), ...view.settings }
+            props: { chunk: chunk.id, hash: chunk.hash, since: sinceFor(chunk, model.showing), ...view.settings }
           }),
           Actions(h, view, chunk, ChunkPageMessage.PressedMark()),
           model.failed !== null && h.p.class("chunk-error").attr("role", "alert").children(failureNote[model.failed])

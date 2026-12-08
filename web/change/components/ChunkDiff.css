@@ -26,3 +26,23 @@
 .chunk-diff-note {
   color: var(--color-ink-muted);
 }
+.chunk-threads {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 16px 8px 108px;
+  font-family: var(--font-sans);
+  white-space: normal;
+}
+.chunk-off-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chunk-off-lines-title {
+  margin: 0;
+  font: var(--text-xs) / 16px var(--font-mono);
+  color: var(--color-ink-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
