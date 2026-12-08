@@ -2,10 +2,11 @@ import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-bun"
 import { Array as Arr, Context, Effect, FileSystem, Layer, Option, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { dirname, join } from "node:path"
-import { Comment, LineRange, Reply } from "../../domain/comments"
-import { type ChunkId, CommentId, type CommitSha } from "../../domain/ids"
+import { Comment, Handed, LineRange, Reply, ReplyAuthor } from "../../domain/comments"
+import { type ChunkId, CommentId, type CommitSha, type EventId, SessionId } from "../../domain/ids"
 import { PlanFact, PlanJson } from "../../domain/plan"
 import { type Change, defaultDiffSettings, DiffSettings, Mark, ReviewEvent, type ReviewFacts } from "../../domain/review"
+import { type SessionEvent, SessionEventJson } from "../../domain/session"
 import { Git } from "../git/Git"
 
 const migrations = SqliteMigrator.layer({
@@ -88,6 +89,42 @@ const migrations = SqliteMigrator.layer({
           plan TEXT NOT NULL
         )
       `
+    }),
+    "0005_sessions": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`ALTER TABLE replies ADD COLUMN author TEXT NOT NULL DEFAULT '{"_tag":"You"}'`
+      yield* sql`
+        CREATE TABLE sessions (
+          id TEXT PRIMARY KEY,
+          branch TEXT NOT NULL,
+          base TEXT NOT NULL,
+          agent TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        )
+      `
+      yield* sql`
+        CREATE TABLE session_events (
+          id TEXT PRIMARY KEY,
+          session TEXT NOT NULL REFERENCES sessions (id),
+          event TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        )
+      `
+      yield* sql`CREATE TABLE delivered (event TEXT PRIMARY KEY REFERENCES session_events (id))`
+      yield* sql`
+        CREATE TABLE handed (
+          comment TEXT NOT NULL REFERENCES comments (id),
+          via TEXT NOT NULL,
+          after INTEGER NOT NULL,
+          PRIMARY KEY (comment, via)
+        )
+      `
+      yield* sql`
+        INSERT INTO handed (comment, via, after)
+        SELECT sent.comment, sent.send, (SELECT count(*) FROM replies WHERE replies.comment = sent.comment)
+        FROM sent ORDER BY sent.rowid
+      `
+      yield* sql`DROP TABLE sent`
     })
   })
 })
@@ -106,6 +143,33 @@ const CommentRow = Schema.Struct({
 
 const IdRow = Schema.Struct({ id: CommentId })
 
+const ReplyAuthorJson = Schema.fromJsonString(ReplyAuthor)
+
+const ReplyRow = Schema.Struct({ ...Reply.fields, author: ReplyAuthorJson })
+
+const HandedRow = Schema.Struct({ ...Handed.fields, toAgent: Schema.BooleanFromBit })
+
+const SessionRow = Schema.Struct({ id: SessionId, agent: Schema.String })
+
+const LoggedRow = Schema.Struct({ event: SessionEventJson, delivered: Schema.BooleanFromBit })
+
+export interface Opened {
+  readonly id: SessionId
+  readonly agent: string
+  readonly createdAt: number
+}
+
+export interface Telling {
+  readonly event: SessionEvent
+  readonly handed: ReadonlyArray<Handing>
+  readonly createdAt: number
+}
+
+export interface Handing {
+  readonly comment: CommentId
+  readonly after: number
+}
+
 const PlanRow = Schema.Struct({ ...PlanFact.fields, plan: PlanJson })
 
 type Send = Extract<ReviewEvent, { _tag: "Send" }>
@@ -116,12 +180,20 @@ export class Store extends Context.Service<Store, {
   readonly mark: (change: Change, mark: Mark) => Effect.Effect<void>
   readonly unmark: (change: Change, chunk: ChunkId) => Effect.Effect<void>
   readonly comment: (change: Change, comment: Comment) => Effect.Effect<void>
-  readonly reply: (reply: Reply) => Effect.Effect<void>
+  readonly reply: (reply: Reply, answer: Telling | null) => Effect.Effect<void>
   readonly resolve: (comment: CommentId) => Effect.Effect<void>
   readonly unresolve: (comment: CommentId) => Effect.Effect<void>
   readonly outdate: (comments: ReadonlyArray<CommentId>, head: CommitSha) => Effect.Effect<void>
-  readonly send: (change: Change, send: Send, comments: ReadonlyArray<CommentId>) => Effect.Effect<void>
-  readonly approve: (change: Change, approval: Approval) => Effect.Effect<void>
+  readonly send: (
+    change: Change,
+    send: Send,
+    handed: ReadonlyArray<Handing>,
+    telling: Telling | null
+  ) => Effect.Effect<void>
+  readonly approve: (change: Change, approval: Approval, telling: Telling | null) => Effect.Effect<void>
+  readonly openSession: (change: Change, session: Opened) => Effect.Effect<void>
+  readonly tell: (telling: Telling) => Effect.Effect<void>
+  readonly deliver: (events: ReadonlyArray<EventId>) => Effect.Effect<void>
   readonly plan: (change: Change) => Effect.Effect<Option.Option<PlanFact>>
   readonly savePlan: (change: Change, plan: PlanFact) => Effect.Effect<void>
   readonly diffSettings: Effect.Effect<DiffSettings>
@@ -150,16 +222,54 @@ export class Store extends Context.Service<Store, {
 
     const findReplies = SqlSchema.findAll({
       Request: ChangeRow,
-      Result: Reply,
+      Result: ReplyRow,
       execute: ({ branch, base }) =>
         sql`
-          SELECT replies.id, replies.comment, replies.body, replies.created_at AS createdAt
+          SELECT replies.id, replies.comment, replies.author, replies.body, replies.created_at AS createdAt
           FROM replies JOIN comments ON comments.id = replies.comment
           WHERE comments.branch = ${branch} AND comments.base = ${base} ORDER BY replies.rowid
         `
     })
 
-    const commentIdsIn = (table: "resolutions" | "outdated" | "sent") =>
+    const findHanded = SqlSchema.findAll({
+      Request: ChangeRow,
+      Result: HandedRow,
+      execute: ({ branch, base }) =>
+        sql`
+          SELECT handed.comment, handed.after,
+            EXISTS (SELECT 1 FROM session_events WHERE session_events.id = handed.via) AS toAgent
+          FROM handed JOIN comments ON comments.id = handed.comment
+          WHERE comments.branch = ${branch} AND comments.base = ${base} ORDER BY handed.rowid
+        `
+    })
+
+    const findSession = SqlSchema.findOneOption({
+      Request: ChangeRow,
+      Result: SessionRow,
+      execute: ({ branch, base }) =>
+        sql`SELECT id, agent FROM sessions WHERE branch = ${branch} AND base = ${base} ORDER BY rowid DESC LIMIT 1`
+    })
+
+    const findLog = SqlSchema.findAll({
+      Request: SessionId,
+      Result: LoggedRow,
+      execute: (session) =>
+        sql`
+          SELECT session_events.event, delivered.event IS NOT NULL AS delivered
+          FROM session_events LEFT JOIN delivered ON delivered.event = session_events.id
+          WHERE session_events.session = ${session} ORDER BY session_events.rowid
+        `
+    })
+
+    const sessionOf = (change: typeof ChangeRow.Type) =>
+      findSession(change).pipe(
+        Effect.flatMap(Option.match({
+          onNone: () => Effect.succeed(null),
+          onSome: (session) => Effect.map(findLog(session.id), (log) => ({ ...session, log }))
+        }))
+      )
+
+    const commentIdsIn = (table: "resolutions" | "outdated") =>
       SqlSchema.findAll({
         Request: ChangeRow,
         Result: IdRow,
@@ -170,7 +280,7 @@ export class Store extends Context.Service<Store, {
             WHERE comments.branch = ${branch} AND comments.base = ${base} ORDER BY ${sql(table)}.rowid
           `
       })
-    const ids = (table: "resolutions" | "outdated" | "sent", change: typeof ChangeRow.Type) =>
+    const ids = (table: "resolutions" | "outdated", change: typeof ChangeRow.Type) =>
       commentIdsIn(table)(change).pipe(Effect.map((rows) => rows.map((row) => row.id)))
 
     const findEvents = SqlSchema.findAll({
@@ -214,6 +324,28 @@ export class Store extends Context.Service<Store, {
         ON CONFLICT (id) DO NOTHING RETURNING id
       `
 
+    const insertHanded = (via: string, handed: ReadonlyArray<Handing>) => {
+      const rows = handed.map((handing) => ({ comment: handing.comment, via, after: handing.after }))
+      if (!Arr.isArrayNonEmpty(rows)) return Effect.void
+      return sql`INSERT INTO handed ${sql.insert(rows)} ON CONFLICT (comment, via) DO NOTHING`.pipe(Effect.asVoid)
+    }
+
+    const insertTelling = Effect.fnUntraced(function*(telling: Telling) {
+      const { event } = telling
+      const inserted = yield* sql`
+        INSERT INTO session_events ${
+        sql.insert({
+          id: event.id,
+          session: event.session,
+          event: yield* Schema.encodeEffect(SessionEventJson)(event),
+          created_at: telling.createdAt
+        })
+      }
+        ON CONFLICT (id) DO NOTHING RETURNING id
+      `
+      if (inserted.length > 0) yield* insertHanded(event.id, telling.handed)
+    })
+
     return Store.of({
       facts: (change) => {
         const row = changeRow(change)
@@ -223,8 +355,9 @@ export class Store extends Context.Service<Store, {
           replies: findReplies(row),
           resolved: ids("resolutions", row),
           outdated: ids("outdated", row),
-          sent: ids("sent", row),
-          events: findEvents(row)
+          handed: findHanded(row),
+          events: findEvents(row),
+          session: sessionOf(row)
         }).pipe(Effect.orDie)
       },
       mark: (change, mark) =>
@@ -258,13 +391,17 @@ export class Store extends Context.Service<Store, {
         }
           ON CONFLICT (id) DO NOTHING
         `.pipe(Effect.asVoid, Effect.orDie),
-      reply: (reply) =>
-        sql`
-          INSERT INTO replies ${
-          sql.insert({ id: reply.id, comment: reply.comment, body: reply.body, created_at: reply.createdAt })
-        }
-          ON CONFLICT (id) DO NOTHING
-        `.pipe(Effect.asVoid, Effect.orDie),
+      reply: (reply, answer) =>
+        Effect.gen(function*() {
+          const author = yield* Schema.encodeEffect(ReplyAuthorJson)(reply.author)
+          yield* sql`
+            INSERT INTO replies ${
+            sql.insert({ id: reply.id, comment: reply.comment, author, body: reply.body, created_at: reply.createdAt })
+          }
+            ON CONFLICT (id) DO NOTHING
+          `
+          if (answer !== null) yield* insertTelling(answer)
+        }).pipe(sql.withTransaction, Effect.orDie),
       resolve: (comment) =>
         sql`INSERT INTO resolutions ${sql.insert({ comment })} ON CONFLICT (comment) DO NOTHING`.pipe(
           Effect.asVoid,
@@ -280,14 +417,34 @@ export class Store extends Context.Service<Store, {
           Effect.orDie
         )
       },
-      send: (change, send, comments) =>
+      send: (change, send, handed, telling) =>
         Effect.gen(function*() {
           const inserted = yield* insertEvent(change, send)
-          const rows = comments.map((comment) => ({ comment, send: send.id }))
-          if (inserted.length === 0 || !Arr.isArrayNonEmpty(rows)) return
-          yield* sql`INSERT INTO sent ${sql.insert(rows)} ON CONFLICT (comment) DO NOTHING`
+          if (inserted.length === 0) return
+          yield* insertHanded(send.id, handed)
+          if (telling !== null) yield* insertTelling(telling)
         }).pipe(sql.withTransaction, Effect.orDie),
-      approve: (change, approval) => insertEvent(change, approval).pipe(Effect.asVoid, Effect.orDie),
+      approve: (change, approval, telling) =>
+        Effect.gen(function*() {
+          const inserted = yield* insertEvent(change, approval)
+          if (inserted.length > 0 && telling !== null) yield* insertTelling(telling)
+        }).pipe(sql.withTransaction, Effect.orDie),
+      openSession: (change, session) =>
+        sql`
+          INSERT INTO sessions ${
+          sql.insert({ id: session.id, ...changeRow(change), agent: session.agent, created_at: session.createdAt })
+        }
+          ON CONFLICT (id) DO NOTHING
+        `.pipe(Effect.asVoid, Effect.orDie),
+      tell: (telling) => insertTelling(telling).pipe(sql.withTransaction, Effect.orDie),
+      deliver: (events) => {
+        const rows = events.map((event) => ({ event }))
+        if (!Arr.isArrayNonEmpty(rows)) return Effect.void
+        return sql`INSERT INTO delivered ${sql.insert(rows)} ON CONFLICT (event) DO NOTHING`.pipe(
+          Effect.asVoid,
+          Effect.orDie
+        )
+      },
       plan: (change) => findPlan(changeRow(change)).pipe(Effect.orDie),
       savePlan: (change, fact) =>
         Schema.encodeEffect(PlanJson)(fact.plan).pipe(

@@ -3,11 +3,24 @@ import { Effect, Option } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Comment } from "../../domain/comments"
-import { ApprovalId, ChunkId, CommentId, CommitSha, ContentHash, FilePath, PlanId, ReplyId, SendId } from "../../domain/ids"
+import type { Comment, Reply } from "../../domain/comments"
+import {
+  ApprovalId,
+  ChunkId,
+  CommentId,
+  CommitSha,
+  ContentHash,
+  EventId,
+  FilePath,
+  PlanId,
+  ReplyId,
+  SendId,
+  SessionId
+} from "../../domain/ids"
 import type { PlanFact } from "../../domain/plan"
 import { type Change, defaultDiffSettings, type Mark, type ReviewEvent } from "../../domain/review"
-import { Store } from "./Store"
+import type { SessionEvent } from "../../domain/session"
+import { Store, type Telling } from "./Store"
 
 const marksOf = (store: Store["Service"], change: Change) =>
   store.facts(change).pipe(Effect.map((facts) => facts.marks))
@@ -146,10 +159,10 @@ describe("Store", () => {
   it.effect("keeps replies, resolutions and outdated marks idempotent", () =>
     Effect.gen(function*() {
       const store = yield* Store
-      const reply = { id: ReplyId.make("r1"), comment: nit.id, body: "Done in 04", createdAt: 2 }
+      const reply: Reply = { id: ReplyId.make("r1"), comment: nit.id, author: { _tag: "You" }, body: "Done in 04", createdAt: 2 }
       yield* store.comment(feature, nit)
-      yield* store.reply(reply)
-      yield* store.reply(reply)
+      yield* store.reply(reply, null)
+      yield* store.reply(reply, null)
       yield* store.resolve(nit.id)
       yield* store.resolve(nit.id)
       yield* store.outdate([nit.id], CommitSha.make("c2e4f11"))
@@ -171,14 +184,79 @@ describe("Store", () => {
       const later = { ...nit, id: CommentId.make("c2") }
       yield* store.comment(feature, nit)
       yield* store.comment(feature, later)
-      yield* store.send(feature, send, [nit.id])
-      yield* store.send(feature, send, [nit.id, later.id])
-      yield* store.approve(feature, approval)
-      yield* store.approve(feature, approval)
+      yield* store.send(feature, send, [{ comment: nit.id, after: 0 }], null)
+      yield* store.send(feature, send, [{ comment: nit.id, after: 0 }, { comment: later.id, after: 0 }], null)
+      yield* store.approve(feature, approval, null)
+      yield* store.approve(feature, approval, null)
       const facts = yield* store.facts(feature)
 
-      assert.deepStrictEqual([facts.sent, facts.events], [[nit.id], [send, approval]])
+      assert.deepStrictEqual([facts.handed, facts.events, facts.session], [
+        [{ comment: nit.id, after: 0, toAgent: false }],
+        [send, approval],
+        null
+      ])
     }).pipe(Effect.provide(Store.layerMemory)))
+
+  describe("agent sessions", () => {
+    const session = SessionId.make("s_7f3a")
+    const told = (event: SessionEvent, handed: Telling["handed"] = []): Telling => ({ event, handed, createdAt: 3 })
+    const question: Reply = {
+      id: ReplyId.make("r1"),
+      comment: nit.id,
+      author: { _tag: "Agent", name: "Claude Code", reply: { _tag: "Question" } },
+      body: "Which retry count?",
+      createdAt: 4
+    }
+    const answer: SessionEvent = { type: "answer", id: EventId.make("r2"), session, comment: nit.id, body: "3" }
+    const closed: SessionEvent = { type: "closed", id: EventId.make("e9"), session }
+    const sentEvent: SessionEvent = {
+      type: "review_comments",
+      id: EventId.make(send.id),
+      session,
+      summary: null,
+      comments: []
+    }
+
+    it.effect("logs what went to the agent in order, once per id, with the comments it handed", () =>
+      Effect.gen(function*() {
+        const store = yield* Store
+        yield* store.comment(feature, nit)
+        yield* store.openSession(feature, { id: session, agent: "Claude Code", createdAt: 1 })
+        yield* store.openSession(feature, { id: session, agent: "Claude Code", createdAt: 1 })
+        yield* store.send(feature, send, [{ comment: nit.id, after: 0 }], told(sentEvent, [{ comment: nit.id, after: 0 }]))
+        yield* store.reply(question, null)
+        yield* store.reply({ ...question, id: ReplyId.make("r2"), author: { _tag: "You" }, body: "3" }, told(answer, [{ comment: nit.id, after: 2 }]))
+        yield* store.tell(told(closed))
+        yield* store.tell(told(closed))
+        yield* store.deliver([sentEvent.id])
+        yield* store.deliver([sentEvent.id])
+        const facts = yield* store.facts(feature)
+
+        assert.deepStrictEqual([facts.session, facts.handed, facts.replies[0]], [
+          {
+            id: session,
+            agent: "Claude Code",
+            log: [
+              { event: sentEvent, delivered: true },
+              { event: answer, delivered: false },
+              { event: closed, delivered: false }
+            ]
+          },
+          [{ comment: nit.id, after: 0, toAgent: true }, { comment: nit.id, after: 2, toAgent: true }],
+          question
+        ])
+      }).pipe(Effect.provide(Store.layerMemory)))
+
+    it.effect("reads the latest session of the change only", () =>
+      Effect.gen(function*() {
+        const store = yield* Store
+        yield* store.openSession(feature, { id: session, agent: "Claude Code", createdAt: 1 })
+        yield* store.openSession(feature, { id: SessionId.make("s_later"), agent: "Codex", createdAt: 2 })
+        const [mine, theirs] = [yield* store.facts(feature), yield* store.facts(other)]
+
+        assert.deepStrictEqual([mine.session?.id, theirs.session], ["s_later", null])
+      }).pipe(Effect.provide(Store.layerMemory)))
+  })
 
   it.effect("keeps marks, comments and settings after the database is opened again", () =>
     Effect.gen(function*() {

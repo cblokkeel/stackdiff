@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Layer, Ref, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Added, type FileDiff, Modified } from "../domain/diff"
-import { ApprovalId, ChunkId, CommentId, CommitSha, FilePath } from "../domain/ids"
+import { ApprovalId, ChunkId, CommentId, CommitSha, FilePath, SendId } from "../domain/ids"
 import { Git, type TestRepo } from "../services/git/Git"
 import { Store } from "../services/store/Store"
 import { ChangeState } from "./ChangeState"
@@ -221,4 +221,36 @@ describe("ChangeState", () => {
 
       assert.deepStrictEqual(states, ["Open", "Open"])
     }))
+})
+
+describe("ChangeState agent sessions", () => {
+  it.effect("hands out again what a wait returned when the server restarts before the next wait (never lost)", () =>
+    Effect.gen(function*() {
+      const repo = yield* Ref.make(before)
+      const store = yield* Layer.build(Store.layerMemory)
+      const server = ChangeState.layer({ baseRef: "main" }).pipe(
+        Layer.provide([Git.layerTest(repo), Layer.succeedContext(store)])
+      )
+      const change = { branch: "feature", base: "main", head: before.head }
+      const waitOnce = Effect.flatMap(ChangeState, (state) => state.wait({ change, timeout: 60_000 }))
+
+      const first = yield* Effect.gen(function*() {
+        const state = yield* ChangeState
+        const view = yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
+        yield* state.openSession({ change, agent: "Claude Code" })
+        yield* state.comment({
+          change,
+          id: CommentId.make("c1"),
+          chunk: view.chunks[0]!.id,
+          path: FilePath.make("a.ts"),
+          range: { side: "new", start: 1, end: 1 },
+          body: "Name it better"
+        })
+        yield* state.send({ change, id: SendId.make("s1"), summary: null })
+        return yield* waitOnce
+      }).pipe(Effect.provide(server))
+      const afterRestart = yield* waitOnce.pipe(Effect.provide(server))
+
+      assert.deepStrictEqual([first.map((event) => event.id), afterRestart.map((event) => event.id)], [["s1"], ["s1"]])
+    }).pipe(Effect.scoped))
 })

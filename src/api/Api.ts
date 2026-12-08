@@ -1,10 +1,11 @@
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
-import { Anchor } from "../domain/comments"
+import { AgentReply, Anchor } from "../domain/comments"
 import { FileDiff } from "../domain/diff"
-import { ApprovalId, ChunkId, CommentId, CommitSha, ContentHash, PlanId, ReplyId, SendId } from "../domain/ids"
+import { ApprovalId, ChunkId, CommentId, CommitSha, ContentHash, EventId, PlanId, ReplyId, SendId, SessionId } from "../domain/ids"
 import { Plan, PlanProblem } from "../domain/plan"
 import { Change, ChangeAt, DiffSettings } from "../domain/review"
+import { SessionEvent, SessionView } from "../domain/session"
 import { ChangeView } from "../domain/view"
 
 export class ChunkNotFound extends Schema.TaggedError<ChunkNotFound>()("ChunkNotFound", {
@@ -27,6 +28,12 @@ export class CommentNotFound extends Schema.TaggedError<CommentNotFound>()("Comm
 export class PlanRefused extends Schema.TaggedError<PlanRefused>()("PlanRefused", {
   problems: Schema.Array(PlanProblem)
 }, { httpApiStatus: 422 }) {}
+
+export class SessionEnded extends Schema.TaggedError<SessionEnded>()("SessionEnded", {}, { httpApiStatus: 410 }) {}
+
+export class CommentResolved extends Schema.TaggedError<CommentResolved>()("CommentResolved", {
+  comment: CommentId
+}, { httpApiStatus: 409 }) {}
 
 const Text = Schema.String.check(Schema.isMinLength(1))
 const Summary = Schema.NullOr(Text)
@@ -51,6 +58,25 @@ export type WriteUnmark = typeof WriteUnmark.Type
 
 export const WritePlan = Schema.Struct({ change: ChangeAt, id: PlanId, plan: Plan })
 export type WritePlan = typeof WritePlan.Type
+
+export const OpenSession = Schema.Struct({ change: ChangeAt, agent: Text })
+export type OpenSession = typeof OpenSession.Type
+
+export const OpenedSession = Schema.Struct({ session: SessionId, chunks: Schema.Int })
+
+export const WaitForEvents = Schema.Struct({ change: Change, timeout: Schema.Int.check(Schema.isGreaterThan(0)) })
+export type WaitForEvents = typeof WaitForEvents.Type
+
+export const WriteAgentReply = Schema.Struct({ change: Change, id: ReplyId, body: Text, reply: AgentReply })
+export type WriteAgentReply = typeof WriteAgentReply.Type
+
+export const WriteToAgent = Schema.Struct({ change: ChangeAt, id: EventId })
+export type WriteToAgent = typeof WriteToAgent.Type
+
+export const CommentCounts = Schema.Struct({ open: Schema.Int, sent: Schema.Int, addressed: Schema.Int })
+
+export const SessionStatus = Schema.Struct({ session: Schema.NullOr(SessionView), head: CommitSha, comments: CommentCounts })
+export type SessionStatus = typeof SessionStatus.Type
 
 const WriteOnComment = Schema.Struct({ change: ChangeAt })
 
@@ -83,7 +109,30 @@ class ChangeGroup extends HttpApiGroup.make("change")
     HttpApiEndpoint.post("unresolve", "/comments/:comment/unresolve", { ...OnComment, payload: WriteOnComment }),
     HttpApiEndpoint.post("send", "/review/send", { payload: WriteSend, error: ChangeMoved }),
     HttpApiEndpoint.post("approve", "/review/approve", { payload: WriteApproval, error: ChangeMoved }),
-    HttpApiEndpoint.post("plan", "/plans", { payload: WritePlan, error: [ChangeMoved, PlanRefused] })
+    HttpApiEndpoint.post("plan", "/plans", { payload: WritePlan, error: [ChangeMoved, PlanRefused] }),
+    HttpApiEndpoint.post("sendToAgent", "/comments/:comment/send", {
+      params: { comment: CommentId },
+      payload: WriteToAgent,
+      error: [ChangeMoved, CommentNotFound, SessionEnded]
+    })
+  )
+{}
+
+class SessionGroup extends HttpApiGroup.make("session")
+  .add(
+    HttpApiEndpoint.post("open", "/session/open", { payload: OpenSession, success: OpenedSession, error: ChangeMoved }),
+    HttpApiEndpoint.post("wait", "/session/wait", {
+      payload: WaitForEvents,
+      success: Schema.Struct({ events: Schema.Array(SessionEvent) }),
+      error: [ChangeMoved, SessionEnded]
+    }),
+    HttpApiEndpoint.post("reply", "/session/comments/:comment/replies", {
+      params: { comment: CommentId },
+      payload: WriteAgentReply,
+      error: [ChangeMoved, SessionEnded, CommentNotFound, CommentResolved]
+    }),
+    HttpApiEndpoint.get("status", "/session/status", { success: SessionStatus }),
+    HttpApiEndpoint.post("close", "/session/close", { payload: WriteToAgent, error: ChangeMoved })
   )
 {}
 
@@ -95,4 +144,4 @@ class SystemGroup extends HttpApiGroup.make("system")
   )
 {}
 
-export class Api extends HttpApi.make("stackdiff").add(ChangeGroup).add(SystemGroup).prefix("/api") {}
+export class Api extends HttpApi.make("stackdiff").add(ChangeGroup).add(SessionGroup).add(SystemGroup).prefix("/api") {}

@@ -18,6 +18,7 @@ export const commentAt = (
   body: "VersionConflict should carry frameId",
   createdAt: 0,
   replies: [],
+  unsent: false,
   state
 })
 

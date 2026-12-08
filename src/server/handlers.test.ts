@@ -1,14 +1,15 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Ref, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, Ref, Schema, Stream } from "effect"
 import { HttpServer } from "effect/http"
 import { HttpApiTest } from "effect/http-api"
 import { TestClock } from "effect/testing"
 import packageJson from "../../package.json" with { type: "json" }
-import { Api, PlanRefused } from "../api/Api"
+import { Api, PlanRefused, type WriteAgentReply } from "../api/Api"
 import { Added, Deleted, type FileDiff, Modified } from "../domain/diff"
 import { Plan } from "../domain/plan"
-import { ApprovalId, ChunkId, CommentId, CommitSha, FilePath, PlanId, ReplyId, SendId } from "../domain/ids"
-import type { ChunkSummary } from "../domain/view"
+import { ApprovalId, ChunkId, CommentId, CommitSha, EventId, FilePath, PlanId, ReplyId, SendId } from "../domain/ids"
+import type { AgentStatus } from "../domain/session"
+import type { ChangeView, ChunkSummary } from "../domain/view"
 import { Git, type TestRepo } from "../services/git/Git"
 import { Store } from "../services/store/Store"
 import { Handlers } from "./handlers"
@@ -46,7 +47,7 @@ const second: TestRepo = {
 }
 const third: TestRepo = { ...second, head: CommitSha.make("three"), diff: { files: [addedFile("c.ts")] } }
 
-const client = HttpApiTest.groups(Api, ["change", "system"])
+const client = HttpApiTest.groups(Api, ["change", "session", "system"])
 
 const testLayer = (repo: Ref.Ref<TestRepo>) =>
   Layer.mergeAll(
@@ -555,3 +556,244 @@ describe("Chunk plans (S-34, S-35, R03)", () => {
     ))
 })
 
+
+const opened = (head = written.head) =>
+  Effect.flatMap(client, (api) => api.session.open({ payload: { change: changeAt(head), agent: "Claude Code" } }))
+
+const waitFor = (timeout = 60_000) =>
+  Effect.flatMap(client, (api) => api.session.wait({ payload: { change: { branch: "feature", base: "main" }, timeout } }))
+
+const viewWhere = (found: (view: ChangeView) => boolean) =>
+  Effect.gen(function*() {
+    const api = yield* client
+    const views = yield* api.change.view()
+    return yield* views.pipe(Stream.filter(found), Stream.runHead, Effect.flatMap(Effect.fromOption))
+  })
+
+const statusIs = (tag: AgentStatus["_tag"]) => viewWhere((view) => view.session?.status._tag === tag)
+
+const sendAll = (id: string, head = written.head) =>
+  Effect.flatMap(client, (api) =>
+    api.change.send({ payload: { change: changeAt(head), id: SendId.make(id), summary: "One nit" } }))
+
+const agentReply = (id: string, reply: WriteAgentReply["reply"], comment = commentId) =>
+  Effect.flatMap(client, (api) =>
+    api.session.reply({
+      params: { comment },
+      payload: { change: { branch: "feature", base: "main" }, id: ReplyId.make(id), body: "Added frameId", reply }
+    }))
+
+const yourReply = (id: string, body: string) =>
+  Effect.flatMap(client, (api) =>
+    api.change.reply({ params: { comment: commentId }, payload: { change: changeAt(written.head), id: ReplyId.make(id), body } }))
+
+const fix = CommitSha.make("b7d1e00")
+
+describe("Agent sessions over the api (section 11)", () => {
+  it.effect("opens one session per change: open again joins it, and nobody listens yet", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const first = yield* opened()
+        const again = yield* opened()
+        const view = yield* latestView
+
+        assert.deepStrictEqual([again, first.chunks, view.session], [first, 1, {
+          id: first.session,
+          agent: "Claude Code",
+          status: { _tag: "Offline", queued: 0 }
+        }])
+      })
+    ))
+
+  it.effect("wait blocks until Send, returns the comments as one event, and the agent works on them (S-36, S-37)", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const { session } = yield* opened()
+        yield* writeNit()
+        const waiting = yield* Effect.forkChild(waitFor())
+        yield* statusIs("Waiting")
+        yield* sendAll("s1")
+        const { events } = yield* Fiber.join(waiting)
+        const view = yield* statusIs("Working")
+
+        assert.deepStrictEqual(events, [{
+          type: "review_comments",
+          id: EventId.make("s1"),
+          session,
+          summary: "One nit",
+          comments: [{
+            id: commentId,
+            chunk: view.chunks[0]!.id,
+            file: FilePath.make("commit.ts"),
+            side: "new",
+            lines: { start: 2, end: 3 },
+            body: "VersionConflict should carry frameId",
+            code: ["if (stale) {", "  throw new VersionConflict()"]
+          }]
+        }])
+        assert.deepStrictEqual([view.comments[0]?.state._tag, view.session?.status, view.review._tag], [
+          "Sent",
+          { _tag: "Working", comments: 1 },
+          "ReviewedWithComments"
+        ])
+      })
+    ))
+
+  it.effect("queues sends while nobody listens and hands them out in order; the next wait acks them; a send with nothing new tells nothing (S-41)", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        yield* opened()
+        yield* writeNit()
+        yield* api.change.sendToAgent({ params: { comment: commentId }, payload: { change: changeAt(written.head), id: EventId.make("e1") } })
+        yield* yourReply("r1", "and log it")
+        yield* sendAll("s2")
+        const offline = (yield* latestView).session?.status
+        const first = yield* waitFor()
+        yield* sendAll("s3")
+        yield* yourReply("r2", "and test it")
+        yield* sendAll("s4")
+        const second = yield* waitFor()
+
+        assert.deepStrictEqual(
+          [offline, first.events.map((event) => [event.type, event.id]), second.events.map((event) => event.id)],
+          [{ _tag: "Offline", queued: 2 }, [["comment", "e1"], ["review_comments", "s2"]], ["s4"]]
+        )
+      })
+    ))
+
+  it.effect("returns nothing when wait times out, and the agent shows offline", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        yield* opened()
+        const waiting = yield* Effect.forkChild(waitFor(1_000))
+        yield* statusIs("Waiting")
+        yield* TestClock.adjust("1 second")
+
+        assert.deepStrictEqual([(yield* Fiber.join(waiting)).events, (yield* statusIs("Offline")).session?.status], [
+          [],
+          { _tag: "Offline", queued: 0 }
+        ])
+      })
+    ))
+
+  it.effect("the agent's fix makes the comment Addressed; your reply reopens it and it goes out with the next send (S-39)", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        yield* opened()
+        yield* writeNit()
+        yield* sendAll("s1")
+        yield* waitFor()
+        yield* agentReply("r1", { _tag: "Fix", commit: fix })
+        const addressed = yield* latestView
+        yield* yourReply("r2", "Still missing in the retry log")
+        const reopened = yield* latestView
+        yield* sendAll("s2")
+        const { events } = yield* waitFor()
+
+        assert.deepStrictEqual(
+          [addressed.comments[0]?.state._tag, addressed.comments[0]?.replies[0]?.author, reopened.comments[0]?.state._tag, reopened.unsent],
+          ["Addressed", { _tag: "Agent", name: "Claude Code", reply: { _tag: "Fix", commit: fix } }, "Open", 1]
+        )
+        assert.deepStrictEqual(events.map((event) => event.type === "review_comments" ? event.comments.map((c) => c.id) : []), [[commentId]])
+      })
+    ))
+
+  it.effect("the agent asks; your reply goes out at once as an answer (S-40)", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const { session } = yield* opened()
+        yield* writeNit()
+        yield* sendAll("s1")
+        yield* waitFor()
+        yield* agentReply("r1", { _tag: "Question" })
+        const asked = (yield* latestView).comments[0]?.state._tag
+        yield* yourReply("r2", "3, like the writer")
+        const { events } = yield* waitFor()
+
+        assert.deepStrictEqual([asked, events, (yield* latestView).comments[0]?.state._tag], [
+          "Asked",
+          [{ type: "answer", id: EventId.make("r2"), session, comment: commentId, body: "3, like the writer" }],
+          "Sent"
+        ])
+      })
+    ))
+
+  it.effect("refuses an agent reply on a resolved or unknown comment, or with no session (R15, exit 5)", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        yield* writeNit()
+        const noSession = yield* Effect.flip(agentReply("r1", { _tag: "Note" }))
+        yield* opened()
+        const unknown = yield* Effect.flip(agentReply("r2", { _tag: "Note" }, CommentId.make("c-none")))
+        yield* api.change.resolve({ params: { comment: commentId }, payload: { change: changeAt(written.head) } })
+        const resolved = yield* Effect.flip(agentReply("r3", { _tag: "Fix", commit: fix }))
+
+        assert.deepStrictEqual([noSession._tag, unknown._tag, resolved._tag, (yield* latestView).comments[0]?.replies], [
+          "SessionEnded",
+          "CommentNotFound",
+          "CommentResolved",
+          []
+        ])
+      })
+    ))
+
+  it.effect("Approve ends the session: wait prints approved, then the session is over (S-42)", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const { session } = yield* opened()
+        yield* api.change.approve({
+          payload: { change: changeAt(written.head), id: ApprovalId.make("a1"), approved: written.head, summary: null }
+        })
+        const ended = (yield* latestView).session?.status
+        const { events } = yield* waitFor()
+        const after = yield* Effect.flip(waitFor())
+        const next = yield* opened()
+
+        assert.deepStrictEqual([ended, events, after._tag, next.session === session], [
+          { _tag: "Ended" },
+          [{ type: "approved", id: EventId.make("a1"), session, head: written.head }],
+          "SessionEnded",
+          false
+        ])
+      })
+    ))
+
+  it.effect("close ends the session and wakes a waiting agent with closed; there is nothing to wait for after", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const { session } = yield* opened()
+        const waiting = yield* Effect.forkChild(waitFor())
+        yield* statusIs("Waiting")
+        const close = { change: changeAt(written.head), id: EventId.make("e-close") }
+        yield* api.session.close({ payload: close })
+        yield* api.session.close({ payload: close })
+        const { events } = yield* Fiber.join(waiting)
+
+        assert.deepStrictEqual([events, (yield* Effect.flip(waitFor()))._tag], [
+          [{ type: "closed", id: EventId.make("e-close"), session }],
+          "SessionEnded"
+        ])
+      })
+    ))
+
+  it.effect("reports the session, head and comment counts", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const before = yield* api.session.status()
+        const { session } = yield* opened()
+        yield* writeNit()
+        yield* sendAll("s1")
+
+        assert.deepStrictEqual([before.session, yield* api.session.status()], [null, {
+          session: { id: session, agent: "Claude Code", status: { _tag: "Offline", queued: 1 } },
+          head: written.head,
+          comments: { open: 0, sent: 1, addressed: 0 }
+        }])
+      })
+    ))
+})

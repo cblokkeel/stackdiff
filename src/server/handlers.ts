@@ -21,7 +21,23 @@ const ChangeHandlers = HttpApiBuilder.group(
       unresolve: ({ params, payload }) => state.unresolve(params.comment, payload.change),
       send: ({ payload }) => state.send(payload),
       approve: ({ payload }) => state.approve(payload),
-      plan: ({ payload }) => state.plan(payload)
+      plan: ({ payload }) => state.plan(payload),
+      sendToAgent: ({ params, payload }) => state.sendToAgent(params.comment, payload)
+    })
+  })
+)
+
+const SessionHandlers = HttpApiBuilder.group(
+  Api,
+  "session",
+  Effect.fnUntraced(function*(handlers) {
+    const state = yield* ChangeState
+    return handlers.handleAll({
+      open: ({ payload }) => state.openSession(payload),
+      wait: ({ payload }) => Effect.map(Effect.interruptible(state.wait(payload)), (events) => ({ events })),
+      reply: ({ params, payload }) => state.agentReply(params.comment, payload),
+      status: () => state.status,
+      close: ({ payload }) => state.close(payload)
     })
   })
 )
@@ -32,4 +48,4 @@ const SystemHandlers = HttpApiBuilder.group(
   (handlers) => handlers.handle("health", () => Effect.succeed({ version: packageJson.version }))
 )
 
-export const Handlers = Layer.mergeAll(ChangeHandlers, SystemHandlers)
+export const Handlers = Layer.mergeAll(ChangeHandlers, SessionHandlers, SystemHandlers)

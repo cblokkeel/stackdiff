@@ -29,20 +29,48 @@ export const Comment = Schema.Struct({
 })
 export type Comment = typeof Comment.Type
 
-export const Reply = Schema.Struct({ id: ReplyId, comment: CommentId, body: Schema.String, createdAt: Schema.Int })
+export const AgentReply = Schema.Union([
+  Schema.TaggedStruct("Note", {}),
+  Schema.TaggedStruct("Fix", { commit: CommitSha }),
+  Schema.TaggedStruct("Question", {})
+])
+export type AgentReply = typeof AgentReply.Type
+
+export const ReplyAuthor = Schema.Union([
+  Schema.TaggedStruct("You", {}),
+  Schema.TaggedStruct("Agent", { name: Schema.String, reply: AgentReply })
+])
+export type ReplyAuthor = typeof ReplyAuthor.Type
+
+export const Reply = Schema.Struct({
+  id: ReplyId,
+  comment: CommentId,
+  author: ReplyAuthor,
+  body: Schema.String,
+  createdAt: Schema.Int
+})
 export type Reply = typeof Reply.Type
 
+export const Handed = Schema.Struct({ comment: CommentId, after: Schema.Int, toAgent: Schema.Boolean })
+export type Handed = typeof Handed.Type
+
+const Live = Schema.NullOr(Place)
+
 export const CommentState = Schema.Union([
-  Schema.TaggedStruct("Open", { place: Place }),
+  Schema.TaggedStruct("Open", { place: Live }),
+  Schema.TaggedStruct("Sent", { place: Live }),
+  Schema.TaggedStruct("Asked", { place: Live }),
+  Schema.TaggedStruct("Addressed", { place: Live, commit: CommitSha }),
   Schema.TaggedStruct("Outdated", {}),
-  Schema.TaggedStruct("Resolved", { place: Schema.NullOr(Place) })
+  Schema.TaggedStruct("Resolved", { place: Live })
 ])
 export type CommentState = typeof CommentState.Type
 
 export const CommentView = Schema.Struct({
   ...Comment.fields,
   replies: Schema.Array(Reply),
-  state: CommentState
+  state: CommentState,
+  unsent: Schema.Boolean
 })
 export type CommentView = typeof CommentView.Type
 
@@ -134,17 +162,53 @@ export const placeComment = (
   return chunk === undefined ? null : { chunk, ...anchor }
 }
 
-export const commentState = (
-  id: CommentId,
-  place: Place | null,
-  facts: { readonly resolved: ReadonlySet<CommentId>; readonly outdated: ReadonlySet<CommentId> }
-): CommentState => {
-  const live = facts.outdated.has(id) ? null : place
-  if (facts.resolved.has(id)) return { _tag: "Resolved", place: live }
+export interface Thread {
+  readonly place: Place | null
+  readonly outdated: boolean
+  readonly resolved: boolean
+  readonly replies: ReadonlyArray<Reply>
+  readonly handed: ReadonlyArray<Handed>
+}
+
+type Move = { readonly _tag: "Handed" } | { readonly _tag: "Replied"; readonly author: ReplyAuthor }
+
+const lastMove = (thread: Thread): Move | undefined => {
+  const lastHanding = Math.max(-1, ...thread.handed.filter((handing) => handing.toAgent).map((handing) => handing.after))
+  if (lastHanding >= thread.replies.length) return { _tag: "Handed" }
+  const last = thread.replies.at(-1)
+  return last === undefined ? undefined : { _tag: "Replied", author: last.author }
+}
+
+const withAgent = (thread: Thread) =>
+  thread.handed.some((handing) => handing.toAgent) || thread.replies.some((reply) => reply.author._tag === "Agent")
+
+const conversationState = (move: Move | undefined, place: Place | null): CommentState => {
+  if (move?._tag === "Handed") return { _tag: "Sent", place }
+  if (move === undefined || move.author._tag === "You") return { _tag: "Open", place }
+  const { reply } = move.author
+  switch (reply._tag) {
+    case "Fix":
+      return { _tag: "Addressed", place, commit: reply.commit }
+    case "Question":
+      return { _tag: "Asked", place }
+    case "Note":
+      return { _tag: "Open", place }
+  }
+}
+
+export const commentState = (thread: Thread): CommentState => {
+  const live = thread.outdated ? null : thread.place
+  if (thread.resolved) return { _tag: "Resolved", place: live }
+  if (withAgent(thread)) return conversationState(lastMove(thread), live)
   return live === null ? { _tag: "Outdated" } : { _tag: "Open", place: live }
 }
 
-export const isOpen = (state: CommentState) => state._tag === "Open"
+export const needsSend = (thread: Thread, state: CommentState) => {
+  const yourLast = thread.replies.findLastIndex((reply) => reply.author._tag === "You") + 1
+  return state._tag === "Open" && !thread.handed.some((handing) => handing.after >= yourLast)
+}
+
+export const isOpen = (state: CommentState) => state._tag !== "Outdated" && state._tag !== "Resolved"
 
 export const placeOf = (state: CommentState): Place | null => state._tag === "Outdated" ? null : state.place
 
@@ -152,3 +216,6 @@ export const shownIn = (comment: CommentView): ChunkId => placeOf(comment.state)
 
 export const openCommentsIn = (comments: ReadonlyArray<CommentView>, chunk: ChunkId) =>
   comments.filter((comment) => isOpen(comment.state) && shownIn(comment) === chunk).length
+
+export const askedIn = (comments: ReadonlyArray<CommentView>, chunk: ChunkId) =>
+  comments.some((comment) => comment.state._tag === "Asked" && shownIn(comment) === chunk)

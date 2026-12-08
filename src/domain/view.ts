@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { type FileDiff, lineCounts } from "./diff"
-import { commentState, CommentView, isOpen, openCommentsIn, type Place, shownIn } from "./comments"
+import { commentState, CommentView, isOpen, needsSend, openCommentsIn, type Place, shownIn } from "./comments"
 import { ChunkId, type CommentId, CommitSha, ContentHash, FilePath } from "./ids"
 import {
   ChunkReview,
@@ -14,6 +14,7 @@ import {
   reviewState
 } from "./review"
 import { Overview, type Plan } from "./plan"
+import { agentStatus, type Presence, SessionView } from "./session"
 import type { Stack } from "./stack"
 
 const CountFields = Counts.fields
@@ -55,6 +56,7 @@ export const ChangeView = Schema.Struct({
   review: ReviewState,
   comments: Schema.Array(CommentView),
   unsent: Schema.Int,
+  session: Schema.NullOr(SessionView),
   settings: DiffSettings
 })
 export type ChangeView = typeof ChangeView.Type
@@ -76,6 +78,7 @@ export const changeView = (input: {
   readonly facts: ReviewFacts
   readonly interdiffs: ReadonlyMap<ChunkId, Counts | null>
   readonly places: ReadonlyMap<CommentId, Place | null>
+  readonly presence: Presence
   readonly settings: DiffSettings
 }): ChangeView => {
   const { facts } = input
@@ -91,14 +94,22 @@ export const changeView = (input: {
     review: chunkReview(chunk, facts.marks, input.interdiffs),
     ...lineCounts(chunk.files)
   }))
-  const settled = { resolved: new Set(facts.resolved), outdated: new Set(facts.outdated) }
-  const comments = facts.comments.map((comment): CommentView => ({
-    ...comment,
-    replies: facts.replies.filter((reply) => reply.comment === comment.id),
-    state: commentState(comment.id, input.places.get(comment.id) ?? null, settled)
-  }))
+  const resolved = new Set(facts.resolved)
+  const outdated = new Set(facts.outdated)
+  const threads = facts.comments.map((comment): CommentView => {
+    const thread = {
+      place: input.places.get(comment.id) ?? null,
+      outdated: outdated.has(comment.id),
+      resolved: resolved.has(comment.id),
+      replies: facts.replies.filter((reply) => reply.comment === comment.id),
+      handed: facts.handed.filter((handing) => handing.comment === comment.id)
+    }
+    const state = commentState(thread)
+    return { ...comment, replies: thread.replies, state, unsent: needsSend(thread, state) }
+  })
+  const comments: ReadonlyArray<CommentView> = threads
   const open = comments.filter((comment) => isOpen(comment.state))
-  const sent = new Set(facts.sent)
+  const { session } = facts
   return {
     branch: input.branch,
     base: input.base,
@@ -110,7 +121,10 @@ export const changeView = (input: {
     progress: progress(chunks),
     review: reviewState(input.content, facts.events, open.length),
     comments,
-    unsent: open.filter((comment) => !sent.has(comment.id)).length,
+    unsent: comments.filter((comment) => comment.unsent).length,
+    session: session === null
+      ? null
+      : { id: session.id, agent: session.agent, status: agentStatus(session, input.presence) },
     settings: input.settings
   }
 }

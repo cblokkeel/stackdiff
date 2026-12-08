@@ -26,3 +26,9 @@ export type ApprovalId = typeof ApprovalId.Type
 
 export const PlanId = Schema.String.pipe(Schema.brand("PlanId"))
 export type PlanId = typeof PlanId.Type
+
+export const SessionId = Schema.String.pipe(Schema.brand("SessionId"))
+export type SessionId = typeof SessionId.Type
+
+export const EventId = Schema.String.pipe(Schema.brand("EventId"))
+export type EventId = typeof EventId.Type

@@ -19,6 +19,7 @@ const viewWith = (settings: DiffSettings): ChangeView => ({
   review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
+  session: null,
   settings
 })
 

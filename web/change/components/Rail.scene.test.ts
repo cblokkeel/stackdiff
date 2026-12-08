@@ -35,6 +35,7 @@ const view: ChangeView = {
   review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
+  session: null,
   settings: { layout: "unified", whitespace: "show" }
 }
 
@@ -121,6 +122,7 @@ describe("Rail", () => {
         body: "nit",
         createdAt: 0,
         replies: [],
+        unsent: false,
         state
       })
       const s = yield* HtmlScene.make(RailNoDeps, at(first))

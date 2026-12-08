@@ -20,6 +20,7 @@ const empty: ChangeView = {
   review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
+  session: null,
   settings: { layout: "unified", whitespace: "show" }
 }
 
@@ -77,6 +78,7 @@ describe("IndexPage", () => {
         body: "nit",
         createdAt: 0,
         replies: [],
+        unsent: false,
         state: { _tag: "Open" as const, place: { chunk: second.id, path: FilePath.make("b.ts"), range: { side: "new", start: 1, end: 1 } as const } }
       }
       const s = yield* HtmlScene.make(IndexPageNoDeps, {})

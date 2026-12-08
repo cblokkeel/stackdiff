@@ -1,28 +1,45 @@
-import { Clock, Context, Effect, Layer, Option, Schedule, Semaphore, Stream, SubscriptionRef } from "effect"
+import { Clock, Context, Duration, Effect, Layer, Option, Ref, Schedule, Semaphore, Stream, SubscriptionRef } from "effect"
 import {
   ChangeMoved,
   type ChunkDiffQuery,
   ChunkNotFound,
   CommentNotFound,
+  CommentResolved,
+  type OpenSession,
   PlanRefused,
   RangeNotInChunk,
+  SessionEnded,
+  type SessionStatus,
+  type WaitForEvents,
+  type WriteAgentReply,
   type WriteApproval,
   type WriteComment,
   type WriteReply,
   type WriteMark,
   type WritePlan,
   type WriteSend,
+  type WriteToAgent,
   type WriteUnmark
 } from "../api/Api"
-import { type Comment, isOpen, linesIn, type Place, placeComment, placeOf, type Side } from "../domain/comments"
+import { type Comment, type CommentView, linesIn, type Place, placeComment, placeOf, type Side } from "../domain/comments"
 import { type Diff, type FileDiff, lineCounts, pathsOf } from "../domain/diff"
-import type { CommentId, CommitSha, ContentHash } from "../domain/ids"
+import { type CommentId, type CommitSha, type ContentHash, EventId, SessionId } from "../domain/ids"
 import { type Change, type ChangeAt, changedSinceReview, type DiffSettings, sameChange } from "../domain/review"
 import { atPlanHead, checkPlan, clipToChunk, type Plan, type PlanFact, planStack, traceBack } from "../domain/plan"
 import { perFileStack, type Stack, stackHash } from "../domain/stack"
+import {
+  commentCounts,
+  ended,
+  eventComment,
+  pending,
+  type Presence,
+  type SessionEvent,
+  type SessionFacts,
+  upTo
+} from "../domain/session"
 import { changeView, type ChangeView } from "../domain/view"
 import { Git } from "../services/git/Git"
-import { Store } from "../services/store/Store"
+import { type Handing, Store } from "../services/store/Store"
 
 interface Position {
   readonly head: CommitSha
@@ -40,9 +57,17 @@ interface Snapshot {
 
 interface State {
   readonly view: ChangeView
+  readonly session: SessionFacts | null
   readonly current: Snapshot
   readonly previous: Snapshot | null
 }
+
+interface Listeners {
+  readonly listening: number
+  readonly returned: EventId | null
+}
+
+const nobody: Listeners = { listening: 0, returned: null }
 
 const samePosition = (a: Position, b: Position) => a.head === b.head && a.base === b.base && a.branch === b.branch
 
@@ -64,6 +89,18 @@ export class ChangeState extends Context.Service<ChangeState, {
   readonly approve: (write: WriteApproval) => Effect.Effect<void, ChangeMoved>
   readonly plan: (write: WritePlan) => Effect.Effect<void, ChangeMoved | PlanRefused>
   readonly setDiffSettings: (settings: DiffSettings) => Effect.Effect<void>
+  readonly sendToAgent: (
+    comment: CommentId,
+    write: WriteToAgent
+  ) => Effect.Effect<void, ChangeMoved | CommentNotFound | SessionEnded>
+  readonly openSession: (write: OpenSession) => Effect.Effect<{ session: SessionId; chunks: number }, ChangeMoved>
+  readonly wait: (write: WaitForEvents) => Effect.Effect<ReadonlyArray<SessionEvent>, ChangeMoved | SessionEnded>
+  readonly agentReply: (
+    comment: CommentId,
+    write: WriteAgentReply
+  ) => Effect.Effect<void, ChangeMoved | SessionEnded | CommentNotFound | CommentResolved>
+  readonly status: Effect.Effect<SessionStatus>
+  readonly close: (write: WriteToAgent) => Effect.Effect<void, ChangeMoved>
 }>()("stackdiff/server/ChangeState") {
   static readonly layer = (options: { readonly baseRef: string }) =>
     Layer.effect(
@@ -137,6 +174,16 @@ export class ChangeState extends Context.Service<ChangeState, {
         const lastPlaces = (view: ChangeView | null) =>
           (view?.comments ?? []).map((comment) => [comment.id, placeOf(comment.state)] as const)
 
+        const listeners = yield* Ref.make<ReadonlyMap<SessionId, Listeners>>(new Map())
+
+        const presenceOf = Effect.fnUntraced(function*(session: SessionId) {
+          const current = (yield* Ref.get(listeners)).get(session) ?? nobody
+          return { listening: current.listening > 0, returned: current.returned } satisfies Presence
+        })
+
+        const updateListeners = (session: SessionId, update: (current: Listeners) => Listeners) =>
+          Ref.update(listeners, (all) => new Map([...all, [session, update(all.get(session) ?? nobody)]]))
+
         const deriveView = Effect.fnUntraced(function*(snapshot: Snapshot, last: ChangeView | null) {
           const { position, stack } = snapshot
           const change = changeOf(snapshot)
@@ -153,7 +200,8 @@ export class ChangeState extends Context.Service<ChangeState, {
             .filter((comment) => placed.get(comment.id) === null && !facts.outdated.includes(comment.id))
             .map((comment) => comment.id)
           yield* store.outdate(goneNow, position.head)
-          return changeView({
+          const { session } = facts
+          const view = changeView({
             branch: position.branch,
             base: { ref: baseRef, sha: position.base },
             head: position.head,
@@ -163,21 +211,24 @@ export class ChangeState extends Context.Service<ChangeState, {
             facts: { ...facts, outdated: [...facts.outdated, ...goneNow] },
             interdiffs,
             places: new Map([...lastPlaces(last), ...placed]),
+            presence: session === null ? { listening: false, returned: null } : yield* presenceOf(session.id),
             settings: yield* store.diffSettings
           })
+          return { view, session }
         })
 
         const first = yield* snapshotAt(yield* readPosition)
         const state = yield* SubscriptionRef.make<State>({
-          view: yield* deriveView(first, null),
+          ...yield* deriveView(first, null),
           current: first,
           previous: null
         })
         const oneAtATime = yield* Semaphore.make(1)
+        const oneOpenAtATime = yield* Semaphore.make(1)
 
         const refresh = SubscriptionRef.get(state).pipe(
           Effect.flatMap((current) =>
-            Effect.flatMap(deriveView(current.current, current.view), (view) => SubscriptionRef.set(state, { ...current, view }))
+            Effect.flatMap(deriveView(current.current, current.view), (derived) => SubscriptionRef.set(state, { ...current, ...derived }))
           ),
           oneAtATime.withPermit
         )
@@ -185,7 +236,7 @@ export class ChangeState extends Context.Service<ChangeState, {
         const moveTo = Effect.fnUntraced(function*(position: Position) {
           const current = yield* SubscriptionRef.get(state)
           const next = yield* snapshotAt(position)
-          yield* SubscriptionRef.set(state, { view: yield* deriveView(next, current.view), current: next, previous: current.current })
+          yield* SubscriptionRef.set(state, { ...yield* deriveView(next, current.view), current: next, previous: current.current })
         })
 
         const followGit = Effect.gen(function*() {
@@ -208,7 +259,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             .filter((snapshot) => snapshot.position.head === head)
             .flatMap((snapshot) => snapshot.stack.chunks.filter((chunk) => chunk.hash === hash).map((chunk) => ({ snapshot, chunk })))[0]
 
-        const against = Effect.fnUntraced(function*(change: ChangeAt) {
+        const against = Effect.fnUntraced(function*(change: Change) {
           const current = yield* SubscriptionRef.get(state)
           const now = changeOf(current.current)
           if (!sameChange(change, now)) return yield* new ChangeMoved({ current: now })
@@ -222,14 +273,73 @@ export class ChangeState extends Context.Service<ChangeState, {
           return { current, seen }
         })
 
-        const onComment = Effect.fnUntraced(function*(comment: CommentId, change: ChangeAt) {
+        const onComment = Effect.fnUntraced(function*(comment: CommentId, change: Change) {
           const current = yield* against(change)
-          if (!current.view.comments.some((candidate) => candidate.id === comment)) {
-            return yield* new CommentNotFound({ comment })
-          }
+          const found = current.view.comments.find((candidate) => candidate.id === comment)
+          if (found === undefined) return yield* new CommentNotFound({ comment })
+          return { current, comment: found }
         })
 
         const now = Clock.currentTimeMillis
+
+        const openSessionIn = (current: State) =>
+          current.session !== null && !ended(current.session) ? current.session : null
+
+        const liveSession = Effect.fnUntraced(function*(current: State) {
+          const session = openSessionIn(current)
+          if (session === null) return yield* new SessionEnded()
+          return session
+        })
+
+        const handing = (comment: CommentView, newReplies = 0) => ({
+          comment: comment.id,
+          after: comment.replies.length + newReplies
+        })
+
+        const toAgent = (event: SessionEvent, handed: ReadonlyArray<Handing>) =>
+          Effect.map(now, (createdAt) => ({ event, handed, createdAt }))
+
+        const codeOf = (snapshot: Snapshot, comment: CommentView) => {
+          const place = placeOf(comment.state)
+          const chunk = snapshot.stack.chunks.find((candidate) => candidate.id === place?.chunk)
+          return place === null || chunk === undefined ? null : linesIn(chunk.files, place)
+        }
+
+        const forAgent = (current: State, comment: CommentView) => eventComment(comment, codeOf(current.current, comment))
+
+        const deliver = Effect.fnUntraced(function*(session: SessionFacts) {
+          const { returned } = yield* presenceOf(session.id)
+          if (returned === null) return
+          yield* store.deliver(upTo(session, returned).map((event) => event.id))
+          yield* updateListeners(session.id, (current) => ({ ...current, returned: null }))
+          yield* refresh
+        })
+
+        const hand = Effect.fnUntraced(function*(session: SessionId, events: ReadonlyArray<SessionEvent>) {
+          const last = events.at(-1)
+          if (last !== undefined) yield* updateListeners(session, (current) => ({ ...current, returned: last.id }))
+          yield* refresh
+          return events
+        })
+
+        const listen = (session: SessionId) =>
+          Effect.acquireUseRelease(
+            updateListeners(session, (current) => ({ ...current, listening: current.listening + 1 })).pipe(
+              Effect.andThen(refresh)
+            ),
+            () =>
+              SubscriptionRef.changes(state).pipe(
+                Stream.map((current) => current.session),
+                Stream.filter((facts): facts is SessionFacts =>
+                  facts !== null && facts.id === session && (pending(facts).length > 0 || ended(facts))
+                ),
+                Stream.runHead
+              ),
+            () =>
+              updateListeners(session, (current) => ({ ...current, listening: current.listening - 1 })).pipe(
+                Effect.andThen(refresh)
+              )
+          )
 
         return ChangeState.of({
           views: SubscriptionRef.changes(state).pipe(Stream.map((current) => current.view)),
@@ -271,8 +381,15 @@ export class ChangeState extends Context.Service<ChangeState, {
             yield* refresh
           }),
           reply: Effect.fn("ChangeState.reply")(function*(comment, write) {
-            yield* onComment(comment, write.change)
-            yield* store.reply({ id: write.id, comment, body: write.body, createdAt: yield* now })
+            const { current, comment: thread } = yield* onComment(comment, write.change)
+            const session = openSessionIn(current)
+            const answer = session !== null && thread.state._tag === "Asked"
+              ? yield* toAgent(
+                { type: "answer", id: EventId.make(write.id), session: session.id, comment, body: write.body },
+                [handing(thread, 1)]
+              )
+              : null
+            yield* store.reply({ id: write.id, comment, author: { _tag: "You" }, body: write.body, createdAt: yield* now }, answer)
             yield* refresh
           }),
           resolve: (comment, change) =>
@@ -281,25 +398,37 @@ export class ChangeState extends Context.Service<ChangeState, {
             onComment(comment, change).pipe(Effect.andThen(store.unresolve(comment)), Effect.andThen(refresh)),
           send: Effect.fn("ChangeState.send")(function*(write) {
             const { current, seen } = yield* seenAt(write.change)
-            const open = current.view.comments.filter((comment) => isOpen(comment.state)).map((comment) => comment.id)
+            const unsent = current.view.comments.filter((comment) => comment.unsent)
+            const session = openSessionIn(current)
+            const telling = session === null || unsent.length === 0 ? null : yield* toAgent({
+              type: "review_comments",
+              id: EventId.make(write.id),
+              session: session.id,
+              summary: write.summary,
+              comments: unsent.map((comment) => forAgent(current, comment))
+            }, unsent.map((comment) => handing(comment)))
             yield* store.send(write.change, {
               _tag: "Send",
               id: write.id,
               head: write.change.head,
               content: seen.content,
               summary: write.summary
-            }, open)
+            }, unsent.map((comment) => handing(comment)), telling)
             yield* refresh
           }),
           approve: Effect.fn("ChangeState.approve")(function*(write) {
-            const { seen } = yield* seenAt(write.change)
+            const { current, seen } = yield* seenAt(write.change)
+            const session = openSessionIn(current)
+            const telling = session === null
+              ? null
+              : yield* toAgent({ type: "approved", id: EventId.make(write.id), session: session.id, head: write.approved }, [])
             yield* store.approve(write.change, {
               _tag: "Approval",
               id: write.id,
               head: write.approved,
               content: seen.content,
               summary: write.summary
-            })
+            }, telling)
             yield* refresh
           }),
           plan: Effect.fn("ChangeState.plan")(function*(write) {
@@ -312,7 +441,68 @@ export class ChangeState extends Context.Service<ChangeState, {
             yield* store.savePlan(write.change, { id: write.id, head, base, plan: write.plan })
             yield* moveTo(current.position).pipe(Effect.orDie)
           }, oneAtATime.withPermit),
-          setDiffSettings: (settings) => store.setDiffSettings(settings).pipe(Effect.andThen(refresh))
+          setDiffSettings: (settings) => store.setDiffSettings(settings).pipe(Effect.andThen(refresh)),
+          sendToAgent: Effect.fn("ChangeState.sendToAgent")(function*(comment, write) {
+            const found = yield* onComment(comment, write.change)
+            const session = yield* liveSession(found.current)
+            yield* store.tell(
+              yield* toAgent(
+                { type: "comment", id: write.id, session: session.id, comment: forAgent(found.current, found.comment) },
+                [handing(found.comment)]
+              )
+            )
+            yield* refresh
+          }),
+          openSession: Effect.fn("ChangeState.openSession")(function*(write) {
+            const current = yield* against(write.change)
+            const open = openSessionIn(current)
+            const chunks = current.view.chunks.length
+            if (open !== null) return { session: open.id, chunks }
+            const session = SessionId.make(`s_${crypto.randomUUID().slice(0, 8)}`)
+            yield* store.openSession(write.change, { id: session, agent: write.agent, createdAt: yield* now })
+            yield* refresh
+            return { session, chunks }
+          }, oneOpenAtATime.withPermit),
+          wait: Effect.fn("ChangeState.wait")(function*(write) {
+            const before = yield* against(write.change)
+            if (before.session !== null) yield* deliver(before.session)
+            const current = yield* SubscriptionRef.get(state)
+            const session = current.session
+            if (session === null) return yield* new SessionEnded()
+            const ready = pending(session)
+            if (ready.length > 0) return yield* hand(session.id, ready)
+            if (ended(session)) return yield* new SessionEnded()
+            const heard = yield* listen(session.id).pipe(Effect.timeoutOption(Duration.millis(write.timeout)))
+            const facts = Option.flatten(heard)
+            if (Option.isNone(facts)) return []
+            const events = pending(facts.value)
+            if (events.length === 0) return yield* new SessionEnded()
+            return yield* hand(session.id, events)
+          }),
+          agentReply: Effect.fn("ChangeState.agentReply")(function*(comment, write) {
+            const { current, comment: thread } = yield* onComment(comment, write.change)
+            const session = yield* liveSession(current)
+            if (thread.state._tag === "Resolved") return yield* new CommentResolved({ comment })
+            yield* store.reply({
+              id: write.id,
+              comment,
+              author: { _tag: "Agent", name: session.agent, reply: write.reply },
+              body: write.body,
+              createdAt: yield* now
+            }, null)
+            yield* refresh
+          }),
+          status: Effect.map(SubscriptionRef.get(state), ({ view }) => ({
+            session: view.session,
+            head: view.head,
+            comments: commentCounts(view.comments)
+          })),
+          close: Effect.fn("ChangeState.close")(function*(write) {
+            const session = openSessionIn(yield* against(write.change))
+            if (session === null) return
+            yield* store.tell(yield* toAgent({ type: "closed", id: write.id, session: session.id }, []))
+            yield* refresh
+          })
         })
       })
     )

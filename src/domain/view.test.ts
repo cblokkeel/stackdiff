@@ -2,12 +2,21 @@ import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { Added, type Hunk, Renamed } from "./diff"
 import type { Comment } from "./comments"
-import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, SendId } from "./ids"
+import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, SendId, SessionId } from "./ids"
 import { defaultDiffSettings, type ReviewFacts } from "./review"
 import { perFileStack } from "./stack"
 import { ChangeView, changeView, fromRemovedChunks, type Landing, landing } from "./view"
 
-const noFacts: ReviewFacts = { marks: [], comments: [], replies: [], resolved: [], outdated: [], sent: [], events: [] }
+const noFacts: ReviewFacts = {
+  marks: [],
+  comments: [],
+  replies: [],
+  resolved: [],
+  outdated: [],
+  handed: [],
+  events: [],
+  session: null
+}
 
 const hunk = (lines: Hunk["lines"]): Hunk => ({
   oldStart: 1,
@@ -40,6 +49,7 @@ const input = {
   facts: noFacts,
   interdiffs: new Map(),
   places: new Map(),
+  presence: { listening: false, returned: null },
   settings: defaultDiffSettings
 }
 const view = changeView(input)
@@ -123,7 +133,7 @@ describe("changeView", () => {
         ...noFacts,
         comments: [written("c1", commitChunk!.id), written("c2", commitChunk!.id), written("c3", commitChunk!.id)],
         resolved: [CommentId.make("c3")],
-        sent: [CommentId.make("c1")],
+        handed: [{ comment: CommentId.make("c1"), after: 0, toAgent: false }],
         events: [{ _tag: "Send", id: SendId.make("s1"), head: CommitSha.make("bbb"), content: input.content, summary: null }]
       },
       places: new Map([
@@ -142,6 +152,19 @@ describe("changeView", () => {
         _tag: "ReviewedWithComments",
         since: CommitSha.make("bbb")
       }])
+    })
+
+    it("shows the agent's status only in a session, derived from its log and whether wait runs now", () => {
+      const session = { id: SessionId.make("s_7f3a"), agent: "Claude Code", log: [] }
+      const listening = changeView({
+        ...input,
+        facts: { ...noFacts, session },
+        presence: { listening: true, returned: null }
+      })
+      assert.deepStrictEqual([view.session, listening.session], [
+        null,
+        { id: session.id, agent: "Claude Code", status: { _tag: "Waiting" } }
+      ])
     })
 
     it("S-24: lands on the first chunk with open comments, before an unreviewed one", () => {

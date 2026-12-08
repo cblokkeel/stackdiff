@@ -1,0 +1,109 @@
+import { Schema } from "effect"
+import { type CommentView, placeOf, Side } from "./comments"
+import { ChunkId, CommentId, CommitSha, EventId, FilePath, SessionId } from "./ids"
+import { LineSpan } from "./plan"
+
+export const EventComment = Schema.Struct({
+  id: CommentId,
+  chunk: ChunkId,
+  file: FilePath,
+  side: Side,
+  lines: LineSpan,
+  body: Schema.String,
+  code: Schema.Array(Schema.String)
+})
+export type EventComment = typeof EventComment.Type
+
+const sent = { id: EventId, session: SessionId }
+
+export const SessionEvent = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("review_comments"),
+    ...sent,
+    summary: Schema.NullOr(Schema.String),
+    comments: Schema.Array(EventComment)
+  }),
+  Schema.Struct({ type: Schema.Literal("comment"), ...sent, comment: EventComment }),
+  Schema.Struct({ type: Schema.Literal("answer"), ...sent, comment: CommentId, body: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("approved"), ...sent, head: CommitSha }),
+  Schema.Struct({ type: Schema.Literal("closed"), ...sent })
+])
+export type SessionEvent = typeof SessionEvent.Type
+
+export const SessionEventJson = Schema.fromJsonString(SessionEvent)
+
+export const LoggedEvent = Schema.Struct({ event: SessionEvent, delivered: Schema.Boolean })
+export type LoggedEvent = typeof LoggedEvent.Type
+
+export const SessionFacts = Schema.Struct({ id: SessionId, agent: Schema.String, log: Schema.Array(LoggedEvent) })
+export type SessionFacts = typeof SessionFacts.Type
+
+export interface Presence {
+  readonly listening: boolean
+  readonly returned: EventId | null
+}
+
+export const AgentStatus = Schema.Union([
+  Schema.TaggedStruct("Waiting", {}),
+  Schema.TaggedStruct("Working", { comments: Schema.Int }),
+  Schema.TaggedStruct("Offline", { queued: Schema.Int }),
+  Schema.TaggedStruct("Ended", {})
+])
+export type AgentStatus = typeof AgentStatus.Type
+
+export const SessionView = Schema.Struct({ id: SessionId, agent: Schema.String, status: AgentStatus })
+export type SessionView = typeof SessionView.Type
+
+const ends = (event: SessionEvent) => event.type === "approved" || event.type === "closed"
+
+export const ended = (session: SessionFacts) => session.log.some(({ event }) => ends(event))
+
+export const pending = (session: SessionFacts): ReadonlyArray<SessionEvent> =>
+  session.log.filter(({ delivered }) => !delivered).map(({ event }) => event)
+
+export const upTo = (session: SessionFacts, last: EventId): ReadonlyArray<SessionEvent> => {
+  const events = pending(session)
+  const index = events.findIndex((event) => event.id === last)
+  return index === -1 ? [] : events.slice(0, index + 1)
+}
+
+const commentsIn = (event: SessionEvent) => {
+  switch (event.type) {
+    case "review_comments":
+      return event.comments.length
+    case "comment":
+    case "answer":
+      return 1
+    case "approved":
+    case "closed":
+      return 0
+  }
+}
+
+export const agentStatus = (session: SessionFacts, presence: Presence): AgentStatus => {
+  if (ended(session)) return { _tag: "Ended" }
+  if (presence.listening) return { _tag: "Waiting" }
+  const working = presence.returned === null ? [] : upTo(session, presence.returned)
+  if (working.length > 0) return { _tag: "Working", comments: working.reduce((sum, event) => sum + commentsIn(event), 0) }
+  return { _tag: "Offline", queued: pending(session).length }
+}
+
+export const eventComment = (comment: CommentView, code: ReadonlyArray<string> | null): EventComment => {
+  const place = placeOf(comment.state)
+  const { side, start, end } = place?.range ?? comment.range
+  return {
+    id: comment.id,
+    chunk: place?.chunk ?? comment.chunk,
+    file: place?.path ?? comment.path,
+    side,
+    lines: { start, end },
+    body: comment.body,
+    code: code ?? comment.lines
+  }
+}
+
+export const commentCounts = (comments: ReadonlyArray<CommentView>) => {
+  const count = (...tags: ReadonlyArray<CommentView["state"]["_tag"]>) =>
+    comments.filter((comment) => tags.includes(comment.state._tag)).length
+  return { open: count("Open", "Asked"), sent: count("Sent"), addressed: count("Addressed") }
+}

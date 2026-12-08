@@ -22,7 +22,7 @@ describe("CommentThread (S-25)", () => {
     Effect.gen(function*() {
       const replied = {
         ...open,
-        replies: [{ id: ReplyId.make("r1"), comment: open.id, body: "Or rebase instead?", createdAt: 0 }]
+        replies: [{ id: ReplyId.make("r1"), comment: open.id, author: { _tag: "You" as const }, body: "Or rebase instead?", createdAt: 0 }]
       }
       const s = yield* HtmlScene.make(CommentThreadNoDeps, { comment: replied, change })
       s.expect(Locator.className("cc-range")).toHaveText("L53–55")

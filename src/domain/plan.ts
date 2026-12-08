@@ -11,7 +11,7 @@ const Span = Schema.Struct({ start: LineNumber, end: LineNumber }).check(
 )
 export type Span = typeof Span.Type
 
-const LineSpan = Schema.String.check(
+export const LineSpan = Schema.String.check(
   Schema.isPattern(/^\d+(-\d+)?$/, { message: "write a line as \"12\" and a range as \"12-14\"" })
 ).pipe(
   Schema.decodeTo(

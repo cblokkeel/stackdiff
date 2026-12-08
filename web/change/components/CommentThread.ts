@@ -2,7 +2,7 @@ import { Effect, Layer, Schema } from "effect"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html, HtmlKeyboard } from "effect/ui/html"
 import { ChangeAt } from "../../../src/domain/review"
-import { type CommentState, CommentView, type LineRange, placeOf } from "../../../src/domain/comments"
+import { type CommentState, CommentView, isOpen, type LineRange, placeOf } from "../../../src/domain/comments"
 import { CommentId, ReplyId } from "../../../src/domain/ids"
 import { Button } from "../../kit/Button"
 import { CommentCard } from "../../kit/CommentCard"
@@ -72,6 +72,9 @@ export class SetResolution extends Command.Service<SetResolution>()("stackdiff/w
 
 const statusOf = {
   Open: { status: "open", label: "Open", hint: "Saved on this machine. Resolve it once it's addressed." },
+  Sent: { status: "sent", label: "Sent to agent", hint: "The agent has it. A reply goes out with your next send." },
+  Asked: { status: "sent", label: "Agent asked", hint: "Your reply goes to the agent at once." },
+  Addressed: { status: "addressed", label: "Addressed", hint: "Check the change, then resolve. A reply reopens it for the agent." },
   Outdated: { status: "resolved", label: "Outdated", hint: "Its lines changed or went away. It stays here and won't reopen." },
   Resolved: { status: "resolved", label: "Resolved", hint: "You resolved it." }
 } as const satisfies Record<CommentState["_tag"], { status: ThreadStatus; label: string; hint: string }>
@@ -81,7 +84,7 @@ const failureNote = {
   Unsaved: "Couldn't save. Try again."
 } satisfies Record<WriteFailure, string>
 
-const collapses = (state: CommentState) => state._tag !== "Open"
+const collapses = (state: CommentState) => !isOpen(state)
 
 const ReplyBox = <M>(h: Html.H<M>, draft: string, messages: {
   readonly change: (text: string) => M

@@ -1,20 +1,24 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import {
+  type AgentReply,
   type Anchor,
   type Comment,
   commentState,
   type CommentState,
   LineRange,
   linesIn,
+  needsSend,
   ownerOf,
   type Place,
   placeComment,
   relocate,
-  type Side
+  type Reply,
+  type Side,
+  type Thread
 } from "./comments"
 import { Added, Deleted, type FileDiff, type Hunk, type Line, Modified, Renamed } from "./diff"
-import { ChunkId, CommentId, CommitSha, FilePath } from "./ids"
+import { ChunkId, CommentId, CommitSha, FilePath, ReplyId } from "./ids"
 
 const path = FilePath.make("src/frames/commit.ts")
 
@@ -126,22 +130,57 @@ describe("placeComment", () => {
   })
 })
 
-describe("commentState", () => {
-  const id = CommentId.make("c1")
+describe("commentState (section 03, S-37–S-40, R15)", () => {
+  const comment = CommentId.make("c1")
   const place: Place = { chunk: ChunkId.make("file:a.ts"), path, range: { side: "new", start: 1, end: 2 } }
-  const none = new Set<CommentId>()
-  const only = new Set([id])
-  const cases: ReadonlyArray<readonly [string, Place | null, ReadonlySet<CommentId>, ReadonlySet<CommentId>, CommentState]> = [
-    ["lines still there", place, none, none, { _tag: "Open", place }],
-    ["lines gone", null, none, none, { _tag: "Outdated" }],
-    ["lines back after going once: never reopens by itself", place, none, only, { _tag: "Outdated" }],
-    ["resolved, lines there", place, only, none, { _tag: "Resolved", place }],
-    ["resolved, lines gone", null, only, only, { _tag: "Resolved", place: null }]
+  const fix = CommitSha.make("b7d1e00")
+  const you: Reply["author"] = { _tag: "You" }
+  const agent = (reply: AgentReply): Reply["author"] => ({ _tag: "Agent", name: "Claude Code", reply })
+  const reply = (author: Reply["author"], index: number): Reply => ({
+    id: ReplyId.make(`r${index}`),
+    comment,
+    author,
+    body: "…",
+    createdAt: index
+  })
+  const thread = (
+    authors: ReadonlyArray<Reply["author"]>,
+    handed: ReadonlyArray<readonly [after: number, toAgent: boolean]> = [],
+    facts: Partial<Pick<Thread, "place" | "outdated" | "resolved">> = {}
+  ): Thread => ({
+    place,
+    outdated: false,
+    resolved: false,
+    replies: authors.map(reply),
+    handed: handed.map(([after, toAgent]) => ({ comment, after, toAgent })),
+    ...facts
+  })
+  const cases: ReadonlyArray<readonly [string, Thread, CommentState, boolean]> = [
+    ["written, lines still there", thread([]), { _tag: "Open", place }, true],
+    ["lines gone", thread([], [], { place: null }), { _tag: "Outdated" }, false],
+    ["lines back after going once: never reopens by itself", thread([], [], { outdated: true }), { _tag: "Outdated" }, false],
+    ["resolved, lines there", thread([], [], { resolved: true }), { _tag: "Resolved", place }, false],
+    ["resolved, lines gone", thread([], [], { resolved: true, outdated: true }), { _tag: "Resolved", place: null }, false],
+    ["sent with no session: still Open, not unsent", thread([], [[0, false]]), { _tag: "Open", place }, false],
+    ["your reply after a send with no session: unsent again", thread([you], [[0, false]]), { _tag: "Open", place }, true],
+    ["handed to the agent (S-37)", thread([], [[0, true]]), { _tag: "Sent", place }, false],
+    ["handed, then its lines changed: stays Sent, without a line", thread([], [[0, true]], { outdated: true }), { _tag: "Sent", place: null }, false],
+    ["agent replied with a fix commit (S-39)", thread([agent({ _tag: "Fix", commit: fix })], [[0, true]]), { _tag: "Addressed", place, commit: fix }, false],
+    ["addressed by a fix that changed its lines", thread([agent({ _tag: "Fix", commit: fix })], [[0, true]], { outdated: true }), { _tag: "Addressed", place: null, commit: fix }, false],
+    ["agent asked (S-40)", thread([agent({ _tag: "Question" })], [[0, true]]), { _tag: "Asked", place }, false],
+    ["agent replied without a commit: stays Open with its reasoning (S-40)", thread([agent({ _tag: "Note" })], [[0, true]]), { _tag: "Open", place }, false],
+    ["you reply on an Addressed thread: Open, goes with the next send", thread([agent({ _tag: "Fix", commit: fix }), you], [[0, true]]), { _tag: "Open", place }, true],
+    ["reopened after the fix changed its lines: Open without a line", thread([agent({ _tag: "Fix", commit: fix }), you], [[0, true]], { outdated: true }), { _tag: "Open", place: null }, true],
+    ["you answered the agent's question: the answer went out at once", thread([agent({ _tag: "Question" }), you], [[0, true], [2, true]]), { _tag: "Sent", place }, false],
+    ["you reply on a Sent thread: Open, goes with the next send (R06)", thread([you], [[0, true]]), { _tag: "Open", place }, true],
+    ["reopened then sent again", thread([agent({ _tag: "Fix", commit: fix }), you], [[0, true], [2, true]]), { _tag: "Sent", place }, false],
+    ["the agent cannot resolve (R15): only your resolve does", thread([agent({ _tag: "Fix", commit: fix })], [[0, true]], { resolved: true }), { _tag: "Resolved", place }, false]
   ]
 
-  for (const [name, placed, resolved, outdated, expected] of cases) {
+  for (const [name, facts, expected, unsent] of cases) {
     it(name, () => {
-      assert.deepStrictEqual(commentState(id, placed, { resolved, outdated }), expected)
+      const state = commentState(facts)
+      assert.deepStrictEqual([state, needsSend(facts, state)], [expected, unsent])
     })
   }
 })
