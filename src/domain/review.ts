@@ -1,0 +1,71 @@
+import { Schema } from "effect"
+import { ChunkId, CommitSha, ContentHash } from "./ids"
+
+export const Change = Schema.Struct({ branch: Schema.NullOr(Schema.String), base: Schema.String })
+export type Change = typeof Change.Type
+
+export const Mark = Schema.Struct({ chunk: ChunkId, hash: ContentHash, head: CommitSha })
+export type Mark = typeof Mark.Type
+
+export const DiffSettings = Schema.Struct({
+  layout: Schema.Literals(["unified", "split"]),
+  whitespace: Schema.Literals(["show", "hide"])
+})
+export type DiffSettings = typeof DiffSettings.Type
+
+export const defaultDiffSettings: DiffSettings = { layout: "unified", whitespace: "show" }
+
+export const Counts = Schema.Struct({ adds: Schema.Int, dels: Schema.Int })
+export type Counts = typeof Counts.Type
+
+export const ChunkReview = Schema.Union([
+  Schema.TaggedStruct("Unreviewed", {}),
+  Schema.TaggedStruct("Reviewed", {}),
+  Schema.TaggedStruct("Changed", { since: CommitSha, interdiff: Schema.NullOr(Counts) })
+])
+export type ChunkReview = typeof ChunkReview.Type
+
+interface Hashed {
+  readonly id: ChunkId
+  readonly hash: ContentHash
+}
+
+interface Reviewable {
+  readonly id: ChunkId
+  readonly review: ChunkReview
+}
+
+const markOf = (marks: ReadonlyArray<Mark>, chunk: ChunkId) => marks.find((mark) => mark.chunk === chunk)
+
+export const changedSinceReview = <C extends Hashed>(chunks: ReadonlyArray<C>, marks: ReadonlyArray<Mark>) =>
+  chunks.flatMap((chunk) => {
+    const mark = markOf(marks, chunk.id)
+    return mark === undefined || mark.hash === chunk.hash ? [] : [{ chunk, since: mark.head }]
+  })
+
+export const chunkReview = (
+  chunk: Hashed,
+  marks: ReadonlyArray<Mark>,
+  interdiffs: ReadonlyMap<ChunkId, Counts | null>
+): ChunkReview => {
+  const mark = markOf(marks, chunk.id)
+  if (mark === undefined) return { _tag: "Unreviewed" }
+  if (mark.hash === chunk.hash) return { _tag: "Reviewed" }
+  return { _tag: "Changed", since: mark.head, interdiff: interdiffs.get(chunk.id) ?? null }
+}
+
+export const progress = (chunks: ReadonlyArray<Reviewable>) => ({
+  reviewed: chunks.filter((chunk) => chunk.review._tag === "Reviewed").length,
+  total: chunks.length
+})
+
+const toReview = (chunk: Reviewable) => chunk.review._tag !== "Reviewed"
+
+export const firstToReview = (chunks: ReadonlyArray<Reviewable>): ChunkId | undefined =>
+  (chunks.find(toReview) ?? chunks[0])?.id
+
+export const nextToReview = (chunks: ReadonlyArray<Reviewable>, current: ChunkId): ChunkId | undefined => {
+  const index = chunks.findIndex((chunk) => chunk.id === current)
+  const after = [...chunks.slice(index + 1), ...chunks.slice(0, Math.max(index, 0))]
+  return after.find((chunk) => chunk.id !== current && toReview(chunk))?.id
+}
