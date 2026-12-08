@@ -56,7 +56,7 @@ returns the review to Unreviewed.
 It asks first when chunks are unreviewed, or when chunks changed since you
 opened the review; "Approve anyway" then approves the commit you opened.
 
-Review marks, comments, sends, approvals and the diff settings live in
+Review marks, comments, sends, approvals, the PRs stackdiff opened and the settings live in
 `.git/stackdiff/review.db` (SQLite) as facts, so they survive restarts and stay
 on your machine. Nothing is ever posted to GitHub. Two windows on one review
 stay in sync. Every write carries the branch and base it was made against, so a
@@ -137,6 +137,40 @@ Every event has an id and counts as delivered once the next `wait` runs, so an
 agent that dies mid-way gets the same events again. `open` without `--plan`
 starts no session.
 
+## Pull requests
+
+Once a chunk is reviewed, **Open PR · 3 chunks** sits left of Approve. Its
+dialog lists the chunks not yet in a PR, in rail order, with the reviewed ones
+ticked. Ticking a chunk ticks the chunks it depends on (tagged "needed by 06",
+and Unreviewed if they are); unticking one unticks what depends on it. The
+title and description are drafted from the ticked chunks' summaries; edit them
+before you open the PR. Comments, review state and approvals never go with it.
+
+- **Part of the stack**: stackdiff builds a new commit, the merge base plus
+  exactly the ticked chunks' lines, in a temporary index (your branch, HEAD,
+  index and working tree are not touched), pushes it as `<branch>-1` and opens a
+  draft PR into the base. The rail marks those chunks "in #1290". Shipping more
+  later builds `<branch>-2` on top of `<branch>-1` and opens `#1291 → #1290`.
+- **Everything at once**, with nothing shipped yet: your branch is pushed as it
+  is and the PR comes from it.
+- **Push #1290** shows when a chunk in it changed since its last push: it pushes
+  one new commit on top (never a force push).
+- **Restack #1291** shows when the PR under it merged: stackdiff merges the
+  base into it (`git merge-tree`, no checkout) and points the PR at the base.
+
+Every action runs only when you press it. The status of each PR (Draft,
+Published, Waiting for changes · 3, Approved, Merged, Closed) is read from GitHub
+with `gh` every minute and when the page opens, and shows next to the branch.
+Once every chunk is in a merged or closed PR, Approve and Send comments are off
+and the review is read-only; comments and replies still work. When GitHub can't
+be reached, the review carries on and PR actions fail with the reason.
+
+PRs go through the repo's stack tool: Graphite (`gt`) when the repo has
+`.git/.graphite_repo_config`, `gh stack` when the extension is installed and the
+repo has `.git/gh-stack`, else git + `gh`. `stackdiff stack-tool` prints the one
+in use; `stackdiff stack-tool graphite|gh-stack|git|detect` sets it for the repo.
+All three need `gh` signed in.
+
 ## Options
 
 - `--base <ref>` diffs against another branch or commit. The default is
@@ -174,16 +208,16 @@ The code uses [Effect](https://effect.website) 4 and runs on Bun.
 
 | Folder | What it holds |
 | --- | --- |
-| `src/domain/` | Pure code: Schema types (diff, chunk, stack, plan, review, comments, view) and pure functions. No IO. |
-| `src/services/` | One service per outside system, each with a real and a test Layer: `git/`, `store/` (SQLite). |
+| `src/domain/` | Pure code: Schema types (diff, chunk, stack, plan, review, comments, session, ship, view) and pure functions. No IO. |
+| `src/services/` | One service per outside system, each with a real and a test Layer: `git/`, `store/` (SQLite), `stack-tool/` (Graphite, gh stack or git + gh). |
 | `src/api/` | The one HttpApi contract the server, CLI and browser share. |
-| `src/server/` | Handlers, ChangeState (watches the branch and derives the view), the daemon, the static web app. |
+| `src/server/` | Handlers, ChangeState (watches the branch and derives the view), slices (builds PR commits), the daemon, the static web app. |
 | `src/cli/` | The `stackdiff` command: parse, start the server if needed, call, print. |
 | `web/` | The Effect UI app: `main.ts` (entry), `App.ts`, `routes.ts`. |
 | `web/kit/` | Design-system pieces and CSS (tokens, Button, ChunkRow, CommentCard, Dialog, FileHeader, Handoff, Kbd, OverviewRow, Tag, ThreadFooter, …). Imports no app code. |
 | `web/pages/` | One file per route. |
 | `web/components/` | Components no slice owns. |
-| `web/change/` | The change slice: API client, live queries, rail, top bar, diff settings, chunk diff, comment threads, send and approve, the wiring diagram. |
+| `web/change/` | The change slice: API client, live queries, rail, top bar, diff settings, chunk diff, comment threads, send and approve, PR actions and status, the wiring diagram. |
 | `scripts/` | `dev.ts` and `fixture.ts`. |
 
 Imports point one way:
@@ -199,4 +233,3 @@ Tests sit next to the file they test, as `*.test.ts`.
 ## What's next
 
 - Chat with the agent from the review page
-- PR management

@@ -45,12 +45,20 @@ your reply reopens a thread for the next send, and a thread the agent is in stay
 its lines. The agent pill (waiting, working, offline, ended) is derived from the log and the waits open right
 now (S-34–S-42, R13, R15).
 
+**6. PR management** — Open PR (S-20) ships the ticked chunks as a commit built with git plumbing from the
+merge base plus exactly their lines, so your branch, index and working tree never move; ticking pulls in what a
+chunk depends on (`shipSelection`), title and description are drafted from the summaries. Later PRs stack on the
+last one (S-22), Push sends one new commit when a shipped chunk changed (S-21), Restack merges the base into a PR
+whose lower PR merged and retargets it. Opened PRs and pushes are facts with the chunk hashes they carried; GitHub
+status is read with `gh` every minute and kept in memory (S-23); the review turns read-only once every chunk is in
+a merged or closed PR (S-19, §13). One `StackTool` service hides Graphite, `gh stack` and git + `gh`, picked per
+repo or by `stackdiff stack-tool`. Code only, never review data (R12).
+
 ## Next
 
 | # | Feature | Spec | Scope |
 |---|---|---|---|
 | 5 | Chat per chunk | S-10 | open question, see below |
-| 6 | PR management | section 08, S-20–S-23, section 13 | Open PR dialog (ship some chunks, dependencies ticked), stacked PRs, PR status read from GitHub; code only, never review data (R12) |
 
 ### Decisions behind this order
 
@@ -65,13 +73,16 @@ now (S-34–S-42, R13, R15).
 Users stack PRs with different tools. Stackdiff detects which one the repo uses and drives it
 through one `StackTool` service, so the Open PR dialog behaves the same whatever the backend.
 
-| Backend | Used when | Ships chunks by |
+| Backend | Used when | Opens a slice by |
 |---|---|---|
-| Graphite (`gt`) | the repo is initialised for Graphite | creating and submitting a Graphite stack |
-| `gh stack` | the `gh stack` extension is installed and the repo uses it | creating the stacked branches and PRs through `gh stack` |
-| plain git + `gh` | neither of the above | pushing a branch per shipped slice and `gh pr create --base <lower branch>` |
+| Graphite (`gt`) | `.git/.graphite_repo_config` exists | setting the slice branch, `gt track --parent <lower>`, `gt submit --branch` |
+| `gh stack` | the extension is installed and `.git/gh-stack` exists | `git push`, `gh pr create --base <lower>`, `gh stack link` |
+| plain git + `gh` | neither of the above | `git push`, `gh pr create --base <lower>` |
 
-A setting overrides the detection. The backend is the service's secret: the dialog, the domain
+Every backend gets a commit stackdiff built itself (merge base + the ticked chunks), so none of them rebases or
+checks out your branch.
+
+`stackdiff stack-tool` overrides the detection. The backend is the service's secret: the dialog, the domain
 (`shipSelection`) and the review state never know which tool ran.
 
 ## Smaller items
@@ -84,7 +95,10 @@ A setting overrides the detection. The backend is the service's secret: the dial
 - R11 (the Overview follows the stack) is the agent's job: a new plan replaces the Overview. Nodes whose chunk
   left the rail read "not in the stack".
 - §12 "chunk splits in two / two chunks merge" only happen through a new plan; review marks follow the id.
-- S-19 (verdict disabled once the PR is merged or closed) waits for PR status (feature 6).
+- PR comment count is issue comments plus reviews that commented or asked for changes; inline review comments
+  need the GitHub API and are not counted.
+- A slice built after the base moved (a rebase of the branch) sits on the new merge base with the old slice as parent.
+- Graphite and `gh stack` backends are tested against fakes only.
 - Comments can't be edited or deleted yet.
 - An agent that dies while working shows "working" until its next `wait`: the server only sees open requests.
 - Events name chunks by id (`commit-draft`), not by number, since numbers change.
