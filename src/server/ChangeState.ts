@@ -456,6 +456,7 @@ export class ChangeState extends Context.Service<ChangeState, {
           sendToAgent: Effect.fn("ChangeState.sendToAgent")(function*(comment, write) {
             const found = yield* onComment(comment, write.change)
             const session = yield* liveSession(found.current)
+            if (!found.comment.unsent) return
             yield* store.tell(
               yield* toAgent(
                 { type: "comment", id: write.id, session: session.id, comment: forAgent(found.current, found.comment) },

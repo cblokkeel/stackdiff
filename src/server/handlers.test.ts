@@ -663,6 +663,24 @@ describe("Agent sessions over the api (section 11)", () => {
       })
     ))
 
+  it.effect("Send to agent hands nothing for a comment that already went or that you resolved (S-38, S-37 rule)", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        yield* opened()
+        yield* writeNit()
+        const toAgent = (id: string) =>
+          api.change.sendToAgent({ params: { comment: commentId }, payload: { change: changeAt(written.head), id: EventId.make(id) } })
+        yield* toAgent("e1")
+        yield* toAgent("e2")
+        yield* api.change.resolve({ params: { comment: commentId }, payload: { change: changeAt(written.head) } })
+        yield* toAgent("e3")
+        const { events } = yield* waitFor()
+
+        assert.deepStrictEqual(events.map((event) => event.id), ["e1"])
+      })
+    ))
+
   it.effect("returns nothing when wait times out, and the agent shows offline", () =>
     withCommentRepo(() =>
       Effect.gen(function*() {
