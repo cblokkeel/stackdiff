@@ -387,20 +387,25 @@ const insertPiece = hunk(3, 3, [["+", "c2"]])
 const bottomPiece = hunk(5, 6, [["-", "e"], ["+", "E"]])
 
 describe("applyHunks (a split file: base + only the shipped chunks' lines)", () => {
-  const cases: ReadonlyArray<readonly [string, string, ReadonlyArray<Hunk>, string | null]> = [
-    ["nothing shipped", writerBase, [], writerBase],
-    ["only the top piece", writerBase, [topPiece], "A\nb\nc\nd\ne\n"],
-    ["only the insertion", writerBase, [insertPiece], "a\nb\nc\nc2\nd\ne\n"],
-    ["top and bottom", writerBase, [topPiece, bottomPiece], "A\nb\nc\nd\nE\n"],
-    ["every piece equals head", writerBase, [topPiece, insertPiece, bottomPiece], "A\nb\nc\nc2\nd\nE\n"],
-    ["a new file's first lines", "", [hunk(0, 1, [["+", "x"], ["+", "y"]])], "x\ny\n"],
-    ["deleting every line", "a\n", [hunk(1, 0, [["-", "a"]])], ""],
-    ["no final newline in the base", "a\nb", [hunk(2, 2, [["-", "b"], ["+", "B"]])], "a\nB"],
-    ["a line that isn't in the base", writerBase, [hunk(2, 2, [["-", "zz"]])], null],
-    ["hunks out of order overlap", writerBase, [bottomPiece, topPiece], null]
+  const writerHead = "A\nb\nc\nc2\nd\nE\n"
+  const cases: ReadonlyArray<readonly [string, string, ReadonlyArray<Hunk>, string | null, string | null]> = [
+    ["nothing shipped", writerBase, [], writerHead, writerBase],
+    ["only the top piece", writerBase, [topPiece], writerHead, "A\nb\nc\nd\ne\n"],
+    ["only the insertion", writerBase, [insertPiece], writerHead, "a\nb\nc\nc2\nd\ne\n"],
+    ["top and bottom", writerBase, [topPiece, bottomPiece], writerHead, "A\nb\nc\nd\nE\n"],
+    ["every piece equals head", writerBase, [topPiece, insertPiece, bottomPiece], writerHead, writerHead],
+    ["a new file's first lines", "", [hunk(0, 1, [["+", "x"], ["+", "y"]])], "x\ny\n", "x\ny\n"],
+    ["a new file without a final newline", "", [hunk(0, 1, [["+", "x"]])], "x", "x"],
+    ["deleting every line", "a\n", [hunk(1, 0, [["-", "a"]])], null, ""],
+    ["no final newline in the base", "a\nb", [hunk(2, 2, [["-", "b"], ["+", "B"]])], "a\nB", "a\nB"],
+    ["the shipped piece adds the final newline", "a\nb", [hunk(2, 2, [["-", "b"], ["+", "b"]])], "a\nb\n", "a\nb\n"],
+    ["the shipped piece drops the final newline", "a\nb\n", [hunk(2, 2, [["-", "b"], ["+", "B"]])], "a\nB", "a\nB"],
+    ["the piece that drops it stays: the base's newline", "a\nb\n", [hunk(1, 1, [["-", "a"], ["+", "A"]])], "A\nB", "A\nb\n"],
+    ["a line that isn't in the base", writerBase, [hunk(2, 2, [["-", "zz"]])], writerHead, null],
+    ["hunks out of order overlap", writerBase, [bottomPiece, topPiece], writerHead, null]
   ]
-  for (const [name, base, hunks, expected] of cases) {
-    it(name, () => assert.strictEqual(applyHunks(base, hunks), expected))
+  for (const [name, base, hunks, head, expected] of cases) {
+    it(name, () => assert.strictEqual(applyHunks(base, hunks, head), expected))
   }
 })
 

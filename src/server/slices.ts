@@ -29,9 +29,11 @@ const changesFor = Effect.fnUntraced(function*(file: SliceFile, slice: Slice) {
       return [{ path: file.path, entry: yield* git.entryAt(slice.head, file.path) }, ...removed(file.drop)]
     case "Applied": {
       const base = file.from === null ? "" : yield* git.readFile(slice.base, file.from)
-      const text = applyHunks(base, file.hunks)
+      const atHead = yield* git.entryAt(slice.head, file.path)
+      const head = atHead === null ? null : yield* git.readFile(slice.head, file.path)
+      const text = applyHunks(base, file.hunks, head)
       if (text === null) return yield* new SliceDoesNotApply({ path: file.path })
-      const before = file.from === null ? yield* git.entryAt(slice.head, file.path) : yield* git.entryAt(slice.base, file.from)
+      const before = file.from === null ? atHead : yield* git.entryAt(slice.base, file.from)
       const entry = { mode: before?.mode ?? "100644", blob: yield* git.writeBlob(text) }
       return [{ path: file.path, entry }, ...removed(file.drop)]
     }

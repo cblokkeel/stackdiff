@@ -361,11 +361,13 @@ export const sliceFiles = (chunks: ReadonlyArray<Chunk>, shipping: ReadonlyArray
   })
 }
 
-export const applyHunks = (base: string, hunks: ReadonlyArray<Hunk>): string | null => {
-  const finalNewline = base === "" || base.endsWith("\n")
-  const lines = base === "" ? [] : (finalNewline ? base.slice(0, -1) : base).split("\n")
+const endsWithNewline = (text: string) => text === "" || text.endsWith("\n")
+
+export const applyHunks = (base: string, hunks: ReadonlyArray<Hunk>, head: string | null): string | null => {
+  const lines = base === "" ? [] : (endsWithNewline(base) ? base.slice(0, -1) : base).split("\n")
   const out: Array<string> = []
   let at = 0
+  let reachesEnd = base === ""
   for (const hunk of hunks) {
     const copyUntil = hunk.oldLines === 0 ? hunk.oldStart : hunk.oldStart - 1
     if (copyUntil < at || copyUntil > lines.length) return null
@@ -378,10 +380,12 @@ export const applyHunks = (base: string, hunks: ReadonlyArray<Hunk>): string | n
       }
       if (lines[at] !== line.text) return null
       if (line.kind === "context") out.push(line.text)
+      else if (at === lines.length - 1) reachesEnd = true
       at++
     }
   }
   out.push(...lines.slice(at))
+  const finalNewline = reachesEnd && head !== null ? endsWithNewline(head) : endsWithNewline(base)
   return out.length === 0 ? "" : `${out.join("\n")}${finalNewline ? "\n" : ""}`
 }
 
