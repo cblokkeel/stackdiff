@@ -11,6 +11,7 @@
     "dev": "bun scripts/dev.ts",
     "fixture": "bun scripts/fixture.ts",
     "build:web": "vite build",
+    "build": "vite build && bun scripts/build.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun --bun vitest run",
     "test:watch": "bun --bun vitest"

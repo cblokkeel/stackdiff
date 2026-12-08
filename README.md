@@ -8,6 +8,19 @@ file, in path order.
 
 ## Install
 
+On macOS or Linux (arm64 or x64):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cblokkeel/stackdiff/main/scripts/install.sh | sh
+```
+
+This downloads the latest release's `stackdiff` into `~/.local/bin` (set
+`STACKDIFF_BIN_DIR` for another folder, `STACKDIFF_VERSION=v0.3.0` for another
+release). It is one file with the web app inside; it needs nothing else but `git`
+(and `gh` for PRs).
+
+From source:
+
 ```sh
 cd stackdiff
 bun install
@@ -204,6 +217,12 @@ bun run typecheck
 `bun run dev` passes extra flags to the server, for example
 `bun run dev --base HEAD~3`.
 
+`bun run build` (Bun 1.3 or later) compiles one executable per platform into
+`dist/bin/` (`stackdiff-darwin-arm64`, `-darwin-x64`, `-linux-x64`,
+`-linux-arm64`) with the web app embedded; `bun run build bun-darwin-arm64`
+builds only that one. Pushing a `v*` tag runs `.github/workflows/release.yml`,
+which builds them and attaches them to a GitHub release.
+
 ## Code map
 
 The code uses [Effect](https://effect.website) 4 and runs on Bun.
@@ -220,7 +239,7 @@ The code uses [Effect](https://effect.website) 4 and runs on Bun.
 | `web/pages/` | One file per route. |
 | `web/components/` | Components no slice owns. |
 | `web/change/` | The change slice: API client, live queries, rail, top bar, diff settings, chunk diff, comment threads, send and approve, PR actions and status, the wiring diagram. |
-| `scripts/` | `dev.ts` and `fixture.ts`. |
+| `scripts/` | `dev.ts`, `fixture.ts`, `build.ts` (the executables) and `install.sh`. |
 
 Imports point one way:
 

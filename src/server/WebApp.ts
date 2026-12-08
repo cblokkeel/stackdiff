@@ -1,8 +1,8 @@
 import { Effect, FileSystem, Path } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
-import { fileURLToPath } from "node:url"
+import { thisBuild } from "./build"
 
-const webDirectory = fileURLToPath(new URL("../../dist/web", import.meta.url))
+const webDirectory = thisBuild.webDirectory
 
 const notBuilt = HttpServerResponse.text("The web app is not built. Run `bun run build:web` in the stackdiff repo.", {
   status: 503

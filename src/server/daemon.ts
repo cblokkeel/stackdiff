@@ -4,11 +4,11 @@ import { HttpApiClient } from "effect/http-api"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { closeSync, openSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
 import packageJson from "../../package.json" with { type: "json" }
 import { Api } from "../api/Api"
 import { hashText } from "../domain/hash"
 import { Git, type GitError } from "../services/git/Git"
+import { thisBuild } from "./build"
 
 export const ServerInfo = Schema.Struct({
   pid: Schema.Int,
@@ -47,7 +47,7 @@ export const whatToDo = (running: Option.Option<ServerInfo>, health: Option.Opti
 }
 
 const selfCommand = (args: ReadonlyArray<string>, options: ChildProcess.CommandOptions) =>
-  ChildProcess.make(process.execPath, [fileURLToPath(new URL("../cli/main.ts", import.meta.url)), ...args], options)
+  ChildProcess.make(process.execPath, [...thisBuild.script, ...args], options)
 
 interface ServerFiles {
   readonly worktree: string
