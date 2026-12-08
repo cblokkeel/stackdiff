@@ -119,6 +119,7 @@ export const changeView = (input: {
     pushes: facts.pushes,
     chunks,
     head: input.head,
+    base: input.base.sha,
     baseRef: input.base.ref,
     github: input.github
   })

@@ -679,7 +679,7 @@ export class ChangeState extends Context.Service<ChangeState, {
               pr: write.id,
               commit,
               onto: target.onto,
-              on: target._tag === "Slice" ? target.on ?? position.base : position.base,
+              on: view.prs.findLast((pr) => pr.status?._tag !== "Merged")?.commit ?? position.base,
               built,
               hashes: hashesOf(stack, write.chunks)
             }, yield* now)
@@ -691,6 +691,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             if (done || pr.next._tag !== "Push") return
             const { position, stack } = current.current
             const message = `Update ${pr.head}`
+            const under = openBelow?.commit ?? position.base
             const { commit, built } = shipped.cover._tag === "Branch"
               ? { commit: position.head, built: position.head }
               : yield* Effect.gen(function*() {
@@ -699,7 +700,7 @@ export class ChangeState extends Context.Service<ChangeState, {
                   chunks: stacked.flatMap((below) => below.chunks),
                   base: position.base,
                   head: position.head,
-                  parents: openBelow === undefined || openBelow.commit === last.on ? [last.commit] : [last.commit, openBelow.commit],
+                  parents: under === last.on ? [last.commit] : [last.commit, under],
                   message
                 })
                 const landed = yield* keepingWhatLanded(fresh, [last, ...(openBelow === undefined ? [] : [openBelow])], message)
@@ -711,14 +712,14 @@ export class ChangeState extends Context.Service<ChangeState, {
               pr: shipped.id,
               commit,
               onto: last.onto,
-              on: openBelow?.commit ?? last.on,
+              on: under,
               built,
               hashes: hashesOf(stack, pr.chunks)
             }, yield* now)
             yield* afterPrAction(number)
           }, onePrActionAtATime.withPermit),
           retargetPr: Effect.fn("ChangeState.retargetPr")(function*(number, write) {
-            const { pr, shipped, last, directlyBelow, done } = yield* onPr(number, write)
+            const { current, pr, shipped, last, directlyBelow, openBelow, done } = yield* onPr(number, write)
             if (done || pr.next._tag !== "Retarget") return
             const { onto } = pr.next
             const tip = yield* git.fetch(onto).pipe(prFailure("retarget"))
@@ -730,7 +731,15 @@ export class ChangeState extends Context.Service<ChangeState, {
             }).pipe(Effect.provideService(Git, git), prFailure("retarget"))
             yield* stackTool.retarget({ number, branch: pr.head, commit, lease: last.commit, onto })
             yield* store.pushed(
-              { id: write.id, pr: shipped.id, commit, onto, on: tip, built: last.built, hashes: last.hashes },
+              {
+                id: write.id,
+                pr: shipped.id,
+                commit,
+                onto,
+                on: openBelow?.commit ?? current.current.position.base,
+                built: last.built,
+                hashes: last.hashes
+              },
               yield* now
             )
             yield* afterPrAction(number)

@@ -119,6 +119,7 @@ export const prViews = (input: {
   readonly pushes: ReadonlyArray<Pushed>
   readonly chunks: ReadonlyArray<Hashed>
   readonly head: CommitSha
+  readonly base: CommitSha
   readonly baseRef: string
   readonly github: ReadonlyMap<PrNumber, Fetched>
 }): ReadonlyArray<PrView> => {
@@ -128,7 +129,8 @@ export const prViews = (input: {
     if (last === undefined) continue
     const fetched = input.github.get(shipped.number)
     const status = fetched?.pr == null ? null : prStatus(fetched.pr)
-    const isBehind = behind(shipped.cover, last, input.chunks, input.head)
+    const onBase = views.every(isMerged)
+    const isBehind = behind(shipped.cover, last, input.chunks, input.head) || (onBase && last.on !== input.base)
     const onto = ontoBelow(views, trunkOf(input.baseRef))
     const lowerBehind = views.some((view) => view.behind && !isFinished(view))
     const next: NextStep = isFinished({ status })

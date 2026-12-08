@@ -215,6 +215,7 @@ const nextSteps = (input: {
   readonly pushes: ReadonlyArray<Pushed>
   readonly chunks?: typeof current
   readonly head?: CommitSha
+  readonly base?: CommitSha
   readonly github?: ReadonlyMap<PrNumber, Fetched>
 }) =>
   prViews({
@@ -222,6 +223,7 @@ const nextSteps = (input: {
     pushes: input.pushes,
     chunks: input.chunks ?? current,
     head: input.head ?? head,
+    base: input.base ?? sha("base"),
     baseRef: "origin/main",
     github: input.github ?? new Map()
   }).map((pr) => pr.next)
@@ -246,6 +248,16 @@ describe("prViews: what each PR needs next (S-21, S-22)", () => {
       pushes: [...upToDate, pushed(1, "main", { a: "a2" }, "c1b")],
       chunks: [{ ...current[0]!, hash: hash("a2") }, { ...current[1]!, hash: hash("b2") }, current[2]!]
     }, [none, push]],
+    ["the branch was rebased onto a newer base: #1290 pushes onto it first", {
+      shipped: two,
+      pushes: upToDate,
+      base: sha("newer")
+    }, [push, none]],
+    ["#1290 already sits on the newer base", {
+      shipped: two,
+      pushes: [...upToDate, { ...pushed(1, "main", { a: "a1" }, "c1b"), on: sha("newer") }],
+      base: sha("newer")
+    }, [none, none]],
     ["#1290 merged: retarget #1291 onto main", {
       shipped: two,
       pushes: upToDate,
@@ -279,6 +291,7 @@ describe("prViews: what each PR needs next (S-21, S-22)", () => {
       pushes: [pushed(1, "main", {}, "head")],
       chunks: current,
       head,
+      base: sha("base"),
       baseRef: "main",
       github: new Map([[number(1290), { pr: null, unreachable: "gh: could not resolve host" }]])
     })
