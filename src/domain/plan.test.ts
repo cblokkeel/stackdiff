@@ -194,6 +194,11 @@ describe("checkPlan (R01, R02, R14, S-35)", () => {
     assert.deepStrictEqual(checkPlan(plan, atPlan), [])
   })
 
+  it("accepts a chunk that names one file twice over the same lines", () => {
+    const twice = withChunks((chunks) => [{ ...batchChunk, owns: [...batchChunk.owns, { path: writer, new: ["1"] }] }, chunks[1]])
+    assert.deepStrictEqual(checkPlan(twice, atPlan), [])
+  })
+
   for (const { name, plan, tag, problems } of cases) {
     it(`refuses ${name}`, () => {
       assert.deepStrictEqual(checkPlan(plan, atPlan).filter((problem) => problem._tag === tag), problems)

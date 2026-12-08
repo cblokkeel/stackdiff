@@ -150,8 +150,9 @@ const ownersAtPlanHead = (plan: Plan) => {
       byPath.set(ownership.path, [...(byPath.get(ownership.path) ?? []), { chunk: chunk.id, ownership }])
     }
   }
-  return (path: FilePath, side: Side, line: number | null): ReadonlyArray<ChunkId> =>
-    (byPath.get(path) ?? []).filter((entry) => covers(entry.ownership, side, line)).map((entry) => entry.chunk)
+  return (path: FilePath, side: Side, line: number | null): ReadonlyArray<ChunkId> => [
+    ...new Set((byPath.get(path) ?? []).filter((entry) => covers(entry.ownership, side, line)).map((entry) => entry.chunk))
+  ]
 }
 
 const toSpans = (numbers: ReadonlyArray<number>): ReadonlyArray<Span> =>
