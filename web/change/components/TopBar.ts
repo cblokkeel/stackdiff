@@ -6,6 +6,7 @@ import { ChunkId } from "../../../src/domain/ids"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
+import { DiffSettingsMenu } from "./DiffSettingsMenu"
 import "./TopBar.css"
 
 const shortSha = (sha: string) => sha.slice(0, 7)
@@ -49,6 +50,7 @@ export const TopBarNoDeps = Html.component({
       h.span.class("top-space"),
       h.queries.change.waiting &&
         h.span.class("top-status").attr("role", "status").children("Reconnecting…"),
+      DiffSettingsMenu(h, { key: "diff-settings" }),
       AsyncResult.isSuccess(h.queries.change) && h.queries.change.value.chunks.length > 0 && [
         h.span.class("top-divider"),
         Progress(h, h.queries.change.value, h.props.current)

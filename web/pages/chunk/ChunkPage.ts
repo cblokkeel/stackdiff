@@ -3,7 +3,7 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Head, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { ChunkId } from "../../../src/domain/ids"
-import { Mark, nextToReview } from "../../../src/domain/review"
+import { type ChunkReview, Mark, nextToReview } from "../../../src/domain/review"
 import { type ChangeView, type ChunkSummary, neighbour } from "../../../src/domain/view"
 import { ChunkDiff } from "../../change/components/ChunkDiff"
 import { LiveChange } from "../../change/queries/LiveChange"
@@ -11,11 +11,16 @@ import { ApiClient } from "../../change/services/ApiClient"
 import { EmptyState, NoChanges } from "../../components/EmptyState"
 import { Button, ButtonLink } from "../../kit/Button"
 import { twoDigits } from "../../kit/ChunkRow"
+import { SegmentedControl } from "../../kit/SegmentedControl"
 import { AppNavigation, AppRoute } from "../../routes"
 import "./ChunkPage.css"
 
+const Showing = Schema.Literals(["interdiff", "full"])
+type Showing = typeof Showing.Type
+
 export const ChunkPageMessage = UiSchema.TaggedEnum({
   PressedMark: {},
+  ChoseShowing: { showing: Showing },
   SucceededMark: {},
   SucceededUnmark: {},
   FailedReviewWrite: {}
@@ -80,6 +85,40 @@ const Missing = <M>(h: Html.H<M>, view: ChangeView) => {
 
 const chunkOf = (view: ChangeView, id: ChunkId) => view.chunks.find((chunk) => chunk.id === id)
 
+const shortSha = (sha: string) => sha.slice(0, 7)
+
+const ChangedBanner = <M>(
+  h: Html.H<M>,
+  review: Extract<ChunkReview, { _tag: "Changed" }>,
+  showing: Showing,
+  choose: (showing: Showing) => M
+) =>
+  h.div.class("chunk-changed").attr("role", "status").children(
+    h.span.class("chunk-changed-icon").attr("aria-hidden", "true"),
+    h.p.class("chunk-changed-text").children(
+      h.strong("Changed since your review."),
+      " ",
+      review.interdiff === null
+        ? ["The commit you reviewed, ", h.code(shortSha(review.since)), ", is gone, so this is the full chunk."]
+        : showing === "interdiff"
+        ? ["Showing what changed since ", h.code(shortSha(review.since)), ", the commit you reviewed."]
+        : "Showing the full chunk."
+    ),
+    review.interdiff !== null &&
+      SegmentedControl(h, {
+        label: "Show",
+        segments: [
+          { label: "Interdiff", active: showing === "interdiff", onClick: choose("interdiff") },
+          { label: "Full chunk", active: showing === "full", onClick: choose("full") }
+        ]
+      })
+  )
+
+const sinceFor = (chunk: ChunkSummary, showing: Showing) =>
+  chunk.review._tag === "Changed" && chunk.review.interdiff !== null && showing === "interdiff"
+    ? chunk.review.since
+    : null
+
 const nextLabel = (next: ChunkSummary) => `${next.review._tag === "Changed" ? "Next changed" : "Next"}: ${next.title}`
 
 const Actions = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary, onMark: M) => {
@@ -105,11 +144,11 @@ const Actions = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary, onMark:
 export const ChunkPageNoDeps = Html.component({
   name: "ChunkPage",
   props: Schema.Struct({ id: ChunkId }),
-  model: Schema.Struct({ failed: Schema.Boolean }),
+  model: Schema.Struct({ failed: Schema.Boolean, showing: Showing }),
   message: ChunkPageMessage,
   queries: { change: { query: LiveChange, args: () => ({}) } }
 }).make({
-  init: () => ({ failed: false }),
+  init: () => ({ failed: false, showing: "interdiff" as const }),
   update: {
     PressedMark: ($) => {
       const view = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value : undefined
@@ -126,6 +165,7 @@ export const ChunkPageNoDeps = Html.component({
       if (next === undefined) return $.model
       return $.run(AppNavigation.Chunk.push({ params: { id: next } }).pipe(Command.asNoop))
     },
+    ChoseShowing: ($, { showing }) => $.evolve({ showing }),
     SucceededUnmark: ($) => $.model,
     FailedReviewWrite: ($) => $.evolve({ failed: true })
   },
@@ -146,7 +186,12 @@ export const ChunkPageNoDeps = Html.component({
         if (chunk === undefined) return Missing(h, view)
         return h.article.class("chunk").children(
           ChunkHeading(h, chunk, view.chunks.length),
-          ChunkDiff(h, { key: chunk.hash, props: { hash: chunk.hash } }),
+          chunk.review._tag === "Changed" &&
+            ChangedBanner(h, chunk.review, model.showing, (showing) => ChunkPageMessage.ChoseShowing({ showing })),
+          ChunkDiff(h, {
+            key: chunk.hash,
+            props: { hash: chunk.hash, since: sinceFor(chunk, model.showing), ...view.settings }
+          }),
           Actions(h, view, chunk, ChunkPageMessage.PressedMark()),
           model.failed &&
             h.p.class("chunk-error").attr("role", "alert").children("Couldn't save your review. Press M to try again.")

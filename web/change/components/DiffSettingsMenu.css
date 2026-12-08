@@ -1,0 +1,28 @@
+.dsm-popup {
+  width: 320px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+}
+.dsm-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--color-line);
+}
+.dsm-title {
+  font: var(--text-xs) / 1.5 var(--font-mono);
+  font-weight: 400;
+  color: var(--color-ink-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.dsm-scope {
+  font: var(--text-xs) / 1.5 var(--font-mono);
+  color: var(--color-ink-faint);
+}
+.dsm-error {
+  padding: 0 14px 12px;
+  font-size: var(--text-sm);
+  color: var(--color-del);
+}

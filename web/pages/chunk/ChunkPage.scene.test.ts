@@ -106,6 +106,32 @@ describe("ChunkPage", () => {
         .toHaveAttribute("href", AppRoute.Chunk.href({ params: { id: changed.id } }))
     }))
 
+  it.effect("opens a chunk changed since your review on its interdiff, and switches to the full chunk", () =>
+    Effect.gen(function*() {
+      const changed = chunk(1, "src/a.ts", {
+        _tag: "Changed",
+        since: CommitSha.make("3e1a9f0aaaa"),
+        interdiff: { adds: 1, dels: 1 }
+      })
+      const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: changed.id })
+      s.loaded("change", viewOf(changed))
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Changed since your review. Showing what changed since 3e1a9f0, the commit you reviewed.InterdiffFull chunk")
+        .expect(HtmlLocator.role("button", { name: "Interdiff" })).toHaveAttribute("aria-pressed", "true")
+        .click(HtmlLocator.role("button", { name: "Full chunk" }))
+        .expect(HtmlLocator.role("button", { name: "Full chunk" })).toHaveAttribute("aria-pressed", "true")
+    }))
+
+  it.effect("shows the full chunk when the reviewed commit is gone", () =>
+    Effect.gen(function*() {
+      const changed = chunk(1, "src/a.ts", { _tag: "Changed", since: CommitSha.make("deadbeef00"), interdiff: null })
+      const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: changed.id })
+      s.loaded("change", viewOf(changed))
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Changed since your review. The commit you reviewed, deadbee, is gone, so this is the full chunk.")
+        .expect(HtmlLocator.role("button", { name: "Interdiff" })).toHaveCount(0)
+    }))
+
   it.effect("links to the first chunk when the chunk is gone", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkPageNoDeps, { id: ChunkId.make("file:src/deleted.ts") })
