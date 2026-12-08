@@ -5,6 +5,7 @@ import { ChunkId, ContentHash } from "./ids"
 
 export const Chunk = Schema.Struct({
   id: ChunkId,
+  hash: ContentHash,
   title: Schema.String,
   files: Schema.Array(FileDiff)
 })
@@ -22,6 +23,7 @@ export const perFileStack = (diff: Diff): Stack => ({
   source: "perFile",
   chunks: diff.files.toSorted(byPath).map((file) => ({
     id: ChunkId.make(`file:${file.path}`),
+    hash: chunkHash([file]),
     title: file.path,
     files: [file]
   }))
@@ -34,5 +36,5 @@ const contentOf = (file: FileDiff) => ({
   hunks: file.hunks.map((hunk) => hunk.lines.map((line) => [line.kind, line.text]))
 })
 
-export const chunkHash = (chunk: Chunk): ContentHash =>
-  ContentHash.make(hashText(JSON.stringify(chunk.files.map(contentOf))))
+export const chunkHash = (files: ReadonlyArray<FileDiff>): ContentHash =>
+  ContentHash.make(hashText(JSON.stringify(files.map(contentOf))))

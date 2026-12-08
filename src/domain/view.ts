@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { type FileDiff, lineCounts } from "./diff"
 import { ChunkId, CommitSha, ContentHash, FilePath } from "./ids"
-import { type Chunk, chunkHash, type Stack } from "./stack"
+import type { Chunk, Stack } from "./stack"
 
 const Counts = { adds: Schema.Int, dels: Schema.Int }
 
@@ -39,7 +39,7 @@ const fileSummary = (file: FileDiff): FileSummary => {
 
 const chunkSummary = (chunk: Chunk, index: number): ChunkSummary => ({
   id: chunk.id,
-  hash: chunkHash(chunk),
+  hash: chunk.hash,
   num: index + 1,
   title: chunk.title,
   files: chunk.files.map(fileSummary),

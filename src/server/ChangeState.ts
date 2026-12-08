@@ -2,7 +2,7 @@ import { Context, Effect, Layer, Stream, SubscriptionRef } from "effect"
 import { ChunkNotFound } from "../api/Api"
 import type { FileDiff } from "../domain/diff"
 import type { ContentHash } from "../domain/ids"
-import { chunkHash, type Stack } from "../domain/stack"
+import type { Stack } from "../domain/stack"
 import type { ChangeView } from "../domain/view"
 
 interface Snapshot {
@@ -19,7 +19,7 @@ interface State {
 }
 
 const filesByHash = (stack: Stack): FilesByHash =>
-  new Map(stack.chunks.map((chunk) => [chunkHash(chunk), chunk.files]))
+  new Map(stack.chunks.map((chunk) => [chunk.hash, chunk.files]))
 
 export class ChangeState extends Context.Service<ChangeState, {
   readonly views: Stream.Stream<ChangeView>
