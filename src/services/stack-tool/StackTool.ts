@@ -48,7 +48,7 @@ const GhPr = Schema.Struct({
 
 const GhPrJson = Schema.fromJsonString(GhPr)
 
-const OpenedPrJson = Schema.fromJsonString(Schema.Struct({ number: PrNumber, url: Schema.String }))
+const OpenPrsJson = Schema.fromJsonString(Schema.Array(Schema.Struct({ number: PrNumber, url: Schema.String })))
 
 const decisions: Record<string, GitHubPr["decision"]> = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested" }
 
@@ -129,8 +129,20 @@ export class StackTool extends Context.Service<StackTool, {
           : Effect.succeed({ number: PrNumber.make(Number(match[1])), url: url.trim().split("\n").at(-1) ?? url })
       }
 
+      const openPrOf = (branch: string) =>
+        run("open")("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "number,url"]).pipe(
+          Effect.flatMap((out) =>
+            Schema.decodeEffect(OpenPrsJson)(out).pipe(
+              Effect.mapError(() => new PrActionFailed({ action: "open", reason: `gh pr list printed ${out.trim()}` }))
+            )
+          ),
+          Effect.map((prs) => prs[0])
+        )
+
       const createWithGh = Effect.fnUntraced(function*(pr: NewPr) {
         yield* git.push({ branch: pr.branch, commit: pr.commit, lease: null }).pipe(gitFailed("open"))
+        const opened = yield* openPrOf(pr.branch)
+        if (opened !== undefined) return opened
         const out = yield* run("open")("gh", [
           "pr",
           "create",
@@ -151,11 +163,20 @@ export class StackTool extends Context.Service<StackTool, {
         yield* git.setBranch({ branch: pr.branch, commit: pr.commit, lease: null }).pipe(gitFailed("open"))
         yield* run("open")("gt", ["track", pr.branch, "--parent", pr.onto, "--no-interactive"])
         yield* run("open")("gt", ["submit", "--branch", pr.branch, ...graphite, "--draft"])
-        const out = yield* run("open")("gh", ["pr", "view", pr.branch, "--json", "number,url"])
-        return yield* Schema.decodeEffect(OpenedPrJson)(out).pipe(
-          Effect.mapError(() => new PrActionFailed({ action: "open", reason: `gh pr view printed ${out.trim()}` }))
-        )
+        const opened = yield* openPrOf(pr.branch)
+        if (opened === undefined) {
+          return yield* new PrActionFailed({ action: "open", reason: `gt submit opened no PR for ${pr.branch}` })
+        }
+        yield* run("open")("gh", ["pr", "edit", String(opened.number), "--title", pr.title, "--body", pr.body])
+        return opened
       })
+
+      const linkStack = (pr: NewPr, opened: OpenedPr) =>
+        pr.below.length === 0
+          ? Effect.void
+          : run("open")("gh", ["stack", "link", "--base", pr.trunk, ...[...pr.below, opened.number].map(String)]).pipe(
+            Effect.catch((failure) => Effect.logWarning("stackdiff could not link the PRs as a stack", failure.reason))
+          )
 
       const pushWithGit = (action: Action) => (push: PushTo) => git.push(push).pipe(gitFailed(action))
 
@@ -173,7 +194,7 @@ export class StackTool extends Context.Service<StackTool, {
               return yield* createWithGh(pr)
             case "gh-stack": {
               const opened = yield* createWithGh(pr)
-              yield* run("open")("gh", ["stack", "link", "--base", pr.trunk, ...[...pr.below, opened.number].map(String)])
+              yield* linkStack(pr, opened)
               return opened
             }
             case "graphite":

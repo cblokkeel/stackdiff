@@ -140,7 +140,8 @@ export class Git extends Context.Service<Git, {
         const sha = (args: ReadonlyArray<string>, options: GitOptions = {}) =>
           run(args, options).pipe(Effect.map((out) => CommitSha.make(out.trim())))
 
-        const lease = (move: BranchMove) => `--force-with-lease=refs/heads/${move.branch}:${move.lease ?? ""}`
+        const lease = (move: BranchMove) =>
+          move.lease === null ? [] : [`--force-with-lease=refs/heads/${move.branch}:${move.lease}`]
 
         const writeTree = Effect.fnUntraced(function*(base: CommitSha, changes: ReadonlyArray<TreeChange>) {
           const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "stackdiff-index-" })
@@ -214,10 +215,13 @@ export class Git extends Context.Service<Git, {
           readFile: (commit, path) => run(["cat-file", "blob", `${commit}:${path}`]),
           writeBlob: (text) => line(["hash-object", "-w", "--stdin"], { input: text }),
           writeTree,
-          commitTree: (commit) =>
-            sha(["commit-tree", commit.tree, ...commit.parents.flatMap((parent) => ["-p", parent]), "-F", "-"], {
-              input: commit.message
-            }),
+          commitTree: Effect.fnUntraced(function*(commit) {
+            const newestParent = yield* line(["log", "-1", "--format=%cd", "--date=raw", ...commit.parents])
+            return yield* sha(["commit-tree", commit.tree, ...commit.parents.flatMap((parent) => ["-p", parent]), "-F", "-"], {
+              input: commit.message,
+              env: { GIT_AUTHOR_DATE: newestParent, GIT_COMMITTER_DATE: newestParent }
+            })
+          }),
           mergeTree: Effect.fnUntraced(function*(merge) {
             const args = ["merge-tree", "--write-tree", "--name-only", "--merge-base", merge.base, merge.ours, merge.theirs]
             const { stdout, stderr, exitCode } = yield* spawnGit(args)
@@ -236,7 +240,7 @@ export class Git extends Context.Service<Git, {
               Effect.andThen(sha(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]))
             ),
           push: (move) =>
-            run(["push", "--quiet", lease(move), "origin", `${move.commit}:refs/heads/${move.branch}`]).pipe(Effect.asVoid),
+            run(["push", "--quiet", ...lease(move), "origin", `${move.commit}:refs/heads/${move.branch}`]).pipe(Effect.asVoid),
           setBranch: Effect.fnUntraced(function*(move) {
             const ref = `refs/heads/${move.branch}`
             const tip = yield* run(["rev-parse", "--verify", "--quiet", ref]).pipe(

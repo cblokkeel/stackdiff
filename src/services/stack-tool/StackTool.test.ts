@@ -19,16 +19,20 @@ case "$1 $2" in
   "pr create")
     next=$(( $(cat "$FAKE_DIR/next" 2>/dev/null || echo 1290) ))
     echo $(( next + 1 )) > "$FAKE_DIR/next"
+    echo "{\\"number\\":$next,\\"url\\":\\"https://github.invalid/acme/frames/pull/$next\\"}" > "$FAKE_DIR/head-$5"
     echo "https://github.invalid/acme/frames/pull/$next" ;;
-  "pr view")
-    if [ "$5" = "number,url" ]; then echo "{\\"number\\":1290,\\"url\\":\\"https://github.invalid/acme/frames/pull/1290\\"}"
-    else cat "$FAKE_DIR/pr-$3.json"; fi ;;
+  "pr list")
+    if [ -f "$FAKE_DIR/head-$4" ]; then echo "[$(cat "$FAKE_DIR/head-$4")]"; else echo "[]"; fi ;;
+  "pr view") cat "$FAKE_DIR/pr-$3.json" ;;
   "extension list") cat "$FAKE_DIR/extensions" 2>/dev/null ;;
 esac
 `
 
 const fakeGt = `#!/bin/bash
 printf '%s\\0' gt "$@" >> "$FAKE_DIR/calls"; printf '\\n' >> "$FAKE_DIR/calls"
+if [ "$1" = "submit" ]; then
+  echo "{\\"number\\":1290,\\"url\\":\\"https://github.invalid/acme/frames/pull/1290\\"}" > "$FAKE_DIR/head-$3"
+fi
 `
 
 let root = ""
@@ -231,19 +235,38 @@ describe("StackTool with git + gh", () => {
       assert.deepStrictEqual(
         [yield* tool.tool, opened, onOrigin("feature-1"), calls()],
         ["git", { number: PrNumber.make(1290), url: "https://github.invalid/acme/frames/pull/1290" }, headCommit(), [
+          ["gh", "pr", "list", "--head", "feature-1", "--state", "open", "--json", "number,url"],
           ["gh", "pr", "create", "--draft", "--head", "feature-1", "--base", "main", "--title", "Queue frames", "--body", pr.body]
         ]]
       )
       deleteOnOrigin("feature-1")
     }).pipe(Effect.provide(services())), 30_000)
 
-  it.effect("refuses to open over a branch that already exists on origin, and gh never runs", () =>
+  it.effect("refuses to open over a branch on origin that holds other commits, and gh never runs", () =>
     Effect.gen(function*() {
       reset()
-      git("push", "--quiet", "origin", "main:refs/heads/feature-1")
+      const other = git("commit-tree", "HEAD^{tree}", "-p", "main", "-m", "someone else's")
+      git("push", "--quiet", "origin", `${other}:refs/heads/feature-1`)
       const failure = yield* Effect.flip((yield* StackTool).open({ ...pr, commit: headCommit() }))
 
-      assert.deepStrictEqual([failure.action, failure.reason.includes("stale info"), calls()], ["open", true, []])
+      assert.deepStrictEqual([failure.action, failure.reason.includes("rejected"), calls()], ["open", true, []])
+      deleteOnOrigin("feature-1")
+    }).pipe(Effect.provide(services())), 30_000)
+
+  it.effect("a retried open finishes a PR that failed halfway, and never opens it twice", () =>
+    Effect.gen(function*() {
+      reset()
+      const tool = yield* StackTool
+      writeFileSync(join(fake, "gh-fails"), "error connecting to api.github.com\n")
+      const halfway = yield* Effect.flip(tool.open({ ...pr, commit: headCommit() }))
+      rmSync(join(fake, "gh-fails"))
+      const finished = yield* tool.open({ ...pr, commit: headCommit() })
+      const again = yield* tool.open({ ...pr, commit: headCommit() })
+
+      assert.deepStrictEqual(
+        [halfway.reason, onOrigin("feature-1"), finished, again, calls().filter((call) => call[2] === "create").length],
+        ["error connecting to api.github.com", headCommit(), again, finished, 1]
+      )
       deleteOnOrigin("feature-1")
     }).pipe(Effect.provide(services())), 30_000)
 
@@ -291,19 +314,22 @@ describe("StackTool with git + gh", () => {
 })
 
 describe("StackTool with gh stack", () => {
-  it.effect("is picked when the extension is installed and the repo has gh-stack metadata; links the PRs as a stack", () =>
+  it.effect("is picked when the extension is installed and the repo has gh-stack metadata; links a PR to the ones below it", () =>
     Effect.gen(function*() {
       reset()
       writeFileSync(join(repo, ".git", "gh-stack"), "{}")
       writeFileSync(join(fake, "extensions"), "gh stack\tgithub/gh-stack\tv1.0.0\n")
       const tool = yield* StackTool
       const picked = yield* tool.tool
-      yield* tool.open({ ...pr, branch: "feature-2", onto: "feature-1", below: [PrNumber.make(1289)], commit: headCommit() })
+      yield* tool.open({ ...pr, commit: baseCommit() })
+      yield* tool.open({ ...pr, branch: "feature-2", onto: "feature-1", below: [PrNumber.make(1290)], commit: headCommit() })
 
-      assert.deepStrictEqual([picked, calls().slice(-2)], ["gh-stack", [
+      assert.deepStrictEqual([picked, calls().filter((call) => call[2] !== "list")], ["gh-stack", [
+        ["gh", "pr", "create", "--draft", "--head", "feature-1", "--base", "main", "--title", "Queue frames", "--body", pr.body],
         ["gh", "pr", "create", "--draft", "--head", "feature-2", "--base", "feature-1", "--title", "Queue frames", "--body", pr.body],
-        ["gh", "stack", "link", "--base", "main", "1289", "1290"]
+        ["gh", "stack", "link", "--base", "main", "1290", "1291"]
       ]])
+      deleteOnOrigin("feature-1")
       deleteOnOrigin("feature-2")
     }).pipe(Effect.provide(services())), 30_000)
 })
@@ -325,7 +351,8 @@ describe("StackTool with Graphite", () => {
         [
           ["gt", "track", "feature-g", "--parent", "main", "--no-interactive"],
           ["gt", "submit", "--branch", "feature-g", "--no-interactive", "--no-edit", "--no-ai", "--draft"],
-          ["gh", "pr", "view", "feature-g", "--json", "number,url"],
+          ["gh", "pr", "list", "--head", "feature-g", "--state", "open", "--json", "number,url"],
+          ["gh", "pr", "edit", "1290", "--title", "Queue frames", "--body", pr.body],
           ["gt", "submit", "--branch", "feature-g", "--no-interactive", "--no-edit", "--no-ai", "--update-only"]
         ]
       ])

@@ -265,6 +265,7 @@ export class ChangeState extends Context.Service<ChangeState, {
         })
         const oneAtATime = yield* Semaphore.make(1)
         const oneOpenAtATime = yield* Semaphore.make(1)
+        const onePrActionAtATime = yield* Semaphore.make(1)
 
         const showPresence = (session: SessionId) =>
           Effect.gen(function*() {
@@ -684,7 +685,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             }, yield* now)
             yield* afterPrAction(opened.number)
             return opened
-          }),
+          }, onePrActionAtATime.withPermit),
           pushPr: Effect.fn("ChangeState.pushPr")(function*(number, write) {
             const { current, pr, shipped, stacked, last, openBelow, done } = yield* onPr(number, write)
             if (done || pr.next._tag !== "Push") return
@@ -715,7 +716,7 @@ export class ChangeState extends Context.Service<ChangeState, {
               hashes: hashesOf(stack, pr.chunks)
             }, yield* now)
             yield* afterPrAction(number)
-          }),
+          }, onePrActionAtATime.withPermit),
           retargetPr: Effect.fn("ChangeState.retargetPr")(function*(number, write) {
             const { pr, shipped, last, directlyBelow, done } = yield* onPr(number, write)
             if (done || pr.next._tag !== "Retarget") return
@@ -733,7 +734,7 @@ export class ChangeState extends Context.Service<ChangeState, {
               yield* now
             )
             yield* afterPrAction(number)
-          }),
+          }, onePrActionAtATime.withPermit),
           refreshPrs,
           stackTool: Effect.all({ setting: store.stackTool, tool: stackTool.tool }),
           setStackTool: (setting) =>
