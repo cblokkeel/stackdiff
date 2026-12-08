@@ -33,10 +33,11 @@ That is all: end your turn and let the user read.
 
 ## What does not exist yet
 
-Comments, review sessions and AI chunking are not built. There is no
+Review sessions and chunk plans are not built. There is no
 `stackdiff open --plan`, `wait`, `reply`, `resolve`, `hunks` or `chat`. Do not
 run them, do not write a chunk plan, and do not wait for a review. The user
-gives feedback in the chat as usual.
+can leave comments in stackdiff, but they stay on the user's machine and no
+command hands them to you yet: the user gives feedback in the chat as usual.
 
 ## Other commands
 

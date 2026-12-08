@@ -14,11 +14,18 @@ progress and where to land are derived. M marks and unmarks (R04, S-08), progres
 bar, "changed since your review" with an interdiff from `git diff <reviewed head> <head> -- <files>`
 (S-26), and the diff settings popover with Unified/Split and hide whitespace from `git diff -w` (S-12).
 
+**3. Comments, Send, Approve** — select lines to comment (S-11); the comment is stored with the commit
+and the text of its lines, and `relocate` follows the range through `git diff <commit> <head>` hunks, so
+it moves with its lines and turns Outdated, for good, once one of them changes or goes (R05, §14 deleted
+lines anchor on the old side). Replies, Resolve and Unresolve (S-25, R15). The rail marks chunks with open
+comments and the review lands there (S-24). Send comments `S` and Approve `A` record facts; the review
+state (Unreviewed, Reviewed with comments, Approved · N open comments) is derived per head (S-13–S-18).
+Every write carries the change it was made against and gets 409 when the branch or base moved.
+
 ## Next
 
 | # | Feature | Spec | Scope |
 |---|---|---|---|
-| 3 | Comments, Send, Approve | R05, R06, S-11, S-13–S-19, S-24–S-25 | comment on a line range; anchored to code, Outdated when lines go; replies and resolve; Send comments (S); Approve (A) pinned to the head you saw |
 | 4 | Agent sessions + chunk plans + Overview | R01–R03, R11, R13–R15, S-34–S-42, sections 11 and 12 | `open --plan`, `wait`, `reply`, `status`, `close`; the agent chunks its own change in `plan.json` and stackdiff only checks it (R01–R02) and refuses a bad plan; new commits keep hunks in their chunks by content match, new hunks land in a "new changes" chunk or an updated plan; the Overview (wiring nodes, handoffs) comes from the plan as typed data, drawn with `pele` |
 | 5 | Chat per chunk | S-10 | open question, see below |
 | 6 | PR management | section 08, S-20–S-23, section 13 | Open PR dialog (ship some chunks, dependencies ticked), stacked PRs, PR status read from GitHub; code only, never review data (R12) |
@@ -51,6 +58,12 @@ A setting overrides the detection. The backend is the service's secret: the dial
 - Server restarts in dev when the code changed, not only the version.
 - Clean up old daemon log files in `.git/stackdiff/servers/`.
 - Interdiff once a file is split across chunks (feature 4): `git diff` by path covers the whole file.
+- Approve and Send are pinned to a head sha: a rebase that keeps the content returns the change to
+  Unreviewed (chunks keep Reviewed). Compare chunk hashes instead if that bothers.
+- An Outdated comment whose chunk left the stack shows nowhere until the Overview exists (feature 4).
+- S-19 (verdict disabled once the PR is merged or closed) waits for PR status (feature 6).
+- Comments can't be edited or deleted yet.
+- pierre tints the thread row with the line selection while the comment box is open.
 - S-07's "if nothing changed, land on the chunk you left": stackdiff does not record the last chunk yet,
   so it lands on the first chunk.
 

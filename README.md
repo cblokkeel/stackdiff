@@ -27,6 +27,10 @@ prints its URL and opens it in your browser.
 | --- | --- |
 | `j` / `k` | Next / previous chunk |
 | `m` | Mark the chunk reviewed and go to the next one left to review; press again to unmark |
+| `s` | Send your open comments (with an optional summary) |
+| `a` | Approve the change |
+| `Esc` | Close the comment box or a dialog |
+| `⌘↵` | Save a comment or reply, confirm a dialog |
 
 Reviewed is pinned to the chunk's content: a rebase that keeps the content keeps
 it reviewed, and a commit that changes it shows "+1 −1 since review" in the rail
@@ -35,9 +39,26 @@ reviewed), with a toggle to the full chunk. The top bar counts reviewed chunks,
 and opening the review lands on the first chunk left to review. The Diff menu in
 the top bar sets Unified / Split and Hide whitespace for every chunk.
 
-Review marks and the diff settings live in `.git/stackdiff/review.db` (SQLite),
-so they survive restarts and stay on your machine. Two windows on one review
-stay in sync.
+Select lines in a diff (click a line number, shift-click another) to comment on
+them. A comment is saved at once and shows under its last line, with replies,
+Resolve and Unresolve. It follows its lines through later commits; when one of
+its lines changes or goes, it turns Outdated, collapses and stays in the chunk
+it was written in. The rail marks chunks with open comments, and opening the
+review lands on the first of them.
+
+The top bar shows the review state. Send comments (`s`) marks every open
+comment not yet sent and turns the state to "Reviewed with comments" until the
+next commit. With no agent session nothing leaves your machine. Approve (`a`)
+pins your approval to the head you saw ("Approved a1c9e2f · 2 open comments").
+It asks first when chunks are unreviewed, or when chunks changed since you
+opened the review; "Approve anyway" then approves the commit you opened.
+
+Review marks, comments, sends, approvals and the diff settings live in
+`.git/stackdiff/review.db` (SQLite) as facts, so they survive restarts and stay
+on your machine. Nothing is ever posted to GitHub. Two windows on one review
+stay in sync. Every write carries the branch and base it was made against, so a
+write made just before you switch branches is refused rather than filed under
+the wrong change.
 
 - `--base <ref>` diffs against another branch or commit. The default is
   `origin/HEAD`, else `main`, else `master`.
@@ -74,16 +95,16 @@ The code uses [Effect](https://effect.website) 4 and runs on Bun.
 
 | Folder | What it holds |
 | --- | --- |
-| `src/domain/` | Pure code: Schema types (diff, chunk, stack, review, view) and pure functions. No IO. |
+| `src/domain/` | Pure code: Schema types (diff, chunk, stack, review, comments, view) and pure functions. No IO. |
 | `src/services/` | One service per outside system, each with a real and a test Layer: `git/`, `store/` (SQLite). |
 | `src/api/` | The one HttpApi contract the server, CLI and browser share. |
 | `src/server/` | Handlers, ChangeState (watches the branch and derives the view), the daemon, the static web app. |
 | `src/cli/` | The `stackdiff` command: parse, start the server if needed, call, print. |
 | `web/` | The Effect UI app: `main.ts` (entry), `App.ts`, `routes.ts`. |
-| `web/kit/` | Design-system pieces and CSS (tokens, Button, ChunkRow, FileHeader, Kbd, SettingRow, …). Imports no app code. |
+| `web/kit/` | Design-system pieces and CSS (tokens, Button, ChunkRow, CommentCard, Dialog, FileHeader, Kbd, Tag, ThreadFooter, …). Imports no app code. |
 | `web/pages/` | One file per route. |
 | `web/components/` | Components no slice owns. |
-| `web/change/` | The change slice: API client, live queries, rail, top bar, diff settings, chunk diff. |
+| `web/change/` | The change slice: API client, live queries, rail, top bar, diff settings, chunk diff, comment threads, send and approve. |
 | `scripts/` | `dev.ts` and `fixture.ts`. |
 
 Imports point one way:
@@ -98,7 +119,6 @@ Tests sit next to the file they test, as `*.test.ts`.
 
 ## What's next
 
-- Comments on lines and ranges
 - Agent sessions: the agent opens a review, waits, and answers comments
 - AI chunking into ordered, reviewable steps, plus an overview page
 - Chat with the agent from the review page
