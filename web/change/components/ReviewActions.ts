@@ -33,41 +33,49 @@ export const ReviewActionsMessage = UiSchema.TaggedEnum({
   ConfirmedApprove: { approved: CommitSha },
   PressedReviewChanges: {},
   ClosedDialog: {},
-  SucceededWrite: {},
+  MadeSendId: { id: SendId },
+  MadeApprovalId: { id: ApprovalId },
+  SucceededSend: {},
+  SucceededApprove: {},
   FailedWrite: { failure: WriteFailure }
 })
 type ReviewActionsMessage = typeof ReviewActionsMessage.Type
 
-const settle = settleWrite<ReviewActionsMessage>({
-  saved: ReviewActionsMessage.SucceededWrite(),
-  failed: (failure) => ReviewActionsMessage.FailedWrite({ failure })
-})
+const failed = (failure: WriteFailure) => ReviewActionsMessage.FailedWrite({ failure })
 
 export class SendComments extends Command.Service<SendComments>()("stackdiff/web/change/SendComments", {
-  args: { change: ChangeAt, summary: Summary },
+  args: { change: ChangeAt, id: SendId, summary: Summary },
   success: ReviewActionsMessage
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* ApiClient
-    return ({ change, summary }) => {
-      const id = SendId.make(crypto.randomUUID())
-      return api.change.send({ payload: { change, id, summary } }).pipe(settle)
-    }
+    return (payload) =>
+      api.change.send({ payload }).pipe(settleWrite<ReviewActionsMessage>({ saved: ReviewActionsMessage.SucceededSend(), failed }))
   }))
 }
 
 export class ApproveChange extends Command.Service<ApproveChange>()("stackdiff/web/change/ApproveChange", {
-  args: { change: ChangeAt, approved: CommitSha, summary: Summary },
+  args: { change: ChangeAt, id: ApprovalId, approved: CommitSha, summary: Summary },
   success: ReviewActionsMessage
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* ApiClient
-    return ({ change, approved, summary }) => {
-      const id = ApprovalId.make(crypto.randomUUID())
-      return api.change.approve({ payload: { change, id, approved, summary } }).pipe(settle)
-    }
+    return (payload) =>
+      api.change.approve({ payload }).pipe(settleWrite<ReviewActionsMessage>({ saved: ReviewActionsMessage.SucceededApprove(), failed }))
   }))
 }
+
+export const NewSendId = Command.make(
+  "NewSendId",
+  {},
+  () => Effect.sync(() => ReviewActionsMessage.MadeSendId({ id: SendId.make(crypto.randomUUID()) }))
+)
+
+export const NewApprovalId = Command.make(
+  "NewApprovalId",
+  {},
+  () => Effect.sync(() => ReviewActionsMessage.MadeApprovalId({ id: ApprovalId.make(crypto.randomUUID()) }))
+)
 
 const seenOf = (view: ChangeView): Seen => ({
   head: view.head,
@@ -177,6 +185,8 @@ export const ReviewActionsNoDeps = Html.component({
     seen: Schema.NullOr(Seen),
     open: Open,
     summary: Schema.String,
+    sendId: Schema.NullOr(SendId),
+    approvalId: Schema.NullOr(ApprovalId),
     failed: Schema.NullOr(WriteFailure)
   }),
   message: ReviewActionsMessage,
@@ -189,10 +199,19 @@ export const ReviewActionsNoDeps = Html.component({
     }
   }
 }).make({
-  init: () => ({ seen: null, open: "none" as const, summary: "", failed: null }),
+  init: ($) =>
+    $.set({ seen: null, open: "none", summary: "", sendId: null, approvalId: null, failed: null })
+      .run(NewSendId.make(), NewApprovalId.make()),
   update: ($, message) => {
     const view = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value : undefined
     const summary = summaryOf($.model.summary)
+    const approve = (approved: CommitSha, withSummary: string | null) => {
+      const id = $.model.approvalId
+      if (view === undefined || id === null) return $.model
+      return $.evolve({ failed: null }).run(
+        ApproveChange.make({ change: changeAt(view), id, approved, summary: withSummary })
+      )
+    }
     return ReviewActionsMessage.match(message, {
       SawChange: ({ seen }) => $.model.seen === null ? $.evolve({ seen }) : $.model,
       PressedSend: () =>
@@ -201,15 +220,15 @@ export const ReviewActionsNoDeps = Html.component({
         if (view === undefined || $.model.seen === null) return $.model
         const { changed, unreviewed } = approveCheck(view.chunks, $.model.seen.chunks)
         if (changed.length > 0 || unreviewed.length > 0) return $.evolve({ open: "approve", failed: null })
-        return $.evolve({ failed: null }).run(ApproveChange.make({ change: changeAt(view), approved: view.head, summary: null }))
+        return approve(view.head, null)
       },
       ChangedSummary: ({ text }) => $.evolve({ summary: text }),
-      ConfirmedSend: () =>
-        view === undefined ? $.model : $.evolve({ failed: null }).run(SendComments.make({ change: changeAt(view), summary })),
-      ConfirmedApprove: ({ approved }) =>
-        view === undefined
-          ? $.model
-          : $.evolve({ failed: null }).run(ApproveChange.make({ change: changeAt(view), approved, summary })),
+      ConfirmedSend: () => {
+        const id = $.model.sendId
+        if (view === undefined || id === null) return $.model
+        return $.evolve({ failed: null }).run(SendComments.make({ change: changeAt(view), id, summary }))
+      },
+      ConfirmedApprove: ({ approved }) => approve(approved, summary),
       PressedReviewChanges: () => {
         if (view === undefined || $.model.seen === null) return $.model
         const [first] = approveCheck(view.chunks, $.model.seen.chunks).changed
@@ -219,7 +238,10 @@ export const ReviewActionsNoDeps = Html.component({
           : reviewed.run(AppNavigation.Chunk.push({ params: { id: first.id } }).pipe(Command.asNoop))
       },
       ClosedDialog: () => $.evolve({ open: "none" }),
-      SucceededWrite: () => $.evolve({ open: "none", summary: "" }),
+      MadeSendId: ({ id }) => $.evolve({ sendId: id }),
+      MadeApprovalId: ({ id }) => $.evolve({ approvalId: id }),
+      SucceededSend: () => $.evolve({ open: "none", summary: "", sendId: null }).run(NewSendId.make()),
+      SucceededApprove: () => $.evolve({ open: "none", summary: "", approvalId: null }).run(NewApprovalId.make()),
       FailedWrite: ({ failure }) => $.evolve({ failed: failure })
     })
   },
