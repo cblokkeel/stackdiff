@@ -296,6 +296,26 @@ describe("clipToChunk", () => {
     )
   })
 
+  it("cuts a hunk that git merges back, as with whitespace hidden, to the chunk's own lines", () => {
+    const merged = [imports(1)]
+    assert.deepStrictEqual(
+      [clipToChunk(stack, stack.chunks[0]!, merged), clipToChunk(stack, stack.chunks[1]!, merged)],
+      [[{ ...imports(1), hunks: hunksOf(undefined, "batch", writer)! }], [{ ...imports(1), hunks: hunksOf(undefined, "retry", writer)! }]]
+    )
+  })
+
+  it("keeps lines a chunk only deletes, between another chunk's lines, in that chunk", () => {
+    const between = Modified.make({ path: writer, hunks: [hunk(1, 1, [add("a"), del("x"), add("b")])] })
+    const split = planStack(
+      withChunks(() => [{ ...batchChunk, owns: [{ path: writer, new: ["1-2"] }] }, { ...retryChunk, owns: [{ path: writer, old: ["1"] }] }]),
+      { files: [between] },
+      atPlanHead
+    )
+    assert.deepStrictEqual(clipToChunk(split, split.chunks[1]!, [between]), [
+      { ...between, hunks: [hunk(1, 1, [del("x")])] }
+    ])
+  })
+
   it("keeps every hunk of a file the chunk holds alone", () => {
     const batchEdit = [Added.make({ path: batch, hunks: [hunk(0, 9, [add("later")])] })]
     assert.deepStrictEqual(clipToChunk(stack, stack.chunks[0]!, batchEdit), batchEdit)

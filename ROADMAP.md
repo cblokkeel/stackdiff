@@ -70,11 +70,10 @@ A setting overrides the detection. The backend is the service's secret: the dial
 - Packaging: `bun build --compile` per platform, GitHub releases, install script, Homebrew tap.
 - Server restarts in dev when the code changed, not only the version.
 - Clean up old daemon log files in `.git/stackdiff/servers/`.
-- An Outdated comment whose chunk left the stack shows nowhere (spec: in the Overview chat, "from removed
-  chunk 05"; chat is undecided).
-- In a file split across chunks, an interdiff or hide-whitespace hunk that touches two chunks' lines shows in both.
+- Comments from removed chunks show in a list on the Overview (on chunk 01 without one), not in the Overview
+  chat as "from removed chunk 05" (chat is undecided).
 - R11 (the Overview follows the stack) is the agent's job: a new plan replaces the Overview. Nodes whose chunk
-  left the rail show without a number.
+  left the rail read "not in the stack".
 - §12 "chunk splits in two / two chunks merge" only happen through a new plan; review marks follow the id.
 - S-19 (verdict disabled once the PR is merged or closed) waits for PR status (feature 6).
 - Comments can't be edited or deleted yet.

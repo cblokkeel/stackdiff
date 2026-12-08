@@ -380,20 +380,34 @@ export const planStack = (plan: Plan, diff: Diff, trace: Trace): Stack => {
   }
 }
 
-const headSpan = (hunk: Hunk) => ({
-  start: hunk.newStart,
-  end: hunk.newLines === 0 ? hunk.newStart + 1 : hunk.newStart + hunk.newLines - 1
-})
+interface Placed {
+  readonly owner: ChunkId
+  readonly hunk: Hunk
+}
 
-const overlaps = (a: { start: number; end: number }, b: { start: number; end: number }) =>
-  a.start <= b.end && b.start <= a.end
+const piecesOf = (stack: Stack, path: FilePath): ReadonlyArray<Placed> =>
+  stack.chunks.flatMap((chunk) =>
+    chunk.files.filter((file) => file.path === path).flatMap((file) => file.hunks.map((hunk) => ({ owner: chunk.id, hunk })))
+  )
 
-export const clipToChunk = (stack: Stack, chunk: Chunk, files: ReadonlyArray<FileDiff>): ReadonlyArray<FileDiff> => {
-  const holders = (path: FilePath) => stack.chunks.filter((other) => other.files.some((file) => file.path === path))
-  return files.flatMap((file) => {
-    if (holders(file.path).length < 2) return [file]
-    const own = chunk.files.filter((mine) => mine.path === file.path).flatMap((mine) => mine.hunks.map(headSpan))
-    const hunks = file.hunks.filter((hunk) => own.some((span) => overlaps(span, headSpan(hunk))))
+const ownerAtHead = (pieces: ReadonlyArray<Placed>) => (at: Numbered): Owner => {
+  const deletedRightBefore = at.line.kind === "del"
+    ? pieces.find(({ hunk }) => hunk.newLines === 0 && hunk.newStart + 1 === at.new)
+    : undefined
+  const covering = pieces.find(({ hunk }) => hunk.newStart <= at.new && at.new < hunk.newStart + hunk.newLines)
+  return (deletedRightBefore ?? covering)?.owner ?? null
+}
+
+export const clipToChunk = (stack: Stack, chunk: Chunk, files: ReadonlyArray<FileDiff>): ReadonlyArray<FileDiff> =>
+  files.flatMap((file) => {
+    const pieces = piecesOf(stack, file.path)
+    if (new Set(pieces.map((piece) => piece.owner)).size < 2) return [file]
+    const ownerOf = ownerAtHead(pieces)
+    const hunks = file.hunks.flatMap((hunk) => {
+      const owners = nearestOwners(numbered(hunk).filter((at) => at.line.kind !== "context").map(ownerOf))
+      return splitHunk(hunk, (index) => owners[index] ?? newChangesId)
+        .filter((piece) => piece.owner === chunk.id)
+        .map((piece) => piece.hunk)
+    })
     return hunks.length === 0 ? [] : [{ ...file, hunks }]
   })
-}
