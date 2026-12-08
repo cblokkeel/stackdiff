@@ -405,16 +405,18 @@ export class ChangeState extends Context.Service<ChangeState, {
         })
 
         const listen = (session: SessionId) =>
+          SubscriptionRef.changes(state).pipe(
+            Stream.map((current) => current.session),
+            Stream.filter((facts): facts is SessionFacts =>
+              facts !== null && facts.id === session && (pending(facts).length > 0 || ended(facts))
+            ),
+            Stream.runHead
+          )
+
+        const whileListening = <A, E>(session: SessionId, effect: Effect.Effect<A, E>) =>
           Effect.acquireUseRelease(
             updateListeners(session, (current) => ({ ...current, listening: current.listening + 1 })),
-            () =>
-              SubscriptionRef.changes(state).pipe(
-                Stream.map((current) => current.session),
-                Stream.filter((facts): facts is SessionFacts =>
-                  facts !== null && facts.id === session && (pending(facts).length > 0 || ended(facts))
-                ),
-                Stream.runHead
-              ),
+            () => effect,
             () => updateListeners(session, (current) => ({ ...current, listening: current.listening - 1 }))
           )
 
@@ -636,19 +638,22 @@ export class ChangeState extends Context.Service<ChangeState, {
           }, oneOpenAtATime.withPermit),
           wait: Effect.fn("ChangeState.wait")(function*(write) {
             const before = yield* against(write.change)
-            if (before.session !== null) yield* deliver(before.session)
-            const current = yield* SubscriptionRef.get(state)
-            const session = current.session
-            if (session === null) return yield* new SessionEnded()
-            const ready = pending(session)
-            if (ready.length > 0) return yield* hand(session.id, ready)
-            if (ended(session)) return yield* new SessionEnded()
-            const heard = yield* listen(session.id).pipe(Effect.timeoutOption(Duration.millis(write.timeout)))
-            const facts = Option.flatten(heard)
-            if (Option.isNone(facts)) return []
-            const events = pending(facts.value)
-            if (events.length === 0) return yield* new SessionEnded()
-            return yield* hand(session.id, events)
+            if (before.session === null) return yield* new SessionEnded()
+            const asked = before.session
+            return yield* whileListening(asked.id, Effect.gen(function*() {
+              yield* deliver(asked)
+              const session = (yield* SubscriptionRef.get(state)).session
+              if (session === null) return yield* new SessionEnded()
+              const ready = pending(session)
+              if (ready.length > 0) return yield* hand(session.id, ready)
+              if (ended(session)) return yield* new SessionEnded()
+              const heard = yield* listen(session.id).pipe(Effect.timeoutOption(Duration.millis(write.timeout)))
+              const facts = Option.flatten(heard)
+              if (Option.isNone(facts)) return []
+              const events = pending(facts.value)
+              if (events.length === 0) return yield* new SessionEnded()
+              return yield* hand(session.id, events)
+            }))
           }),
           agentReply: Effect.fn("ChangeState.agentReply")(function*(comment, write) {
             const { current, comment: thread } = yield* onComment(comment, write.change)

@@ -701,6 +701,27 @@ describe("Agent sessions over the api (section 11)", () => {
       })
     ))
 
+  it.effect("the next wait goes from working to waiting without showing the agent offline", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        yield* opened()
+        yield* writeNit()
+        yield* sendAll("s1")
+        yield* waitFor()
+        const shown = yield* Ref.make<ReadonlyArray<string>>([])
+        yield* (yield* api.change.view()).pipe(
+          Stream.runForEach((view) => Ref.update(shown, (tags) => [...tags, view.session?.status._tag ?? "none"])),
+          Effect.forkScoped
+        )
+        yield* statusIs("Working")
+        yield* Effect.forkScoped(waitFor())
+        yield* statusIs("Waiting")
+
+        assert.notInclude(yield* Ref.get(shown), "Offline")
+      }).pipe(Effect.scoped)
+    ))
+
   it.effect("returns nothing when wait times out, and the agent shows offline", () =>
     withCommentRepo(() =>
       Effect.gen(function*() {
