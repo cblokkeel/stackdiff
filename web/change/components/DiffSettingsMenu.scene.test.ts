@@ -28,14 +28,14 @@ const viewWith = (settings: DiffSettings): ChangeView => ({
 
 const unified = viewWith({ layout: "unified", whitespace: "show" })
 const opened = PopoverEvents.RequestedOpen({ triggerId: null, reason: "trigger-press" })
-const trigger = HtmlLocator.role("button", { name: /Diff view/ })
+const trigger = HtmlLocator.role("button", { name: "Diff" })
 
 describe("DiffSettingsMenu", () => {
-  it.effect("names the current settings on its trigger", () =>
+  it.effect("labels its trigger Diff, whatever the settings", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(DiffSettingsMenuNoDeps, {})
       s.loaded("change", viewWith({ layout: "split", whitespace: "hide" }))
-        .expect(trigger).toHaveText("DiffSplit · no whitespace")
+        .expect(trigger).toHaveText("Diff")
     }))
 
   it.effect("saves the whole settings value when you pick Split", () =>

@@ -38,9 +38,6 @@ export class SaveDiffSettings extends Command.Service<SaveDiffSettings>()(
 
 const layoutName = { unified: "Unified", split: "Split" } as const
 
-const summary = (settings: DiffSettings) =>
-  `${layoutName[settings.layout]}${settings.whitespace === "hide" ? " · no whitespace" : ""}`
-
 const chose = (settings: DiffSettings) => DiffSettingsMenuMessage.ChoseSettings({ settings })
 
 const Rows = <M>(h: Html.H<M>, settings: DiffSettings, choose: (settings: DiffSettings) => M) => [
@@ -93,8 +90,8 @@ export const DiffSettingsMenuNoDeps = Html.component({
       },
       view: (popover) =>
         h.div.class("dsm").children(
-          popover.trigger({ element: h.button.class("vmt").attr("aria-label", `Diff view: ${summary(settings)}`) })
-            .children(...ViewMenuTriggerContent(h, { label: "Diff", value: summary(settings) })),
+          popover.trigger({ element: h.button.class("vmt") })
+            .children(...ViewMenuTriggerContent(h, { label: "Diff" })),
           popover.portal(h.div)?.children(
             popover.positioner(h.div).children(
               popover.popup(h.div.class("dsm-popup")).children(

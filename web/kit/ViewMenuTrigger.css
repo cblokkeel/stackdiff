@@ -41,7 +41,3 @@
 .vmt-label {
   color: var(--color-ink);
 }
-.vmt-value {
-  font: var(--text-sm) / 1 var(--font-mono);
-  color: var(--color-ink-faint);
-}
