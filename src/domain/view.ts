@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { ChatEntry, chatEntries, type ChatMessage, samePage } from "./chat"
+import { ChatEntry, chatEntries, type ChatMessage } from "./chat"
 import { type FileDiff, lineCounts } from "./diff"
 import {
   commentState,
@@ -201,6 +201,9 @@ export const landing = (view: ChangeView): Page | undefined => {
 
 export const fromRemovedChunks = (view: ChangeView): ReadonlyArray<CommentView> =>
   view.comments.filter((comment) => !view.chunks.some((chunk) => chunk.id === shownIn(comment)))
+
+const samePage = (a: Page, b: Page) =>
+  a._tag === "Overview" ? b._tag === "Overview" : b._tag === "Chunk" && b.id === a.id
 
 const removedHome = (view: ChangeView): Page | undefined => {
   const first = view.chunks[0]

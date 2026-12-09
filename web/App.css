@@ -10,6 +10,9 @@
   grid-template-columns: 320px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
+.app-body[data-chat="true"] {
+  grid-template-columns: 320px minmax(0, 1fr) 380px;
+}
 .app-main {
   padding: 32px 40px;
   overflow-y: auto;

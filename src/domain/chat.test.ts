@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { type ChatEntry, chatEntries, type ChatMessage, samePage } from "./chat"
+import { type ChatEntry, chatEntries, type ChatMessage } from "./chat"
 import { ChunkId, MessageId } from "./ids"
 import type { Page } from "./review"
 
@@ -55,19 +55,5 @@ describe("chatEntries (S-10, R07)", () => {
 
   for (const [name, messages, expected] of cases) {
     it(name, () => assert.deepStrictEqual(chatEntries(messages), expected))
-  }
-})
-
-describe("samePage", () => {
-  const cases: ReadonlyArray<readonly [Page, Page, boolean]> = [
-    [overview, overview, true],
-    [commitDraft, commitDraft, true],
-    [commitDraft, retry, false],
-    [overview, commitDraft, false],
-    [commitDraft, overview, false]
-  ]
-
-  for (const [a, b, same] of cases) {
-    it(`${JSON.stringify(a)} and ${JSON.stringify(b)}: ${same}`, () => assert.strictEqual(samePage(a, b), same))
   }
 })

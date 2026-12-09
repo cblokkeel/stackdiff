@@ -2,6 +2,8 @@ import { Schema } from "effect"
 import { Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import "./App.css"
+import type { Page } from "../src/domain/review"
+import { ChatPanel } from "./change/components/ChatPanel"
 import { Rail, type RailAt } from "./change/components/Rail"
 import { TopBar } from "./change/components/TopBar"
 import { EmptyState } from "./components/EmptyState"
@@ -18,6 +20,14 @@ const railAt = (route: typeof AppRoute.Type) =>
     Overview: (): RailAt => ({ _tag: "Overview" }),
     Chunk: (route): RailAt => ({ _tag: "Chunk", id: route.params.id }),
     NotFound: () => elsewhere
+  })
+
+const chatPage = (route: typeof AppRoute.Type) =>
+  AppRoute.match(route, {
+    Index: () => null,
+    Overview: (): Page => ({ _tag: "Overview" }),
+    Chunk: (route): Page => ({ _tag: "Chunk", id: route.params.id }),
+    NotFound: () => null
   })
 
 const AppMessage = UiSchema.TaggedEnum({
@@ -40,9 +50,10 @@ export const App = Html.component({
   head: () => [Head.titleTemplate((title) => `${title} · stackdiff`), HtmlHead.lang("en")],
   view: (h, { route }) => {
     const current = route._tag === "Chunk" ? route.params.id : null
+    const chat = chatPage(route)
     return h.div.class("app").children(
       TopBar(h, { key: "top", props: { current } }),
-      h.div.class("app-body").children(
+      h.div.class("app-body").attr("data-chat", `${chat !== null}`).children(
         Rail(h, { key: "rail", props: { at: railAt(route) } }),
         h.main.class("app-main").children(
           AppRoute.match(route, {
@@ -55,7 +66,8 @@ export const App = Html.component({
                 children: [h.a.attr("href", AppRoute.Index.href()).children("Back to the review")]
               })
           })
-        )
+        ),
+        chat !== null && ChatPanel(h, { key: `chat ${AppRoute.printPath(route)}`, props: { page: chat } })
       )
     )
   }

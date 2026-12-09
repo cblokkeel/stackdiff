@@ -14,13 +14,10 @@ export const ChatMessage = Schema.Union([
 ])
 export type ChatMessage = typeof ChatMessage.Type
 
-export const ChatMessageJson = Schema.fromJsonString(ChatMessage)
-
-export const ChatAuthor = Schema.Union([
+const ChatAuthor = Schema.Union([
   Schema.TaggedStruct("You", {}),
   Schema.TaggedStruct("Agent", { name: Schema.String })
 ])
-export type ChatAuthor = typeof ChatAuthor.Type
 
 export const ChatEntry = Schema.Struct({
   id: MessageId,
@@ -40,6 +37,3 @@ export const chatEntries = (messages: ReadonlyArray<ChatMessage>): ReadonlyArray
     return on === undefined ? [] : [{ id, on, author: { _tag: "Agent", name: message.agent }, body, createdAt }]
   })
 }
-
-export const samePage = (a: Page, b: Page) =>
-  a._tag === "Overview" ? b._tag === "Overview" : b._tag === "Chunk" && b.id === a.id

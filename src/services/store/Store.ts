@@ -2,7 +2,7 @@ import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-bun"
 import { Array as Arr, Context, Effect, FileSystem, Layer, Option, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { dirname, join } from "node:path"
-import { type ChatMessage, ChatMessageJson } from "../../domain/chat"
+import { ChatMessage } from "../../domain/chat"
 import { Comment, Handed, LineRange, Reply, ReplyAuthor } from "../../domain/comments"
 import { type ChunkId, CommentId, type CommitSha, type EventId, SessionId } from "../../domain/ids"
 import { PlanFact, PlanJson } from "../../domain/plan"
@@ -193,6 +193,8 @@ const DiffSettingsJson = Schema.fromJsonString(DiffSettings)
 const PageJson = Schema.fromJsonString(Page)
 
 const StackToolSettingJson = Schema.fromJsonString(StackToolSetting)
+
+const ChatMessageJson = Schema.fromJsonString(ChatMessage)
 
 const CommentRow = Schema.Struct({
   ...Comment.fields,

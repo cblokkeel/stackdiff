@@ -1,0 +1,163 @@
+import { describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator, Story } from "effect/ui/testing"
+import type { ChatEntry } from "../../../src/domain/chat"
+import { ChunkId, CommitSha, ContentHash, MessageId, SessionId } from "../../../src/domain/ids"
+import type { Page } from "../../../src/domain/review"
+import type { AgentStatus } from "../../../src/domain/session"
+import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
+import { clockTime } from "./CommentThread"
+import { ChatPanelMessage, ChatPanelNoDeps, NewMessageId, SendChat } from "./ChatPanel"
+
+const chunk = (num: number, id: string): ChunkSummary => ({
+  id: ChunkId.make(id),
+  hash: ContentHash.make(`hash-${id}`),
+  num,
+  title: id,
+  summary: null,
+  dependsOn: [],
+  files: [],
+  review: { _tag: "Unreviewed" },
+  adds: 1,
+  dels: 0
+})
+
+const commitDraft: Page = { _tag: "Chunk", id: ChunkId.make("commit-draft") }
+const head = CommitSha.make("a1c9e2f")
+const change = { branch: "feature", base: "main", head }
+
+const viewWith = (status: AgentStatus | null, chat: ReadonlyArray<ChatEntry> = []): ChangeView => ({
+  branch: "feature",
+  base: { ref: "main", sha: CommitSha.make("base") },
+  head,
+  chunker: { _tag: "Plan", agent: "Claude Code" },
+  overview: null,
+  chunks: [chunk(1, "batch"), chunk(2, "retry"), chunk(4, "commit-draft")],
+  totals: { files: 3, adds: 3, dels: 0 },
+  progress: { approved: 0, total: 3 },
+  comments: [],
+  unsent: 0,
+  chat,
+  session: status === null ? null : { id: SessionId.make("s_7f3a"), agent: "Claude Code", status },
+  prs: [],
+  verdict: { _tag: "Open" },
+  settings: { layout: "unified", whitespace: "show" },
+  lastVisit: null
+})
+
+const question: ChatEntry = {
+  id: MessageId.make("m1"),
+  on: commitDraft,
+  author: { _tag: "You" },
+  body: "Why throw on L53–55 instead of rebasing?",
+  createdAt: 0
+}
+
+const answer: ChatEntry = {
+  id: MessageId.make("a1"),
+  on: commitDraft,
+  author: { _tag: "Agent", name: "Claude Code" },
+  body: "Rebasing needs both versions' edit history, which `commitDraft` doesn't load.\n\nSo a viewer's save is retried, not lost.",
+  createdAt: 0
+}
+
+const yours = Locator.attr("data-role", "user")
+const agents = Locator.attr("data-role", "assistant")
+
+const box = HtmlLocator.role("textbox", { name: "Ask about this chunk…" })
+const id = MessageId.make("m-new")
+
+describe("ChatPanel (S-10, aB1sCrO3GJ)", () => {
+  it.effect("shows the chunk's chat in order, your question then the agent's answer in paragraphs", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
+      s.loaded("change", viewWith({ _tag: "Waiting" }, [question, answer]))
+        .expect(Locator.className("cm")).toHaveCount(2)
+        .expect(Locator.inside(yours, Locator.className("cm-author"))).toHaveText("You")
+        .expect(Locator.inside(yours, Locator.className("cm-body"))).toHaveText("Why throw on L53–55 instead of rebasing?")
+        .expect(Locator.inside(agents, Locator.className("cm-av"))).toHaveText("C")
+        .expect(Locator.inside(agents, Locator.className("cm-author"))).toHaveText("Claude Code")
+        .expect(Locator.inside(agents, Locator.className("cm-time"))).toHaveText(clockTime(0))
+        .expect(Locator.inside(agents, Locator.tag("p"))).toHaveCount(2)
+        .expect(Locator.inside(agents, Locator.tag("code"))).toHaveText("commitDraft")
+        .expect(Locator.className("ci-chip")).toHaveText("Chunk 04")
+        .expect(Locator.className("ci-hint")).toHaveText("Goes to Claude Code at once. Never to GitHub.")
+    }))
+
+  it.effect("sends on Enter at once to the agent, then clears the input", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
+      s.loaded("change", viewWith({ _tag: "Waiting" }))
+        .type(box, "  Why a transaction?  ")
+        .keydown(box, "Enter")
+        .expectExact(NewMessageId.make())
+        .resolve(NewMessageId, ChatPanelMessage.MadeMessageId({ id }))
+        .expectExact(SendChat.make({ write: { change, id, on: commitDraft, body: "Why a transaction?" } }))
+        .resolve(SendChat, ChatPanelMessage.SucceededSend())
+        .expect(box).toHaveValue("")
+    }))
+
+  it.effect("Shift+Enter and an empty message send nothing", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
+      s.loaded("change", viewWith({ _tag: "Waiting" }))
+        .type(box, "first line")
+        .keydown(box, "Enter", { shift: true })
+        .expectIgnored()
+        .type(box, "   ")
+        .keydown(box, "Enter")
+        .expectExact()
+    }))
+
+  it.effect("keeps the message and says so when sending fails, and the retry keeps its id", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
+      const send = SendChat.make({ write: { change, id, on: commitDraft, body: "Why?" } })
+      s.loaded("change", viewWith({ _tag: "Working", comments: 0, messages: 1, since: 0 }))
+        .type(box, "Why?")
+        .keydown(box, "Enter")
+        .resolve(NewMessageId, ChatPanelMessage.MadeMessageId({ id }))
+        .expectExact(send)
+        .resolve(SendChat, ChatPanelMessage.FailedSend({ failure: "Unsaved" }))
+        .expect(HtmlLocator.role("alert")).toHaveText("Couldn't send. Press Enter to try again.")
+        .expect(box).toHaveValue("Why?")
+        .keydown(box, "Enter")
+        .expectExact(send)
+        .resolve(SendChat, ChatPanelMessage.SucceededSend())
+    }))
+
+  it.effect("turns the input off with the reason without a session, and keeps past messages after it ends", () =>
+    Effect.gen(function*() {
+      const none = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
+      none.loaded("change", viewWith(null))
+        .expect(box).toHaveAttribute("disabled", "")
+        .expect(Locator.className("ci-hint")).toHaveText(
+          "Chat goes to the coding agent. It's off until an agent opens this review with a plan."
+        )
+      const ended = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
+      ended.loaded("change", viewWith({ _tag: "Ended" }, [question, answer]))
+        .expect(box).toHaveAttribute("disabled", "")
+        .expect(Locator.className("ci-hint")).toHaveText("The agent's session ended, so chat is off. Past messages stay here.")
+        .expect(Locator.className("cm")).toHaveCount(2)
+    }))
+
+  it.effect("holds a removed chunk's chat on chunk 01 when there is no Overview (§12)", () =>
+    Effect.gen(function*() {
+      const gone = { ...question, on: { _tag: "Chunk" as const, id: ChunkId.make("flush") } }
+      const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: { _tag: "Chunk", id: ChunkId.make("batch") } })
+      s.loaded("change", viewWith({ _tag: "Waiting" }, [gone]))
+        .expect(Locator.className("cm-time")).toHaveText(`${clockTime(0)} · from removed chunk flush`)
+    }))
+})
+
+describe("ChatPanel update", () => {
+  it.effect("sends nothing while no agent listens, even on Enter", () =>
+    Effect.gen(function*() {
+      const story = yield* Story.make(ChatPanelNoDeps, { page: { _tag: "Overview" } })
+      story.loaded("change", viewWith(null))
+        .send(ChatPanelMessage.ChangedDraft({ text: "Anyone there?" }))
+        .send(ChatPanelMessage.PressedSend())
+        .expectExact()
+    }))
+})

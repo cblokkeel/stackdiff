@@ -1,0 +1,30 @@
+import type { Html } from "effect/ui/html"
+import { Kbd } from "./Kbd"
+import "./ChatInput.css"
+
+export const ChatInput = <M>(h: Html.H<M>, props: {
+  readonly context: string
+  readonly placeholder: string
+  readonly hint: string
+  readonly value: string
+  readonly off: boolean
+  readonly onInput: (value: string) => M
+  readonly onSend: M
+}) =>
+  h.div.class("ci").attr("data-off", `${props.off}`).children(
+    h.span.class("ci-chip").children(props.context),
+    h.textarea.class("ci-field").attr("aria-label", props.placeholder).attr("placeholder", props.placeholder)
+      .attr("rows", "2")
+      .attr("disabled", props.off ? "" : undefined)
+      .value(props.value)
+      .on("input", ({ value }) => props.onInput(value))
+      .on(
+        "keydown",
+        ({ key, shift, composing }) => key === "Enter" && !shift && !composing ? props.onSend : undefined,
+        { preventDefault: true }
+      ),
+    h.div.class("ci-foot").children(
+      h.span.class("ci-hint").children(props.hint),
+      !props.off && h.span.class("ci-send").children(Kbd(h, "Enter"), " send")
+    )
+  )

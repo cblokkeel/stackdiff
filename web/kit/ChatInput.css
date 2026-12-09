@@ -1,0 +1,54 @@
+.ci {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-base);
+  font-family: var(--font-sans);
+}
+.ci:focus-within {
+  border-color: var(--color-accent);
+}
+.ci-chip {
+  align-self: flex-start;
+  font: var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  padding: 4px 6px;
+}
+.ci[data-off="true"] .ci-chip {
+  color: var(--color-ink-faint);
+  background: var(--color-surface);
+}
+.ci-field {
+  min-height: 40px;
+  padding: 0;
+  resize: none;
+  background: none;
+  border: 0;
+  outline: none;
+  font: var(--text-md) / 1.4 var(--font-sans);
+  color: var(--color-ink);
+}
+.ci-field::placeholder {
+  color: var(--color-ink-faint);
+}
+.ci-field:disabled {
+  cursor: not-allowed;
+}
+.ci-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font: var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-faint);
+}
+.ci-send {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
