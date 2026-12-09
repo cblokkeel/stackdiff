@@ -120,15 +120,16 @@ stackdiff wait                               # … until approved or closed
 
 | Command | Does | Exits |
 |---|---|---|
-| `wait [--timeout 30m]` | Blocks until you send something and prints it: `review_comments`, `comment`, `answer`, `approved`, `closed` | 0 events · 3 timeout · 4 session ended |
+| `wait [--timeout 30m]` | Blocks until you send something and prints it: `review_comments`, `comment`, `answer`, `chat`, `approved`, `closed` | 0 events · 3 timeout · 4 session ended |
 | `reply <comment> "<text>" [--commit <sha> \| --question]` | The agent's reply under a comment: a fix (a commit of this branch), a note, or a question. The same reply twice posts once | 0 · 4 session ended · 5 unknown or resolved comment |
+| `chat <message> "<text>"` | The agent's answer to a chat message; it shows in that chunk's chat. The same answer twice posts once | 0 · 4 session ended · 6 unknown message |
 | `status` | The session, `HEAD`, and counts of open, sent and addressed comments, as JSON | 0 |
 | `close` | Ends the session; the review carries on as a normal local review | 0 |
 
 The agent hears only what you send (R13): Send comments (`s`) hands it every
 open comment not yet sent, with your summary; Send to agent on a thread hands
 that one at once; your reply on a thread where the agent asked goes at once as
-the answer. Chat, approvals and Viewed never go. A thread reads Sent to agent, then
+the answer; a chat message goes at once. Approvals and Viewed never go. A thread reads Sent to agent, then
 Addressed when the agent replies with a fix commit (its claim, not your
 sign-off), or Agent asked (the rail marks the chunk). When the fix commit
 changed lines in another chunk, its reply reads "Addressed in 04 · a1c9e2f" and
@@ -141,7 +142,7 @@ Any other failure exits 1 with the reason on stderr. These commands start the
 review server when none runs, and `wait` keeps listening across a server restart.
 
 The top bar shows the agent: waiting (a `wait` is running), working · N comments
-· since 14:32 (a `wait` returned your comments at 14:32 and no new `wait` has
+· N chat messages · since 14:32 (a `wait` returned them at 14:32 and no new `wait` has
 run yet; an agent that died while fixing stays here, so the time tells you how
 long it has been), offline · N
 queued (no `wait` running: what you send is kept and goes out in order on the
@@ -149,6 +150,18 @@ next one), or session ended. Click it to end the session from stackdiff.
 Every event has an id and counts as delivered once the next `wait` runs, so an
 agent that dies mid-way gets the same events again. `open` without `--plan`
 starts no session.
+
+## Chat
+
+Each chunk and the Overview has a chat panel on the right. Type a question and
+press Enter: it goes to the agent at once as a `chat` event, separate from your
+comments, sends and approvals. The agent answers with `stackdiff chat <message>
+"<text>"` and the answer shows in that chat, live. stackdiff has no model of its
+own: chat is a line to the agent that wrote the change. Without a session (a
+plain `open`, or after it ended) the input is off and says why; past messages
+stay. Chat lives in `review.db` with the chunk's id and never reaches GitHub or
+a PR (R07). Chat from a chunk that left the stack shows on the Overview (on chunk
+01 without one), marked "from removed chunk".
 
 ## Pull requests
 
@@ -232,16 +245,16 @@ The code uses [Effect](https://effect.website) 4 and runs on Bun.
 
 | Folder | What it holds |
 | --- | --- |
-| `src/domain/` | Pure code: Schema types (diff, chunk, stack, plan, review, comments, session, ship, view) and pure functions. No IO. |
+| `src/domain/` | Pure code: Schema types (diff, chunk, stack, plan, review, comments, chat, session, ship, view) and pure functions. No IO. |
 | `src/services/` | One service per outside system, each with a real and a test Layer: `git/`, `store/` (SQLite), `stack-tool/` (Graphite, gh stack or git + gh). |
 | `src/api/` | The one HttpApi contract the server, CLI and browser share. |
 | `src/server/` | Handlers, ChangeState (watches the branch and derives the view), slices (builds PR commits), the daemon, the static web app. |
 | `src/cli/` | The `stackdiff` command: parse, start the server if needed, call, print. |
 | `web/` | The Effect UI app: `main.ts` (entry), `App.ts`, `routes.ts`. |
-| `web/kit/` | Design-system pieces and CSS (tokens, Button, ChunkRow, CommentCard, Dialog, FileHeader, Handoff, Kbd, OverviewRow, Tag, ThreadFooter, …). Imports no app code. |
+| `web/kit/` | Design-system pieces and CSS (tokens, Button, ChatInput, ChatMessage, ChunkRow, CommentCard, Dialog, FileHeader, Handoff, Kbd, OverviewRow, Tag, ThreadFooter, …). Imports no app code. |
 | `web/pages/` | One file per route. |
 | `web/components/` | Components no slice owns. |
-| `web/change/` | The change slice: API client, live queries, rail, top bar, diff settings, chunk diff, comment threads, send, PR actions and status, the wiring diagram. |
+| `web/change/` | The change slice: API client, live queries, rail, top bar, diff settings, chunk diff, comment threads, chat panel, send, PR actions and status, the wiring diagram. |
 | `scripts/` | `dev.ts`, `fixture.ts`, `build.ts` (the executables) and `install.sh`. |
 
 Imports point one way:
@@ -254,7 +267,3 @@ Imports point one way:
 - `web` imports `api` and `domain` types.
 
 Tests sit next to the file they test, as `*.test.ts`.
-
-## What's next
-
-- Chat with the agent from the review page

@@ -47,6 +47,15 @@ your reply reopens a thread for the next send, and a thread the agent is in stay
 its lines. The agent pill (waiting, working, offline, ended) is derived from the log and the waits open right
 now (S-34–S-42, R13, R15).
 
+**5. Chat per chunk** — each chunk and the Overview has a chat panel (S-10). Enter sends the message to the
+agent at once as a `chat` event in the session log, like Send to agent on a thread; it touches no comment or
+review state. The agent answers with `stackdiff chat <message> "<text>"` and the answer shows in that chat over the
+same ChangeView push; the pill counts chat messages beside comments while the agent works. Questions and answers
+are facts in the Store keyed by id (an answer points at its question, so it shows on the question's page), carry
+the change like every write and never reach GitHub or a PR (R07). Without a live session the input is off and
+says why; past messages stay. Chat from a chunk that left the stack shows on the Overview (chunk 01 without one),
+marked "from removed chunk".
+
 **6. PR management** — Open PR (S-20) counts and ticks the approved prefix of what is not shipped yet (01..k all
 approved, no gap: `approvedPrefix`) and ships the ticked chunks as a commit built with git plumbing from the
 merge base plus exactly their lines, so your branch, index and working tree never move; ticking pulls in what a
@@ -65,9 +74,7 @@ server starts. Coming back lands on the first chunk left to approve, or on the p
 
 ## Next
 
-| # | Feature | Spec | Scope |
-|---|---|---|---|
-| 5 | Chat per chunk | S-10 | open question, see below |
+Every planned feature is done; what is left is under Smaller items.
 
 ### Decisions behind this order
 
@@ -80,6 +87,9 @@ server starts. Coming back lands on the first chunk left to approve, or on the p
   stack, with prompts for unreviewed or changed chunks) by user decision: Mark reviewed and Approve were the
   same act twice. Approval is per chunk; the change is approved when every chunk is, and the agent hears
   `approved` then, once.
+- **Chat goes to the agent, like comments; no model in stackdiff.** This departs from spec R13 (chat is never
+  sent) by user decision: the agent that wrote the change answers best, and stackdiff stays free of API keys and
+  AI cost. Chat still never reaches GitHub (R07).
 
 ### PR management: one stack tool, picked per repo
 
@@ -104,8 +114,11 @@ checks out your branch.
 - "Addressed in 04" looks only at lines a fix commit added or rewrote, traced to head; a fix that only deletes
   lines, or touches a symbol the comment names without changing its lines, points nowhere (§10 asks for symbols).
 - Compiling needs Bun 1.3 or later (1.2's bundler breaks on the `ws` re-export in `@effect/platform-node-shared`).
-- Comments from removed chunks show in a list on the Overview (on chunk 01 without one), not in the Overview
-  chat as "from removed chunk 05" (chat is undecided).
+- Comments from removed chunks show in a list on the Overview (on chunk 01 without one), not inside the Overview
+  chat; chat from removed chunks shows in that chat, marked "from removed chunk".
+- Chat: the composer chip names the chunk only, not a selected range (S-10's "Chunk 04 · L53-55"); there is no
+  `@` file reference, answers don't link other chunks, and a failed send keeps the text with an inline error
+  but no Retry button (Enter retries with the same id).
 - R11 (the Overview follows the stack) is the agent's job: a new plan replaces the Overview. Nodes whose chunk
   left the rail read "not in the stack".
 - §12 "chunk splits in two / two chunks merge" only happen through a new plan; approvals follow the id.
@@ -123,7 +136,4 @@ checks out your branch.
 
 ## Open questions
 
-- **Chat (feature 5).** It is the only feature that still needs a model. Options: drop it; send chat
-  questions to the agent's session (breaks R13, which keeps chat away from the agent); or keep a
-  small built-in model only for chat.
-- **Spec R13 vs. chat as agent context** and the spec's own open questions (section 17).
+- The spec's own open questions (section 17), such as turning a chat answer into a comment.

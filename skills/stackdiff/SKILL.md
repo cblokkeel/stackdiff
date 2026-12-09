@@ -90,8 +90,8 @@ stackdiff open --plan .stackdiff/plan.json --no-browser
 
 Drop `--no-browser` when the user sits at the same machine. Without `--plan`
 there is no session and stackdiff shows one chunk per file. If you passed
-`--base` to `open`, pass the same `--base` to `wait`, `reply`, `status` and
-`close`.
+`--base` to `open`, pass the same `--base` to `wait`, `reply`, `chat`, `status`
+and `close`.
 
 ## 4. Wait for the review, answer, repeat
 
@@ -116,6 +116,7 @@ listening. The same event can come twice: skip an `id` you already handled.
 {"type":"review_comments","id":"…","session":"s_7f3a09c1","summary":"two nits","comments":[{"id":"c-8f2","chunk":"commit-draft","file":"src/frames/commit.ts","side":"new","lines":"53-55","body":"VersionConflict should carry frameId","code":["…"],"replies":[{"from":"agent","body":"…"},{"from":"you","body":"…"}]}]}
 {"type":"comment","id":"…","session":"…","comment":{…same fields…}}
 {"type":"answer","id":"…","session":"…","comment":"c-8f2","body":"Keep the named type"}
+{"type":"chat","id":"…","session":"…","message":"m-41c","chunk":"commit-draft","body":"Why throw instead of rebasing?"}
 {"type":"approved","id":"…","session":"…","head":"3e1a9f0…"}
 {"type":"closed","id":"…","session":"…"}
 ```
@@ -128,6 +129,11 @@ listening. The same event can come twice: skip an `id` you already handled.
   `stackdiff reply <id> --question "<question>"`; the answer comes back as an
   `answer` event. `--commit` and `--question` don't go together.
 - `answer`: finish that comment with the answer, as above.
+- `chat`: the user asks you about a chunk (`chunk` is its id, or `null` for the
+  Overview). It is a question, not a review comment: answer it with
+  `stackdiff chat <message> "<answer>"`; the answer shows in that chunk's chat.
+  Explain, don't change code unless they ask. Blank lines split paragraphs and
+  backticks mark code. Exit 6: no such message; skip it.
 - `approved`: the user approved every chunk at `head`, so the whole change is
   approved. It comes once and ends the session. Tell them in one line and stop.
   Do not push or open a PR unless they ask.
@@ -136,7 +142,7 @@ listening. The same event can come twice: skip an `id` you already handled.
   is refused with exit 1.
 - `reply` exit 5: the comment is unknown or the user resolved it; skip it.
   Only the user resolves comments. Exit 4: the session ended; stop.
-- Running the same `reply` twice posts it once, so retry a failed one as is.
+- Running the same `reply` or `chat` twice posts it once, so retry a failed one as is.
 - A fix that adds lines no chunk owns lands in "New changes"; send an updated
   plan (same ids) with step 3 if they belong to a chunk.
 
@@ -145,8 +151,8 @@ of open, sent and addressed comments as JSON. `stackdiff close` ends the
 session when you have to stop before the user approves.
 
 Exit codes of every command: 0 done, 2 plan refused, 3 wait timed out, 4 the
-session ended, 5 unknown or resolved comment, 1 anything else (the reason is on
-stderr).
+session ended, 5 unknown or resolved comment, 6 unknown chat message, 1 anything
+else (the reason is on stderr).
 
 ## Other commands
 
