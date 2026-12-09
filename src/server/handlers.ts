@@ -35,7 +35,7 @@ const SessionHandlers = HttpApiBuilder.group(
     const state = yield* ChangeState
     return handlers.handleAll({
       open: ({ payload }) => state.openSession(payload),
-      wait: ({ payload }) => Effect.map(Effect.interruptible(state.wait(payload)), (events) => ({ events })),
+      wait: ({ payload }) => Effect.map(state.wait(payload), (events) => ({ events })),
       reply: ({ params, payload }) => state.agentReply(params.comment, payload),
       status: () => state.status,
       close: ({ payload }) => state.close(payload)
