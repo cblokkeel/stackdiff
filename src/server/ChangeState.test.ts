@@ -141,8 +141,8 @@ describe("ChangeState", () => {
         Effect.map(Store, (store) =>
           Store.of({
             ...store,
-            approve: (change, approval) =>
-              store.approve(change, approval).pipe(
+            approve: (change, approval, telling) =>
+              store.approve(change, approval, telling).pipe(
                 Effect.andThen(approval.chunk === b ? Deferred.succeed(stored, undefined) : Effect.void)
               )
           }))

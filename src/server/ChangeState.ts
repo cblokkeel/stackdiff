@@ -451,13 +451,14 @@ export class ChangeState extends Context.Service<ChangeState, {
             ? Effect.fail(new ReviewLocked({ reason: current.view.verdict.reason }))
             : Effect.void
 
-        const tellIfApproved = Effect.gen(function*() {
-          const current = yield* SubscriptionRef.get(state)
+        const tellingIfApproves = Effect.fnUntraced(function*(current: State, approval: { chunk: ChunkId; hash: ContentHash }) {
           const session = openSessionIn(current)
-          if (session === null || !allApproved(current.view.chunks)) return
+          const chunks = current.view.chunks.map((chunk) =>
+            chunk.id === approval.chunk && chunk.hash === approval.hash ? { ...chunk, review: { _tag: "Approved" as const } } : chunk
+          )
+          if (session === null || !allApproved(chunks)) return null
           const id = EventId.make(`${session.id}-approved`)
-          yield* store.tell(yield* toAgent({ type: "approved", id, session: session.id, head: current.view.head }, []))
-          yield* refresh
+          return yield* toAgent({ type: "approved", id, session: session.id, head: current.view.head }, [])
         })
 
         const prFailure = (action: PrActionFailed["action"]) =>
@@ -621,10 +622,10 @@ export class ChangeState extends Context.Service<ChangeState, {
             return clipToChunk(snapshot.stack, chunk, diff.files)
           }),
           approve: Effect.fn("ChangeState.approve")(function*({ change, chunk, hash }) {
-            yield* unlocked(yield* against(change))
-            yield* store.approve(change, { chunk, hash, head: change.head })
+            const current = yield* against(change)
+            yield* unlocked(current)
+            yield* store.approve(change, { chunk, hash, head: change.head }, yield* tellingIfApproves(current, { chunk, hash }))
             yield* refresh
-            yield* tellIfApproved
           }),
           unapprove: Effect.fn("ChangeState.unapprove")(function*({ change, chunk }) {
             yield* unlocked(yield* against(change))

@@ -250,7 +250,7 @@ const PushedRow = Schema.Struct({ ...Pushed.fields, hashes: HashesJson })
 
 export class Store extends Context.Service<Store, {
   readonly facts: (change: Change) => Effect.Effect<ReviewFacts>
-  readonly approve: (change: Change, approval: Approval) => Effect.Effect<void>
+  readonly approve: (change: Change, approval: Approval, telling: Telling | null) => Effect.Effect<void>
   readonly unapprove: (change: Change, chunk: ChunkId) => Effect.Effect<void>
   readonly comment: (change: Change, comment: Comment) => Effect.Effect<void>
   readonly reply: (reply: Reply, answer: Telling | null) => Effect.Effect<void>
@@ -478,11 +478,14 @@ export class Store extends Context.Service<Store, {
           lastVisit: findVisit(row).pipe(Effect.map(Option.match({ onNone: () => null, onSome: (visit) => visit.page })))
         }).pipe(Effect.orDie)
       },
-      approve: (change, approval) =>
-        sql`
-          INSERT INTO marks ${sql.insert({ ...changeRow(change), ...approval })}
-          ON CONFLICT (branch, base, chunk) DO UPDATE SET hash = excluded.hash, head = excluded.head
-        `.pipe(Effect.asVoid, Effect.orDie),
+      approve: (change, approval, telling) =>
+        Effect.gen(function*() {
+          yield* sql`
+            INSERT INTO marks ${sql.insert({ ...changeRow(change), ...approval })}
+            ON CONFLICT (branch, base, chunk) DO UPDATE SET hash = excluded.hash, head = excluded.head
+          `
+          if (telling !== null) yield* insertTelling(telling)
+        }).pipe(sql.withTransaction, Effect.orDie),
       unapprove: (change, chunk) => {
         const { branch, base } = changeRow(change)
         return sql`DELETE FROM marks WHERE branch = ${branch} AND base = ${base} AND chunk = ${chunk}`.pipe(

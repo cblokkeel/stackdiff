@@ -83,8 +83,8 @@ describe("Store", () => {
   it.effect("keeps one approval per chunk, so approving twice is harmless", () =>
     Effect.gen(function*() {
       const store = yield* Store
-      yield* store.approve(feature, approvalAt(batch, "a1c9"))
-      yield* store.approve(feature, approvalAt(batch, "a1c9"))
+      yield* store.approve(feature, approvalAt(batch, "a1c9"), null)
+      yield* store.approve(feature, approvalAt(batch, "a1c9"), null)
 
       assert.deepStrictEqual(yield* approvalsOf(store, feature), [approvalAt(batch, "a1c9")])
     }).pipe(Effect.provide(Store.layerMemory)))
@@ -92,8 +92,8 @@ describe("Store", () => {
   it.effect("replaces a chunk's approval when you approve it at a new hash", () =>
     Effect.gen(function*() {
       const store = yield* Store
-      yield* store.approve(feature, approvalAt(batch, "a1c9", "3e1a9f0"))
-      yield* store.approve(feature, approvalAt(batch, "d04f", "7b2e410"))
+      yield* store.approve(feature, approvalAt(batch, "a1c9", "3e1a9f0"), null)
+      yield* store.approve(feature, approvalAt(batch, "d04f", "7b2e410"), null)
 
       assert.deepStrictEqual(yield* approvalsOf(store, feature), [approvalAt(batch, "d04f", "7b2e410")])
     }).pipe(Effect.provide(Store.layerMemory)))
@@ -101,8 +101,8 @@ describe("Store", () => {
   it.effect("unapproves one chunk, and unapproving twice is harmless", () =>
     Effect.gen(function*() {
       const store = yield* Store
-      yield* store.approve(feature, approvalAt(batch, "a1c9"))
-      yield* store.approve(feature, approvalAt(commit, "77aa"))
+      yield* store.approve(feature, approvalAt(batch, "a1c9"), null)
+      yield* store.approve(feature, approvalAt(commit, "77aa"), null)
       yield* store.unapprove(feature, batch)
       yield* store.unapprove(feature, batch)
 
@@ -113,8 +113,8 @@ describe("Store", () => {
     Effect.gen(function*() {
       const store = yield* Store
       const detached = { branch: null, base: "main" }
-      yield* store.approve(feature, approvalAt(batch, "a1c9"))
-      yield* store.approve(detached, approvalAt(batch, "ffff"))
+      yield* store.approve(feature, approvalAt(batch, "a1c9"), null)
+      yield* store.approve(detached, approvalAt(batch, "ffff"), null)
 
       assert.deepStrictEqual(
         [yield* approvalsOf(store, feature), yield* approvalsOf(store, other), yield* approvalsOf(store, detached)],
@@ -268,7 +268,7 @@ describe("Store", () => {
 
       yield* Effect.gen(function*() {
         const store = yield* Store
-        yield* store.approve(feature, approvalAt(batch, "a1c9"))
+        yield* store.approve(feature, approvalAt(batch, "a1c9"), null)
         yield* store.setDiffSettings({ layout: "split", whitespace: "show" })
         yield* store.comment(feature, nit)
       }).pipe(Effect.provide(layer()))
