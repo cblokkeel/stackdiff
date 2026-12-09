@@ -79,7 +79,6 @@ import {
   notClosed,
   PrActionFailed,
   prsUnder,
-  type PrView,
   shipBlocked,
   shipTarget,
   type StackToolSetting,

@@ -6,7 +6,6 @@ import {
   CommentView,
   fixCommitOf,
   type FixSite,
-  isOpen,
   needsSend,
   openCommentsIn,
   placeOf,
@@ -152,7 +151,6 @@ export const changeView = (input: {
       fixedIn: fixedElsewhere(thread.replies, home, input.fixes, chunks)
     }
   })
-  const open = comments.filter((comment) => isOpen(comment.state))
   const { session } = facts
   const prs = prViews({
     shipped: facts.shipped,
