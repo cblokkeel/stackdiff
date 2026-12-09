@@ -173,12 +173,12 @@ describe("Rail", () => {
 
   it.effect("S-20: shipped chunks read \"in #1291\"; merged or closed ones say so, and merged ones are greyed (section 13)", () =>
     Effect.gen(function*() {
-      const shipped = (number: number, chunks: ReadonlyArray<ChunkSummary>, status: PrStatus): PrView => ({
+      const shipped = (number: number, chunk: ChunkSummary, status: PrStatus): PrView => ({
         number: PrNumber.make(number),
         url: "",
         head: `feature-${number}`,
         commit: CommitSha.make("c"),
-        chunks: chunks.map((chunk) => chunk.id),
+        chunk: chunk.id,
         status,
         unreachable: null,
         next: { _tag: "None" }
@@ -187,9 +187,9 @@ describe("Rail", () => {
       s.loaded("change", {
         ...view,
         prs: [
-          shipped(1290, [first], { _tag: "Merged" }),
-          shipped(1291, [second], { _tag: "Draft" }),
-          shipped(1292, [third], { _tag: "Closed" })
+          shipped(1290, first, { _tag: "Merged" }),
+          shipped(1291, second, { _tag: "Draft" }),
+          shipped(1292, third, { _tag: "Closed" })
         ]
       })
         .expect(rowOf(/a\.ts/, "cr-note")).toHaveText("merged in #1290")

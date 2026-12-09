@@ -64,6 +64,7 @@ interface GitHub {
   readonly calls: Ref.Ref<Calls>
   readonly prs: Ref.Ref<ReadonlyMap<number, GitHubPr>>
   readonly failing: Ref.Ref<string | null>
+  readonly refusing: Ref.Ref<string | null>
 }
 
 const fakeStackTool = (github: GitHub) =>
@@ -72,6 +73,9 @@ const fakeStackTool = (github: GitHub) =>
       Effect.gen(function*() {
         const failing = yield* Ref.get(github.failing)
         if (failing !== null) return yield* new PrActionFailed({ action: "open", reason: failing })
+        if ((yield* Ref.get(github.refusing)) === opened.branch) {
+          return yield* new PrActionFailed({ action: "open", reason: `gh refused ${opened.branch}` })
+        }
         const calls = yield* Ref.updateAndGet(github.calls, (calls) => ({ ...calls, open: [...calls.open, opened] }))
         const number = 1289 + calls.open.length
         yield* Ref.update(github.prs, (prs) => new Map([...prs, [number, pr(number)]]))
@@ -96,7 +100,8 @@ const withRepo = <A, E, R>(effect: (repo: Ref.Ref<TestRepo>, github: GitHub) => 
     const github: GitHub = {
       calls: yield* Ref.make<Calls>({ open: [], push: [], retarget: [] }),
       prs: yield* Ref.make<ReadonlyMap<number, GitHubPr>>(new Map()),
-      failing: yield* Ref.make<string | null>(null)
+      failing: yield* Ref.make<string | null>(null),
+      refusing: yield* Ref.make<string | null>(null)
     }
     const layer = Layer.mergeAll(
       Handlers.pipe(
@@ -130,62 +135,88 @@ const open = (id: string, chunks: ReadonlyArray<ChunkId>, head = first.head) =>
       payload: {
         change: change(head),
         id: ShipId.make(id),
-        chunks: chunks as [ChunkId, ...Array<ChunkId>],
-        title: "Add a.ts",
-        body: "Ships 1 of the 3 chunks in this stack."
+        chunks: chunks as [ChunkId, ...Array<ChunkId>]
       }
     }))
 
 describe("PR handlers (S-20 to S-23)", () => {
-  it.effect("opens a PR with the ticked chunks: a slice branch off the base, drafted from the dialog", () =>
+  it.effect("opens one stacked PR per approved chunk, each titled and described from its chunk", () =>
     withRepo((_, github) =>
       Effect.gen(function*() {
-        const [a] = yield* approveFirst(first.head, 1)
-        const opened = yield* open("sh-1", [a!])
-        const again = yield* open("sh-1", [a!])
+        const [a, b] = yield* approveFirst(first.head, 2)
+        const opened = yield* open("sh-1", [a!, b!])
+        const again = yield* open("sh-1", [a!, b!])
         const view = yield* latestView
-        const [call] = (yield* Ref.get(github.calls)).open
 
         assert.deepStrictEqual([opened, again], [
-          { number: PrNumber.make(1290), url: "https://github.invalid/pull/1290" },
-          { number: PrNumber.make(1290), url: "https://github.invalid/pull/1290" }
+          [
+            { number: PrNumber.make(1290), url: "https://github.invalid/pull/1290" },
+            { number: PrNumber.make(1291), url: "https://github.invalid/pull/1291" }
+          ],
+          opened
         ])
-        assert.deepStrictEqual(call, {
-          branch: "feature-1",
+        assert.deepStrictEqual((yield* Ref.get(github.calls)).open, [{
+          branch: "feature-file-a-ts",
           commit: CommitSha.make("commit-of-tree"),
           onto: "main",
           trunk: "main",
-          title: "Add a.ts",
-          body: "Ships 1 of the 3 chunks in this stack.",
+          title: "a.ts",
+          body: "Changes `a.ts`.",
           below: []
-        })
-        assert.deepStrictEqual(view.prs.map((pr) => [pr.number, pr.head, pr.chunks, pr.status, pr.next]), [
-          [PrNumber.make(1290), "feature-1", [a!], { _tag: "Draft" }, { _tag: "None" }]
+        }, {
+          branch: "feature-file-b-ts",
+          commit: CommitSha.make("commit-of-tree"),
+          onto: "feature-file-a-ts",
+          trunk: "main",
+          title: "b.ts",
+          body: "Changes `b.ts`.",
+          below: [PrNumber.make(1290)]
+        }])
+        assert.deepStrictEqual(view.prs.map((pr) => [pr.number, pr.head, pr.chunk, pr.status, pr.next]), [
+          [PrNumber.make(1290), "feature-file-a-ts", a!, { _tag: "Draft" }, { _tag: "None" }],
+          [PrNumber.make(1291), "feature-file-b-ts", b!, { _tag: "Draft" }, { _tag: "None" }]
         ])
       })
     ))
 
-  it.effect("all ticked, nothing shipped: pushes the branch as is", () =>
+  it.effect("fails halfway: what opened stays, and the retry opens only the rest", () =>
     withRepo((_, github) =>
       Effect.gen(function*() {
-        const ids = yield* approveFirst(first.head, 3)
-        yield* open("sh-1", ids)
-        const [call] = (yield* Ref.get(github.calls)).open
+        const [a, b] = yield* approveFirst(first.head, 2)
+        yield* Ref.set(github.refusing, "feature-file-b-ts")
+        const failure = yield* Effect.flip(open("sh-1", [a!, b!]))
+        const halfway = (yield* latestView).prs.map((pr) => pr.number)
+        yield* Ref.set(github.refusing, null)
+        const opened = yield* open("sh-1", [a!, b!])
 
-        assert.deepStrictEqual([call?.branch, call?.commit, (yield* latestView).prs[0]?.chunks], ["feature", first.head, ids])
+        assert.deepStrictEqual([failure, halfway, opened.map((pr) => pr.number)], [
+          new PrActionFailed({ action: "open", reason: "gh refused feature-file-b-ts" }),
+          [PrNumber.make(1290)],
+          [PrNumber.make(1290), PrNumber.make(1291)]
+        ])
+        assert.deepStrictEqual((yield* Ref.get(github.calls)).open.map((call) => call.branch), [
+          "feature-file-a-ts",
+          "feature-file-b-ts"
+        ])
       })
     ))
 
-  it.effect("refuses a selection without its dependencies' closure, nothing approved, or a stale head", () =>
+  it.effect("refuses when nothing is approved, chunks that are not what ships next, or a stale head", () =>
     withRepo(() =>
       Effect.gen(function*() {
         const ids = (yield* latestView).chunks.map((chunk) => chunk.id)
         const nothingApproved = yield* Effect.flip(open("sh-1", [ids[0]!]))
         yield* approveFirst(first.head, 1)
-        const unknown = yield* Effect.flip(open("sh-2", ["nope" as ChunkId]))
-        const stale = yield* Effect.flip(open("sh-3", [ids[0]!], CommitSha.make("older")))
+        const skipping = yield* Effect.flip(open("sh-2", [ids[1]!]))
+        const tooMany = yield* Effect.flip(open("sh-3", [ids[0]!, ids[1]!]))
+        const stale = yield* Effect.flip(open("sh-4", [ids[0]!], CommitSha.make("older")))
 
-        assert.deepStrictEqual([nothingApproved._tag, unknown._tag, stale._tag], ["ShipBlocked", "BadSelection", "ChangeMoved"])
+        assert.deepStrictEqual([nothingApproved._tag, skipping._tag, tooMany._tag, stale._tag], [
+          "ShipBlocked",
+          "BadSelection",
+          "BadSelection",
+          "ChangeMoved"
+        ])
       })
     ))
 
@@ -203,15 +234,20 @@ describe("PR handlers (S-20 to S-23)", () => {
       })
     ))
 
-  it.effect("ships the rest as a stacked PR on top of the first (S-22)", () =>
+  it.effect("chunks approved later ship on top of the last PR (S-22)", () =>
     withRepo((_, github) =>
       Effect.gen(function*() {
-        const [a, b] = yield* approveFirst(first.head, 2)
+        const [a] = yield* approveFirst(first.head, 1)
         yield* open("sh-1", [a!])
+        const [, b] = yield* approveFirst(first.head, 2)
         yield* open("sh-2", [b!])
         const [, call] = (yield* Ref.get(github.calls)).open
 
-        assert.deepStrictEqual([call?.branch, call?.onto, call?.below], ["feature-2", "feature-1", [PrNumber.make(1290)]])
+        assert.deepStrictEqual([call?.branch, call?.onto, call?.below], [
+          "feature-file-b-ts",
+          "feature-file-a-ts",
+          [PrNumber.make(1290)]
+        ])
       })
     ))
 
@@ -230,7 +266,7 @@ describe("PR handlers (S-20 to S-23)", () => {
 
         assert.deepStrictEqual([behind, (yield* Ref.get(github.calls)).push, (yield* latestView).prs[0]?.next], [
           { _tag: "Push" },
-          [{ branch: "feature-1", commit: CommitSha.make("commit-of-tree"), lease: CommitSha.make("commit-of-tree") }],
+          [{ branch: "feature-file-a-ts", commit: CommitSha.make("commit-of-tree"), lease: CommitSha.make("commit-of-tree") }],
           { _tag: "None" }
         ])
       })
@@ -255,7 +291,7 @@ describe("PR handlers (S-20 to S-23)", () => {
           [{ _tag: "None" }, { _tag: "Retarget", onto: "main" }],
           [{
             number: PrNumber.make(1291),
-            branch: "feature-2",
+            branch: "feature-file-b-ts",
             commit: CommitSha.make("commit-of-merged"),
             lease: CommitSha.make("commit-of-tree"),
             onto: "main"
@@ -265,7 +301,7 @@ describe("PR handlers (S-20 to S-23)", () => {
       })
     ))
 
-  it.effect("a PR closed without merge frees its chunks: they ship again in a new PR off the base", () =>
+  it.effect("a PR closed without merge frees its chunk: it ships again on a new branch off the base", () =>
     withRepo((_, github) =>
       Effect.gen(function*() {
         const api = yield* client
@@ -277,7 +313,7 @@ describe("PR handlers (S-20 to S-23)", () => {
         const [, call] = (yield* Ref.get(github.calls)).open
         const view = yield* latestView
 
-        assert.deepStrictEqual([call?.branch, call?.onto, call?.below], ["feature-2", "main", []])
+        assert.deepStrictEqual([call?.branch, call?.onto, call?.below], ["feature-file-a-ts-2", "main", []])
         assert.deepStrictEqual(view.prs.map((pr) => [pr.number, pr.status?._tag, pr.next._tag]), [
           [PrNumber.make(1290), "Closed", "None"],
           [PrNumber.make(1291), "Draft", "None"]
@@ -300,19 +336,21 @@ describe("PR handlers (S-20 to S-23)", () => {
       })
     ))
 
-  it.effect("the PR merged with every chunk in it: the review turns read-only (S-19)", () =>
+  it.effect("every chunk's PR merged: the review turns read-only (S-19)", () =>
     withRepo((_, github) =>
       Effect.gen(function*() {
         const api = yield* client
         const ids = yield* approveFirst(first.head, 3)
         yield* open("sh-1", ids)
-        yield* Ref.update(github.prs, (prs) => new Map([...prs, [1290, pr(1290, { state: "merged" })]]))
+        yield* Ref.update(github.prs, (prs) =>
+          new Map([...prs, ...[1290, 1291, 1292].map((number) => [number, pr(number, { state: "merged" })] as const)])
+        )
         yield* api.prs.refresh()
         const [a] = (yield* latestView).chunks
         const unapprove = yield* Effect.flip(api.change.unapprove({ payload: { change: change(first.head), chunk: a!.id } }))
 
         assert.deepStrictEqual([(yield* latestView).verdict, unapprove._tag], [
-          { _tag: "Locked", reason: "#1290 merged" },
+          { _tag: "Locked", reason: "3 PRs merged" },
           "ReviewLocked"
         ])
       })

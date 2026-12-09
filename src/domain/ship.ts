@@ -5,18 +5,12 @@ import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, ShipId } f
 import type { ChunkReview } from "./review"
 import type { Chunk } from "./stack"
 
-export const Cover = Schema.Union([
-  Schema.TaggedStruct("Chunks", { ids: Schema.Array(ChunkId) }),
-  Schema.TaggedStruct("Branch", {})
-])
-export type Cover = typeof Cover.Type
-
 export const Shipped = Schema.Struct({
   id: ShipId,
   number: PrNumber,
   url: Schema.String,
   head: Schema.String,
-  cover: Cover
+  chunk: ChunkId
 })
 export type Shipped = typeof Shipped.Type
 
@@ -73,7 +67,7 @@ export const PrView = Schema.Struct({
   url: Schema.String,
   head: Schema.String,
   commit: CommitSha,
-  chunks: Schema.Array(ChunkId),
+  chunk: ChunkId,
   status: Schema.NullOr(PrStatus),
   unreachable: Schema.NullOr(Schema.String),
   next: NextStep
@@ -119,18 +113,13 @@ export const lastUnmerged = <P extends { readonly status: PrStatus | null }>(prs
 const ontoBelow = (below: ReadonlyArray<{ readonly head: string; readonly status: PrStatus | null }>, trunk: string) =>
   lastUnmerged(below)?.head ?? trunk
 
-const behind = (cover: Cover, last: Pushed, chunks: ReadonlyArray<Hashed>, head: CommitSha) => {
-  if (cover._tag === "Branch") return last.commit !== head
-  return cover.ids.some((id) =>
-    chunks.find((chunk) => chunk.id === id)?.hash !== last.hashes.find((at) => at.chunk === id)?.hash
-  )
-}
+const behind = (chunk: ChunkId, last: Pushed, chunks: ReadonlyArray<Hashed>) =>
+  chunks.find((candidate) => candidate.id === chunk)?.hash !== last.hashes.find((at) => at.chunk === chunk)?.hash
 
 export const prViews = (input: {
   readonly shipped: ReadonlyArray<Shipped>
   readonly pushes: ReadonlyArray<Pushed>
   readonly chunks: ReadonlyArray<Hashed>
-  readonly head: CommitSha
   readonly base: CommitSha
   readonly baseRef: string
   readonly github: ReadonlyMap<PrNumber, Fetched>
@@ -143,7 +132,7 @@ export const prViews = (input: {
     const status = fetched?.pr == null ? null : prStatus(fetched.pr)
     const under = prsUnder(views, last.onto)
     const onBase = under.every(isMerged)
-    const isBehind = behind(shipped.cover, last, input.chunks, input.head) || (onBase && last.on !== input.base)
+    const isBehind = behind(shipped.chunk, last, input.chunks) || (onBase && last.on !== input.base)
     const onto = ontoBelow(under, trunkOf(input.baseRef))
     const lowerBehind = views.some((view) => view.behind && !isFinished(view))
     const next: NextStep = isFinished({ status })
@@ -158,7 +147,7 @@ export const prViews = (input: {
       url: shipped.url,
       head: shipped.head,
       commit: last.commit,
-      chunks: shipped.cover._tag === "Branch" ? input.chunks.map((chunk) => chunk.id) : shipped.cover.ids,
+      chunk: shipped.chunk,
       status,
       unreachable: fetched?.unreachable ?? null,
       next,
@@ -168,7 +157,7 @@ export const prViews = (input: {
   return views.map(({ behind: _, ...view }) => view)
 }
 
-export const prOf = (prs: ReadonlyArray<PrView>, chunk: ChunkId) => prs.findLast((pr) => pr.chunks.includes(chunk))
+export const prOf = (prs: ReadonlyArray<PrView>, chunk: ChunkId) => prs.findLast((pr) => pr.chunk === chunk)
 
 export const verdict = (prs: ReadonlyArray<PrView>, chunks: ReadonlyArray<{ readonly id: ChunkId }>): Verdict => {
   const finished = prs.filter(isFinished)
@@ -185,70 +174,19 @@ export const verdict = (prs: ReadonlyArray<PrView>, chunks: ReadonlyArray<{ read
 interface Shippable {
   readonly id: ChunkId
   readonly num: number
-  readonly title: string
-  readonly summary: string | null
-  readonly dependsOn: ReadonlyArray<ChunkId>
   readonly review: ChunkReview
 }
 
 export const unshipped = <C extends { readonly id: ChunkId }>(chunks: ReadonlyArray<C>, prs: ReadonlyArray<PrView>) =>
   chunks.filter((chunk) => prOf(notClosed(prs), chunk.id) === undefined)
 
-const closure = (
-  chunks: ReadonlyArray<Pick<Shippable, "id" | "dependsOn">>,
-  start: ReadonlyArray<ChunkId>,
-  next: (id: ChunkId) => ReadonlyArray<ChunkId>
-) => {
-  const reached = new Set<ChunkId>()
-  const visit = (id: ChunkId) => {
-    if (reached.has(id) || !chunks.some((chunk) => chunk.id === id)) return
-    reached.add(id)
-    next(id).forEach(visit)
-  }
-  start.forEach(visit)
-  return reached
-}
-
-const dependenciesOf = (chunks: ReadonlyArray<Pick<Shippable, "id" | "dependsOn">>) => (id: ChunkId) =>
-  chunks.find((chunk) => chunk.id === id)?.dependsOn ?? []
-
-const dependentsOf = (chunks: ReadonlyArray<Pick<Shippable, "id" | "dependsOn">>) => (id: ChunkId) =>
-  chunks.filter((chunk) => chunk.dependsOn.includes(id)).map((chunk) => chunk.id)
-
-const inRailOrder = (chunks: ReadonlyArray<{ readonly id: ChunkId }>, ids: ReadonlySet<ChunkId>) =>
-  chunks.filter((chunk) => ids.has(chunk.id)).map((chunk) => chunk.id)
-
-export const approvedPrefix = (chunks: ReadonlyArray<Pick<Shippable, "id" | "review">>): ReadonlyArray<ChunkId> => {
+export const approvedPrefix = <C extends Pick<Shippable, "review">>(chunks: ReadonlyArray<C>): ReadonlyArray<C> => {
   const gap = chunks.findIndex((chunk) => chunk.review._tag !== "Approved")
-  return (gap === -1 ? chunks : chunks.slice(0, gap)).map((chunk) => chunk.id)
+  return gap === -1 ? chunks : chunks.slice(0, gap)
 }
 
-export const shipSelection = (
-  chunks: ReadonlyArray<Pick<Shippable, "id" | "dependsOn">>,
-  ticked: ReadonlyArray<ChunkId>,
-  toggle: ChunkId
-): ReadonlyArray<ChunkId> => {
-  if (ticked.includes(toggle)) {
-    const dropped = closure(chunks, [toggle], dependentsOf(chunks))
-    return inRailOrder(chunks, new Set(ticked.filter((id) => !dropped.has(id))))
-  }
-  return inRailOrder(chunks, new Set([...ticked, ...closure(chunks, [toggle], dependenciesOf(chunks))]))
-}
-
-export const isClosedSelection = (chunks: ReadonlyArray<Pick<Shippable, "id" | "dependsOn">>, ticked: ReadonlyArray<ChunkId>) =>
-  ticked.length > 0 &&
-  ticked.every((id) => chunks.some((chunk) => chunk.id === id)) &&
-  closure(chunks, ticked, dependenciesOf(chunks)).size === new Set(ticked).size
-
-export const neededBy = (
-  chunks: ReadonlyArray<Pick<Shippable, "id" | "dependsOn" | "review" | "num">>,
-  ticked: ReadonlyArray<ChunkId>
-): ReadonlyMap<ChunkId, number> =>
-  new Map(chunks.flatMap((chunk) => {
-    if (!ticked.includes(chunk.id) || chunk.review._tag === "Approved") return []
-    const dependent = chunks.find((other) => ticked.includes(other.id) && other.dependsOn.includes(chunk.id))
-    return dependent === undefined ? [] : [[chunk.id, dependent.num] as const]
-  }))
+const toShip = <C extends Shippable>(chunks: ReadonlyArray<C>, prs: ReadonlyArray<PrView>) =>
+  unshipped(approvedPrefix(chunks), prs)
 
 const twoDigits = (num: number) => String(num).padStart(2, "0")
 
@@ -264,63 +202,71 @@ export const numberRanges = (nums: ReadonlyArray<number>) => {
     .join(", ")
 }
 
-const titleLimit = 72
-
-export const draftPr = (ticked: ReadonlyArray<Pick<Shippable, "num" | "title" | "summary">>, total: number) => {
-  const joined = ticked.map((chunk) => chunk.title).join("; ")
-  const [first] = ticked
-  const title = first === undefined
-    ? ""
-    : ticked.length === 1 || joined.length <= titleLimit
-    ? joined
-    : `${first.title} and ${ticked.length - 1} more`
-  const lead = ticked.length === total
-    ? `Ships all ${total} chunks of this stack.`
-    : `Ships ${ticked.length} of the ${total} chunks in this stack.`
-  const bullets = ticked.map((chunk) => {
-    const gist = chunk.summary?.split("\n")[0]
-    return `- ${chunk.title} (${twoDigits(chunk.num)})${gist === undefined ? "" : `: ${gist}`}`
-  })
-  return { title, body: [lead, "", ...bullets].join("\n") }
+export const chunkBranch = (branch: string, chunk: ChunkId, taken: ReadonlyArray<string>) => {
+  const name = `${branch}-${chunk.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`
+  const free = (attempt: number): string => {
+    const candidate = attempt === 1 ? name : `${name}-${attempt}`
+    return taken.includes(candidate) ? free(attempt + 1) : candidate
+  }
+  return free(1)
 }
 
-export const ShipTarget = Schema.Union([
-  Schema.TaggedStruct("WholeBranch", { branch: Schema.String, onto: Schema.String }),
-  Schema.TaggedStruct("Slice", { branch: Schema.String, onto: Schema.String, on: Schema.NullOr(CommitSha) })
-])
-export type ShipTarget = typeof ShipTarget.Type
+export interface Onto {
+  readonly branch: string
+  readonly num: number | null
+}
 
-export const shipTarget = (input: {
+export interface ShipLevel<C> {
+  readonly chunk: C
+  readonly branch: string
+  readonly onto: Onto
+}
+
+export const shipPlan = <C extends Shippable>(input: {
   readonly branch: string
   readonly baseRef: string
+  readonly chunks: ReadonlyArray<C>
   readonly prs: ReadonlyArray<PrView>
-  readonly chunks: number
-  readonly ticked: number
-}): ShipTarget => {
-  const stack = notClosed(input.prs)
-  const onto = ontoBelow(stack, trunkOf(input.baseRef))
-  if (input.prs.length === 0 && input.ticked === input.chunks) return { _tag: "WholeBranch", branch: input.branch, onto }
-  return {
-    _tag: "Slice",
-    branch: `${input.branch}-${input.prs.length + 1}`,
-    onto,
-    on: stack.at(-1)?.commit ?? null
-  }
+}): { readonly levels: ReadonlyArray<ShipLevel<C>>; readonly later: ReadonlyArray<C> } => {
+  const shipping = toShip(input.chunks, input.prs)
+  const top = lastUnmerged(notClosed(input.prs))
+  const bottom: Onto = top === undefined
+    ? { branch: trunkOf(input.baseRef), num: null }
+    : { branch: top.head, num: input.chunks.find((chunk) => chunk.id === top.chunk)?.num ?? null }
+  const taken = input.prs.map((pr) => pr.head)
+  const levels = shipping.reduce<ReadonlyArray<ShipLevel<C>>>((below, chunk) => {
+    const lower = below.at(-1)
+    return [...below, {
+      chunk,
+      branch: chunkBranch(input.branch, chunk.id, [...taken, ...below.map((level) => level.branch)]),
+      onto: lower === undefined ? bottom : { branch: lower.branch, num: lower.chunk.num }
+    }]
+  }, [])
+  return { levels, later: unshipped(input.chunks, input.prs).filter((chunk) => !shipping.includes(chunk)) }
 }
+
+export const prText = (chunk: {
+  readonly title: string
+  readonly summary: string | null
+  readonly files: ReadonlyArray<{ readonly path: string }>
+}) => ({
+  title: chunk.title,
+  body: chunk.summary ?? `Changes ${chunk.files.map((file) => `\`${file.path}\``).join(", ")}.`
+})
 
 export const shipBlocked = (view: {
   readonly branch: string | null
   readonly prs: ReadonlyArray<PrView>
-  readonly chunks: ReadonlyArray<Pick<Shippable, "id" | "num" | "review">>
+  readonly chunks: ReadonlyArray<Shippable>
 }): string | null => {
   if (view.branch === null) return "Check out a branch to open a PR"
   for (const pr of view.prs) {
     if (pr.next._tag === "Push") return `Push #${pr.number} first`
     if (pr.next._tag === "Retarget") return `Restack #${pr.number} onto ${pr.next.onto} first`
   }
-  const [next] = unshipped(view.chunks, view.prs)
-  if (next === undefined) return "Nothing left to ship"
-  return next.review._tag === "Approved" ? null : `Approve ${twoDigits(next.num)} first`
+  if (unshipped(view.chunks, view.prs).length === 0) return "Nothing left to ship"
+  const gap = view.chunks.find((chunk) => chunk.review._tag !== "Approved")
+  return gap === undefined || toShip(view.chunks, view.prs).length > 0 ? null : `Approve ${twoDigits(gap.num)} first`
 }
 
 export type SliceFile =

@@ -8,7 +8,7 @@ import { type ChunkId, CommentId, type CommitSha, type EventId, SessionId } from
 import { PlanFact, PlanJson } from "../../domain/plan"
 import { Approval, type Change, defaultDiffSettings, DiffSettings, Page, type ReviewFacts, type Send } from "../../domain/review"
 import { type SessionEvent, SessionEventJson } from "../../domain/session"
-import { ChunkAt, Cover, Pushed, Shipped, StackToolSetting } from "../../domain/ship"
+import { ChunkAt, Pushed, Shipped, StackToolSetting } from "../../domain/ship"
 import { Git } from "../git/Git"
 
 const migrations = SqliteMigrator.layer({
@@ -180,6 +180,17 @@ const migrations = SqliteMigrator.layer({
           message TEXT NOT NULL
         )
       `
+    }),
+    "0010_prs_one_chunk": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`ALTER TABLE prs ADD COLUMN chunk TEXT NOT NULL DEFAULT ''`
+      yield* sql`
+        UPDATE prs SET chunk = json_extract(cover, '$.ids[0]')
+        WHERE json_extract(cover, '$._tag') = 'Chunks' AND json_array_length(cover, '$.ids') = 1
+      `
+      yield* sql`DELETE FROM pr_pushes WHERE pr IN (SELECT id FROM prs WHERE chunk = '')`
+      yield* sql`DELETE FROM prs WHERE chunk = ''`
+      yield* sql`ALTER TABLE prs DROP COLUMN cover`
     })
   })
 })
@@ -233,11 +244,7 @@ export interface Handing {
 
 const PlanRow = Schema.Struct({ ...PlanFact.fields, plan: PlanJson })
 
-const CoverJson = Schema.fromJsonString(Cover)
-
 const HashesJson = Schema.fromJsonString(Schema.Array(ChunkAt))
-
-const ShippedRow = Schema.Struct({ ...Shipped.fields, cover: CoverJson })
 
 const PushedRow = Schema.Struct({ ...Pushed.fields, hashes: HashesJson })
 
@@ -374,9 +381,9 @@ export class Store extends Context.Service<Store, {
 
     const findShipped = SqlSchema.findAll({
       Request: ChangeRow,
-      Result: ShippedRow,
+      Result: Shipped,
       execute: ({ branch, base }) =>
-        sql`SELECT id, number, url, head, cover FROM prs WHERE branch = ${branch} AND base = ${base} ORDER BY rowid`
+        sql`SELECT id, number, url, head, chunk FROM prs WHERE branch = ${branch} AND base = ${base} ORDER BY rowid`
     })
 
     const findVisit = SqlSchema.findOneOption({
@@ -608,7 +615,7 @@ export class Store extends Context.Service<Store, {
               number: shipped.number,
               url: shipped.url,
               head: shipped.head,
-              cover: yield* Schema.encodeEffect(CoverJson)(shipped.cover),
+              chunk: shipped.chunk,
               created_at: at
             })
           }

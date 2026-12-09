@@ -118,7 +118,7 @@ const pr = {
   onto: "main",
   trunk: "main",
   title: "Queue frames",
-  body: "Ships 1 of the 2 chunks.",
+  body: "Adds `WriteBatch`.",
   below: []
 }
 
@@ -142,6 +142,25 @@ describe("StackTool with git + gh", () => {
         ]]
       )
       deleteOnOrigin("feature-1")
+    }).pipe(Effect.provide(services())), 30_000)
+
+  it.effect("opens a stack level by level: each PR's base is the branch of the one below", () =>
+    Effect.gen(function*() {
+      reset()
+      const tool = yield* StackTool
+      yield* tool.open({ ...pr, commit: baseCommit() })
+      yield* tool.open({ ...pr, branch: "feature-2", onto: "feature-1", below: [PrNumber.make(1290)], commit: headCommit() })
+
+      assert.deepStrictEqual([onOrigin("feature-1"), onOrigin("feature-2"), calls().filter((call) => call[2] === "create")], [
+        baseCommit(),
+        headCommit(),
+        [
+          ["gh", "pr", "create", "--draft", "--head", "feature-1", "--base", "main", "--title", "Queue frames", "--body", pr.body],
+          ["gh", "pr", "create", "--draft", "--head", "feature-2", "--base", "feature-1", "--title", "Queue frames", "--body", pr.body]
+        ]
+      ])
+      deleteOnOrigin("feature-1")
+      deleteOnOrigin("feature-2")
     }).pipe(Effect.provide(services())), 30_000)
 
   it.effect("refuses to open over a branch on origin that holds other commits, and gh never runs", () =>
@@ -257,6 +276,21 @@ describe("StackTool with Graphite", () => {
         ]
       ])
       git("branch", "--quiet", "-D", "feature-g")
+    }).pipe(Effect.provide(services())), 30_000)
+
+  it.effect("stacks a second branch on the first: gt tracks it with the first as its parent", () =>
+    Effect.gen(function*() {
+      reset()
+      writeFileSync(join(repo, ".git", ".graphite_repo_config"), "{\"trunk\":\"main\"}")
+      const tool = yield* StackTool
+      yield* tool.open({ ...pr, branch: "feature-g1", commit: baseCommit() })
+      yield* tool.open({ ...pr, branch: "feature-g2", onto: "feature-g1", below: [PrNumber.make(1290)], commit: headCommit() })
+
+      assert.deepStrictEqual(calls().filter((call) => call[1] === "track"), [
+        ["gt", "track", "feature-g1", "--parent", "main", "--no-interactive"],
+        ["gt", "track", "feature-g2", "--parent", "feature-g1", "--no-interactive"]
+      ])
+      git("branch", "--quiet", "-D", "feature-g1", "feature-g2")
     }).pipe(Effect.provide(services())), 30_000)
 
   it.effect("the setting overrides detection", () =>

@@ -13,22 +13,24 @@
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
-.op-count {
-  color: var(--color-ink-muted);
-}
 .op-rows {
   max-height: 360px;
+  margin: 0;
+  padding: 0 0 8px;
   overflow-y: auto;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--color-line);
+  list-style: none;
 }
-.op-fields {
+.op-foot {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 16px 20px 18px;
+  padding: 14px 20px 18px;
+  border-top: 1px solid var(--color-line);
 }
-.op-push {
+.op-foot:empty {
+  display: none;
+}
+.op-later {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -36,7 +38,7 @@
   font: var(--text-xs) / 16px var(--font-mono);
   color: var(--color-ink-faint);
 }
-.op-push-icon {
+.op-later-icon {
   width: 12px;
   height: 12px;
   flex: none;

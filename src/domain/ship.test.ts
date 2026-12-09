@@ -5,23 +5,21 @@ import type { ChunkReview } from "./review"
 import {
   approvedPrefix,
   applyHunks,
-  draftPr,
+  chunkBranch,
   type Fetched,
   type GitHubPr,
-  isClosedSelection,
-  neededBy,
   type NextStep,
   numberRanges,
   pickTool,
   prStatus,
   type PrStatus,
+  prText,
   type PrView,
   prViews,
   type Pushed,
   shipBlocked,
   type Shipped,
-  shipSelection,
-  shipTarget,
+  shipPlan,
   sliceFiles,
   type StackToolSetting,
   type ToolSignals,
@@ -35,48 +33,16 @@ const approved: ChunkReview = { _tag: "Approved" }
 const unreviewed: ChunkReview = { _tag: "Unreviewed" }
 
 const planChunks = [
-  { id: id("write-batch"), num: 1, dependsOn: [] },
-  { id: id("commit-draft"), num: 2, dependsOn: [id("write-batch")] },
-  { id: id("retry-commit"), num: 3, dependsOn: [] },
-  { id: id("writer-commits"), num: 4, dependsOn: [id("write-batch"), id("commit-draft"), id("retry-commit")] },
-  { id: id("drop-legacy"), num: 5, dependsOn: [id("writer-commits")] }
+  { id: id("write-batch"), num: 1 },
+  { id: id("commit-draft"), num: 2 },
+  { id: id("retry-commit"), num: 3 },
+  { id: id("writer-commits"), num: 4 },
+  { id: id("drop-legacy"), num: 5 }
 ]
 
 const ids = (...nums: ReadonlyArray<number>) => nums.map((num) => planChunks[num - 1]!.id)
 
-describe("shipSelection (S-20: ticking ticks what it depends on, unticking unticks what depends on it)", () => {
-  const cases: ReadonlyArray<readonly [string, ReadonlyArray<number>, number, ReadonlyArray<number>]> = [
-    ["tick 04: its dependencies come along", [1, 2, 3], 4, [1, 2, 3, 4]],
-    ["tick 05 alone: the whole chain under it", [], 5, [1, 2, 3, 4, 5]],
-    ["tick a chunk with no dependencies", [], 3, [3]],
-    ["untick 02: 04 needs it and 05 needs 04", [1, 2, 3, 4, 5], 2, [1, 3]],
-    ["untick the top chunk", [1, 2, 3, 4, 5], 5, [1, 2, 3, 4]],
-    ["untick a chunk nothing depends on", [1, 3], 3, [1]]
-  ]
-
-  for (const [name, ticked, toggle, expected] of cases) {
-    it(name, () => {
-      assert.deepStrictEqual(shipSelection(planChunks, ids(...ticked), ids(toggle)[0]!), ids(...expected))
-    })
-  }
-
-  it("per-file stacks have no dependencies: a tick is just that chunk", () => {
-    const files = [{ id: id("file:a.ts"), dependsOn: [] }, { id: id("file:b.ts"), dependsOn: [] }]
-
-    assert.deepStrictEqual(shipSelection(files, [id("file:b.ts")], id("file:a.ts")), [id("file:a.ts"), id("file:b.ts")])
-  })
-
-  it("ignores dependencies already shipped (not in the list)", () => {
-    const rest = planChunks.slice(3)
-
-    assert.deepStrictEqual(shipSelection(rest, [], id("drop-legacy")), ids(4, 5))
-  })
-})
-
-const withReviews = (...approvedNums: ReadonlyArray<number>) =>
-  planChunks.map((chunk) => ({ ...chunk, review: approvedNums.includes(chunk.num) ? approved : unreviewed }))
-
-describe("approvedPrefix (what Open PR counts and ticks): chunks 01..k all approved, no gap", () => {
+describe("approvedPrefix (what Ship counts): chunks 01..k all approved, no gap", () => {
   const changed: ChunkReview = { _tag: "Changed", since: CommitSha.make("old"), interdiff: null }
   const cases: ReadonlyArray<readonly [string, ReadonlyArray<ChunkReview>, ReadonlyArray<number>]> = [
     ["01 and 05 approved: only 01", [approved, unreviewed, unreviewed, unreviewed, approved], [1]],
@@ -91,30 +57,8 @@ describe("approvedPrefix (what Open PR counts and ticks): chunks 01..k all appro
   for (const [name, reviews, expected] of cases) {
     it(name, () => {
       const chunks = reviews.map((review, index) => ({ ...planChunks[index]!, review }))
-      assert.deepStrictEqual(approvedPrefix(chunks), ids(...expected))
+      assert.deepStrictEqual(approvedPrefix(chunks).map((chunk) => chunk.id), ids(...expected))
     })
-  }
-})
-
-describe("neededBy", () => {
-  it("tags an unapproved chunk ticked because a ticked chunk depends on it", () => {
-    assert.deepStrictEqual(neededBy(withReviews(1, 2, 3), ids(1, 2, 3, 4, 5)), new Map([[id("writer-commits"), 5]]))
-  })
-
-  it("leaves approved dependencies untagged", () => {
-    assert.deepStrictEqual(neededBy(withReviews(1, 2, 3, 4), ids(1, 2, 3, 4)), new Map())
-  })
-})
-
-describe("isClosedSelection (the server's check)", () => {
-  const cases: ReadonlyArray<readonly [string, ReadonlyArray<ChunkId>, boolean]> = [
-    ["closed under dependencies", ids(1, 2), true],
-    ["missing a dependency", ids(2), false],
-    ["empty", [], false],
-    ["an unknown chunk", [id("nope")], false]
-  ]
-  for (const [name, ticked, expected] of cases) {
-    it(name, () => assert.strictEqual(isClosedSelection(planChunks, ticked), expected))
   }
 })
 
@@ -128,34 +72,6 @@ describe("numberRanges", () => {
   for (const [nums, expected] of cases) {
     it(`${nums.join(",")} -> ${expected}`, () => assert.strictEqual(numberRanges(nums), expected))
   }
-})
-
-describe("draftPr (title and description from the ticked chunks' summaries)", () => {
-  const batch = { num: 1, title: "Queue frames in a WriteBatch", summary: "Adds `WriteBatch`, with tests.\nNothing uses it yet." }
-  const retry = { num: 3, title: "Retry a failed commit", summary: "`retryCommit()` retries.\nStands alone." }
-  const long = { num: 4, title: "Writer commits batches instead of flushing them one by one", summary: null }
-
-  it("one chunk: its title, its summary's first line", () => {
-    assert.deepStrictEqual(draftPr([batch], 5), {
-      title: "Queue frames in a WriteBatch",
-      body: "Ships 1 of the 5 chunks in this stack.\n\n- Queue frames in a WriteBatch (01): Adds `WriteBatch`, with tests."
-    })
-  })
-
-  it("a few chunks: the titles joined", () => {
-    assert.strictEqual(draftPr([batch, retry], 5).title, "Queue frames in a WriteBatch; Retry a failed commit")
-  })
-
-  it("too long to join: the first title and how many more", () => {
-    assert.strictEqual(draftPr([batch, retry, long], 5).title, "Queue frames in a WriteBatch and 2 more")
-  })
-
-  it("every chunk, and per-file chunks without a summary", () => {
-    assert.deepStrictEqual(draftPr([long], 1), {
-      title: long.title,
-      body: `Ships all 1 chunks of this stack.\n\n- ${long.title} (04)`
-    })
-  })
 })
 
 const number = PrNumber.make
@@ -187,14 +103,13 @@ describe("prStatus (S-23, section 03)", () => {
 
 const sha = CommitSha.make
 const hash = ContentHash.make
-const head = sha("head")
 
-const shipped = (n: number, chunkIds: ReadonlyArray<ChunkId> | "branch"): Shipped => ({
+const shipped = (n: number, chunk: string): Shipped => ({
   id: ShipId.make(`sh-${n}`),
   number: number(1289 + n),
   url: `https://github.invalid/pull/${1289 + n}`,
-  head: chunkIds === "branch" ? "feature" : `feature-${n}`,
-  cover: chunkIds === "branch" ? { _tag: "Branch" } : { _tag: "Chunks", ids: chunkIds }
+  head: `feature-${n}`,
+  chunk: id(chunk)
 })
 
 const pushed = (n: number, onto: string, hashes: Record<string, string>, commit = `c${n}`): Pushed => ({
@@ -220,7 +135,6 @@ const nextSteps = (input: {
   readonly shipped: ReadonlyArray<Shipped>
   readonly pushes: ReadonlyArray<Pushed>
   readonly chunks?: typeof current
-  readonly head?: CommitSha
   readonly base?: CommitSha
   readonly github?: ReadonlyMap<PrNumber, Fetched>
 }) =>
@@ -228,7 +142,6 @@ const nextSteps = (input: {
     shipped: input.shipped,
     pushes: input.pushes,
     chunks: input.chunks ?? current,
-    head: input.head ?? head,
     base: input.base ?? sha("base"),
     baseRef: "origin/main",
     github: input.github ?? new Map()
@@ -238,7 +151,7 @@ const none: NextStep = { _tag: "None" }
 const push: NextStep = { _tag: "Push" }
 
 describe("prViews: what each PR needs next (S-21, S-22)", () => {
-  const two = [shipped(1, [id("a")]), shipped(2, [id("b")])]
+  const two = [shipped(1, "a"), shipped(2, "b")]
   const upToDate = [pushed(1, "main", { a: "a1" }), pushed(2, "feature-1", { b: "b1" })]
   const cases: ReadonlyArray<readonly [string, Parameters<typeof nextSteps>[0], ReadonlyArray<NextStep>]> = [
     ["both up to date", { shipped: two, pushes: upToDate }, [none, none]],
@@ -279,16 +192,14 @@ describe("prViews: what each PR needs next (S-21, S-22)", () => {
       pushes: [...upToDate, pushed(2, "main", { b: "b1" }, "c2b")],
       github: fetched([[1290, { state: "merged" }]])
     }, [none, none]],
-    ["whole branch: the head moved", { shipped: [shipped(1, "branch")], pushes: [pushed(1, "main", {}, "old")] }, [push]],
-    ["whole branch: pushed at head", { shipped: [shipped(1, "branch")], pushes: [pushed(1, "main", {}, "head")] }, [none]],
     ["#1290 closed, its chunk shipped again in #1291 off main: no retarget onto the closed branch", {
-      shipped: [shipped(1, [id("a")]), shipped(2, [id("a")])],
+      shipped: [shipped(1, "a"), shipped(2, "a")],
       pushes: [pushed(1, "main", { a: "a1" }), pushed(2, "main", { a: "a1" })],
       github: fetched([[1290, { state: "closed" }]])
     }, [none, none]],
     ["merged PRs need nothing", {
-      shipped: [shipped(1, "branch")],
-      pushes: [pushed(1, "main", {}, "old")],
+      shipped: [shipped(1, "a")],
+      pushes: [pushed(1, "main", { a: "a0" })],
       github: fetched([[1290, { state: "merged" }]])
     }, [none]]
   ]
@@ -296,28 +207,27 @@ describe("prViews: what each PR needs next (S-21, S-22)", () => {
     it(name, () => assert.deepStrictEqual(nextSteps(input), expected))
   }
 
-  it("a whole-branch PR holds every chunk; a slice holds its own", () => {
+  it("each PR holds its own chunk, and says why its status is unknown", () => {
     const views = prViews({
-      shipped: [shipped(1, "branch")],
-      pushes: [pushed(1, "main", {}, "head")],
+      shipped: [shipped(1, "a")],
+      pushes: [pushed(1, "main", { a: "a1" })],
       chunks: current,
-      head,
       base: sha("base"),
       baseRef: "main",
       github: new Map([[number(1290), { pr: null, unreachable: "gh: could not resolve host" }]])
     })
-    assert.deepStrictEqual(views.map((pr) => [pr.chunks, pr.status, pr.unreachable]), [
-      [[id("a"), id("b"), id("c")], null, "gh: could not resolve host"]
+    assert.deepStrictEqual(views.map((pr) => [pr.chunk, pr.status, pr.unreachable]), [
+      [id("a"), null, "gh: could not resolve host"]
     ])
   })
 })
 
-const prView = (n: number, chunks: ReadonlyArray<string>, status: PrStatus | null, next: NextStep = none): PrView => ({
+const prView = (n: number, chunk: string, status: PrStatus | null, next: NextStep = none): PrView => ({
   number: number(1289 + n),
   url: "",
   head: `feature-${n}`,
   commit: sha(`c${n}`),
-  chunks: chunks.map((chunk) => id(chunk)),
+  chunk: id(chunk),
   status,
   unreachable: null,
   next
@@ -327,72 +237,132 @@ describe("verdict (S-19, section 13)", () => {
   const merged: PrStatus = { _tag: "Merged" }
   const closed: PrStatus = { _tag: "Closed" }
   const draft: PrStatus = { _tag: "Draft" }
+  const each = (status: PrStatus | null) => [prView(1, "a", status), prView(2, "b", status), prView(3, "c", status)]
   const cases: ReadonlyArray<readonly [string, ReadonlyArray<PrView>, ReturnType<typeof verdict>]> = [
     ["no PR", [], { _tag: "Open" }],
-    ["every chunk in a merged PR", [prView(1, ["a", "b", "c"], merged)], { _tag: "Locked", reason: "#1290 merged" }],
-    ["every chunk in a closed PR", [prView(1, ["a", "b", "c"], closed)], { _tag: "Locked", reason: "#1290 closed" }],
-    ["the bottom merged, the rest still on the stack", [prView(1, ["a"], merged)], { _tag: "Open" }],
-    ["the bottom merged, the rest in an open PR", [prView(1, ["a"], merged), prView(2, ["b", "c"], draft)], { _tag: "Open" }],
-    ["both merged", [prView(1, ["a"], merged), prView(2, ["b", "c"], merged)], { _tag: "Locked", reason: "2 PRs merged" }],
-    ["one merged, one closed", [prView(1, ["a"], merged), prView(2, ["b", "c"], closed)], { _tag: "Locked", reason: "2 PRs merged or closed" }],
-    ["status not known yet", [prView(1, ["a", "b", "c"], null)], { _tag: "Open" }],
-    ["closed, then shipped again in an open PR", [prView(1, ["a", "b", "c"], closed), prView(2, ["a", "b", "c"], draft)], {
+    ["one chunk, merged", [prView(1, "a", merged)], { _tag: "Locked", reason: "#1290 merged" }],
+    ["one chunk, closed", [prView(1, "a", closed)], { _tag: "Locked", reason: "#1290 closed" }],
+    ["the bottom merged, the rest still on the stack", [prView(1, "a", merged)], { _tag: "Open" }],
+    ["the bottom merged, the rest in open PRs", [prView(1, "a", merged), prView(2, "b", draft), prView(3, "c", draft)], {
       _tag: "Open"
-    }]
+    }],
+    ["every chunk merged", each(merged), { _tag: "Locked", reason: "3 PRs merged" }],
+    ["merged or closed", [prView(1, "a", merged), prView(2, "b", closed), prView(3, "c", merged)], {
+      _tag: "Locked",
+      reason: "3 PRs merged or closed"
+    }],
+    ["status not known yet", each(null), { _tag: "Open" }],
+    ["closed, then shipped again in an open PR", [...each(closed), prView(4, "a", draft)], { _tag: "Open" }]
   ]
   for (const [name, prs, expected] of cases) {
-    it(name, () => assert.deepStrictEqual(verdict(prs, current), expected))
+    const chunks = name.startsWith("one chunk") ? current.slice(0, 1) : current
+    it(name, () => assert.deepStrictEqual(verdict(prs, chunks), expected))
   }
 })
 
-describe("unshipped (what the Open PR dialog offers)", () => {
+describe("unshipped", () => {
   const merged: PrStatus = { _tag: "Merged" }
   const closed: PrStatus = { _tag: "Closed" }
   const draft: PrStatus = { _tag: "Draft" }
   const cases: ReadonlyArray<readonly [string, ReadonlyArray<PrView>, ReadonlyArray<string>]> = [
     ["no PR", [], ["a", "b", "c"]],
-    ["in an open PR", [prView(1, ["a"], draft)], ["b", "c"]],
-    ["in a merged PR", [prView(1, ["a"], merged)], ["b", "c"]],
-    ["in a closed PR: free to ship again", [prView(1, ["a", "b"], closed)], ["a", "b", "c"]],
-    ["closed, then shipped again", [prView(1, ["a", "b"], closed), prView(2, ["a"], draft)], ["b", "c"]],
-    ["status not known yet", [prView(1, ["a"], null)], ["b", "c"]]
+    ["in an open PR", [prView(1, "a", draft)], ["b", "c"]],
+    ["in a merged PR", [prView(1, "a", merged)], ["b", "c"]],
+    ["in a closed PR: free to ship again", [prView(1, "a", closed), prView(2, "b", closed)], ["a", "b", "c"]],
+    ["closed, then shipped again", [prView(1, "a", closed), prView(2, "b", closed), prView(3, "a", draft)], ["b", "c"]],
+    ["status not known yet", [prView(1, "a", null)], ["b", "c"]]
   ]
   for (const [name, prs, expected] of cases) {
     it(name, () => assert.deepStrictEqual(unshipped(current, prs).map((chunk) => chunk.id), expected.map((chunk) => id(chunk))))
   }
 })
 
-describe("shipTarget (S-20 all ticked, S-22 stacked)", () => {
-  const input = { branch: "feature", baseRef: "origin/main", chunks: 5 }
-  it("everything ticked, nothing shipped: the branch as is", () => {
-    assert.deepStrictEqual(shipTarget({ ...input, prs: [], ticked: 5 }), { _tag: "WholeBranch", branch: "feature", onto: "main" })
+describe("chunkBranch (one branch per chunk, named by its id since numbers change)", () => {
+  const cases: ReadonlyArray<readonly [string, string, ReadonlyArray<string>, string]> = [
+    ["a plan chunk", "write-batch", [], "feature-write-batch"],
+    ["a per-file chunk", "file:src/Frame Writer.ts", [], "feature-file-src-frame-writer-ts"],
+    ["the name is taken by a closed PR: the next free one", "write-batch", ["feature-write-batch"], "feature-write-batch-2"],
+    ["taken twice", "write-batch", ["feature-write-batch", "feature-write-batch-2"], "feature-write-batch-3"]
+  ]
+  for (const [name, chunk, taken, expected] of cases) {
+    it(name, () => assert.strictEqual(chunkBranch("feature", id(chunk), taken), expected))
+  }
+})
+
+describe("shipPlan (what ships next, and the PR each chunk's PR sits on)", () => {
+  const chunks = (...approvedNums: ReadonlyArray<number>) =>
+    planChunks.map((chunk) => ({ ...chunk, review: approvedNums.includes(chunk.num) ? approved : unreviewed }))
+  const planned = (approvedNums: ReadonlyArray<number>, prs: ReadonlyArray<PrView> = []) => {
+    const { levels, later } = shipPlan({ branch: "feature", baseRef: "origin/main", chunks: chunks(...approvedNums), prs })
+    return {
+      levels: levels.map((level) => [level.chunk.num, level.branch, level.onto.branch, level.onto.num]),
+      later: later.map((chunk) => chunk.num)
+    }
+  }
+  const draft: PrStatus = { _tag: "Draft" }
+  const pr = (n: number, chunk: string, status: PrStatus | null) => ({ ...prView(n, chunk, status), head: `feature-${chunk}` })
+  const cases: ReadonlyArray<readonly [string, ReturnType<typeof planned>, ReturnType<typeof planned>]> = [
+    ["01-03 and 05 approved: 01-03 ship, each on the one below, 01 on main", planned([1, 2, 3, 5]), {
+      levels: [
+        [1, "feature-write-batch", "main", null],
+        [2, "feature-commit-draft", "feature-write-batch", 1],
+        [3, "feature-retry-commit", "feature-commit-draft", 2]
+      ],
+      later: [4, 5]
+    }],
+    ["01 not approved: nothing ships", planned([2, 3]), { levels: [], later: [1, 2, 3, 4, 5] }],
+    ["every chunk approved", planned([1, 2, 3, 4, 5]), {
+      levels: [
+        [1, "feature-write-batch", "main", null],
+        [2, "feature-commit-draft", "feature-write-batch", 1],
+        [3, "feature-retry-commit", "feature-commit-draft", 2],
+        [4, "feature-writer-commits", "feature-retry-commit", 3],
+        [5, "feature-drop-legacy", "feature-writer-commits", 4]
+      ],
+      later: []
+    }],
+    ["01-03 shipped, 04 approved: 04-05 on top of 03's PR", planned([1, 2, 3, 4, 5], [
+      pr(1, "write-batch", draft),
+      pr(2, "commit-draft", draft),
+      pr(3, "retry-commit", draft)
+    ]), {
+      levels: [
+        [4, "feature-writer-commits", "feature-retry-commit", 3],
+        [5, "feature-drop-legacy", "feature-writer-commits", 4]
+      ],
+      later: []
+    }],
+    ["the PR below merged: on main", planned([1, 2], [pr(1, "write-batch", { _tag: "Merged" })]), {
+      levels: [[2, "feature-commit-draft", "main", null]],
+      later: [3, 4, 5]
+    }],
+    ["01's PR closed: 01 ships again on a new branch", planned([1], [pr(1, "write-batch", { _tag: "Closed" })]), {
+      levels: [[1, "feature-write-batch-2", "main", null]],
+      later: [2, 3, 4, 5]
+    }],
+    ["a shipped chunk no longer approved ends what ships", planned([2, 3], [pr(1, "write-batch", draft)]), {
+      levels: [],
+      later: [2, 3, 4, 5]
+    }]
+  ]
+  for (const [name, actual, expected] of cases) {
+    it(name, () => assert.deepStrictEqual(actual, expected))
+  }
+})
+
+describe("prText (each PR's title and body come from its chunk)", () => {
+  it("a planned chunk: its title and summary", () => {
+    assert.deepStrictEqual(prText({ title: "Queue frames", summary: "Adds `WriteBatch`.\nNothing uses it yet.", files: [] }), {
+      title: "Queue frames",
+      body: "Adds `WriteBatch`.\nNothing uses it yet."
+    })
   })
-  it("part of the stack: a new branch off the base", () => {
-    assert.deepStrictEqual(shipTarget({ ...input, prs: [], ticked: 3 }), { _tag: "Slice", branch: "feature-1", onto: "main", on: null })
-  })
-  it("more later: on top of the last PR", () => {
-    assert.deepStrictEqual(
-      shipTarget({ ...input, prs: [prView(1, ["a"], { _tag: "Draft" })], ticked: 1 }),
-      { _tag: "Slice", branch: "feature-2", onto: "feature-1", on: sha("c1") }
-    )
-  })
-  it("the last PR closed: on the PR under it, as if the closed one were not there", () => {
-    assert.deepStrictEqual(
-      shipTarget({ ...input, prs: [prView(1, ["a"], { _tag: "Draft" }), prView(2, ["b"], { _tag: "Closed" })], ticked: 1 }),
-      { _tag: "Slice", branch: "feature-3", onto: "feature-1", on: sha("c1") }
-    )
-  })
-  it("the only PR closed: a new branch off the base", () => {
-    assert.deepStrictEqual(
-      shipTarget({ ...input, prs: [prView(1, ["a", "b", "c", "d", "e"], { _tag: "Closed" })], ticked: 5 }),
-      { _tag: "Slice", branch: "feature-2", onto: "main", on: null }
-    )
-  })
-  it("the last PR merged: onto the base, still built on its commit", () => {
-    assert.deepStrictEqual(
-      shipTarget({ ...input, prs: [prView(1, ["a"], { _tag: "Merged" })], ticked: 1 }),
-      { _tag: "Slice", branch: "feature-2", onto: "main", on: sha("c1") }
-    )
+
+  it("a per-file chunk: a line naming its file", () => {
+    assert.deepStrictEqual(prText({ title: "src/a.ts", summary: null, files: [{ path: "src/a.ts" }] }), {
+      title: "src/a.ts",
+      body: "Changes `src/a.ts`."
+    })
   })
 })
 
@@ -401,13 +371,18 @@ describe("shipBlocked", () => {
   const cases: ReadonlyArray<readonly [string, Parameters<typeof shipBlocked>[0], string | null]> = [
     ["an approved chunk to ship", { branch: "feature", prs: [], chunks }, null],
     ["detached HEAD", { branch: null, prs: [], chunks }, "Check out a branch to open a PR"],
-    ["the first chunk left to ship is not approved", { branch: "feature", prs: [prView(1, ["a"], null)], chunks }, "Approve 02 first"],
+    ["the first chunk left to ship is not approved", { branch: "feature", prs: [prView(1, "a", null)], chunks }, "Approve 02 first"],
     ["a later chunk approved does not count", { branch: "feature", prs: [], chunks: [chunks[1]!, { ...chunks[0]!, num: 3 }] }, "Approve 02 first"],
-    ["nothing left to ship", { branch: "feature", prs: [prView(1, ["a", "b"], null)], chunks }, "Nothing left to ship"],
-    ["a PR to push first", { branch: "feature", prs: [prView(1, ["b"], null, push)], chunks }, "Push #1290 first"],
+    ["nothing left to ship", { branch: "feature", prs: [prView(1, "a", null), prView(2, "b", null)], chunks }, "Nothing left to ship"],
+    ["a shipped chunk no longer approved", {
+      branch: "feature",
+      prs: [prView(1, "a", null)],
+      chunks: [{ ...chunks[0]!, review: unreviewed }, { ...chunks[1]!, review: approved }]
+    }, "Approve 01 first"],
+    ["a PR to push first", { branch: "feature", prs: [prView(1, "b", null, push)], chunks }, "Push #1290 first"],
     ["a PR to restack first", {
       branch: "feature",
-      prs: [prView(1, ["b"], null, { _tag: "Retarget", onto: "main" })],
+      prs: [prView(1, "b", null, { _tag: "Retarget", onto: "main" })],
       chunks
     }, "Restack #1290 onto main first"]
   ]

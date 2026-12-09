@@ -15,7 +15,7 @@ const pr = (number: number, status: PrStatus | null, next: NextStep = { _tag: "N
   url: `https://github.invalid/pull/${number}`,
   head: `feature-${number - 1289}`,
   commit: CommitSha.make("c"),
-  chunks: [ChunkId.make("a")],
+  chunk: ChunkId.make("a"),
   status,
   unreachable,
   next

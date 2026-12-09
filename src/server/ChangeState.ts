@@ -54,9 +54,18 @@ import {
   type MessageId,
   type PrNumber,
   PushId,
-  SessionId
+  SessionId,
+  ShipId
 } from "../domain/ids"
-import { allApproved, type Change, type ChangeAt, changedSinceApproval, type DiffSettings, sameChange } from "../domain/review"
+import {
+  allApproved,
+  type Change,
+  type ChangeAt,
+  changedSinceApproval,
+  type DiffSettings,
+  type ReviewFacts,
+  sameChange
+} from "../domain/review"
 import { atPlanHead, checkPlan, clipToChunk, type Plan, type PlanFact, traceBack } from "../domain/plan"
 import { perFileStack, planStack, type Stack, stackHash } from "../domain/stack"
 import {
@@ -73,19 +82,20 @@ import {
 } from "../domain/session"
 import {
   type Fetched,
-  isClosedSelection,
   isFinished,
   lastUnmerged,
   notClosed,
   PrActionFailed,
   prsUnder,
+  prText,
   shipBlocked,
-  shipTarget,
+  type ShipLevel,
+  shipPlan,
+  type Shipped,
   type StackToolSetting,
-  trunkOf,
-  unshipped
+  trunkOf
 } from "../domain/ship"
-import { changeView, type ChangeView } from "../domain/view"
+import { changeView, type ChangeView, type ChunkSummary } from "../domain/view"
 import { Git, type GitError, type MergeConflict } from "../services/git/Git"
 import { StackTool } from "../services/stack-tool/StackTool"
 import { type Handing, Store } from "../services/store/Store"
@@ -158,7 +168,7 @@ export class ChangeState extends Context.Service<ChangeState, {
   readonly close: (write: CloseSession) => Effect.Effect<void, ChangeMoved>
   readonly openPr: (
     write: WriteShip
-  ) => Effect.Effect<{ number: PrNumber; url: string }, ChangeMoved | BadSelection | ShipBlocked | PrActionFailed>
+  ) => Effect.Effect<ReadonlyArray<{ number: PrNumber; url: string }>, ChangeMoved | BadSelection | ShipBlocked | PrActionFailed>
   readonly pushPr: (number: PrNumber, write: WritePush) => Effect.Effect<void, ChangeMoved | PrNotFound | PrActionFailed>
   readonly retargetPr: (number: PrNumber, write: WritePush) => Effect.Effect<void, ChangeMoved | PrNotFound | PrActionFailed>
   readonly refreshPrs: Effect.Effect<void>
@@ -534,6 +544,67 @@ export class ChangeState extends Context.Service<ChangeState, {
 
         const afterPrAction = refresh.pipe(Effect.andThen(refreshPrs))
 
+        const nextLevels = (view: ChangeView) => {
+          const blocked = shipBlocked(view)
+          return blocked !== null || view.branch === null
+            ? Effect.fail(new ShipBlocked({ reason: blocked ?? "" }))
+            : Effect.succeed(shipPlan({ branch: view.branch, baseRef, chunks: view.chunks, prs: view.prs }))
+        }
+
+        const shipLevel = Effect.fnUntraced(function*(
+          current: State,
+          facts: ReviewFacts,
+          level: ShipLevel<ChunkSummary>,
+          id: ShipId
+        ) {
+          const { view } = current
+          const { position, stack } = current.current
+          const inStack = notClosed(view.prs)
+          const top = inStack.at(-1)
+          const below = facts.shipped.find((shipped) => shipped.number === top?.number)
+          const under = below === undefined ? undefined : facts.pushes.findLast((push) => push.pr === below.id)
+          const { title, body } = prText(level.chunk)
+          const message = `${title}\n\n${body}`
+          const { commit, built } = yield* Effect.gen(function*() {
+            const fresh = yield* buildSlice({
+              stack,
+              chunks: [...inStack.map((pr) => pr.chunk), level.chunk.id],
+              base: position.base,
+              head: position.head,
+              parents: [top?.commit ?? position.base],
+              message
+            })
+            const landed = yield* keepingWhatLanded(fresh, under === undefined ? [] : [under], message)
+            if (under === undefined || top?.head === level.onto.branch) return { commit: landed, built: fresh }
+            const tip = yield* git.fetch(level.onto.branch)
+            return { commit: yield* restackOnto({ below: under.commit, onto: tip, top: landed, message }), built: fresh }
+          }).pipe(Effect.provideService(Git, git), prFailure("open"))
+          const opened = yield* stackTool.open({
+            branch: level.branch,
+            commit,
+            onto: level.onto.branch,
+            trunk: trunkOf(baseRef),
+            title,
+            body,
+            below: view.prs.filter((pr) => !isFinished(pr)).map((pr) => pr.number)
+          })
+          yield* store.ship(changeOf(current.current), {
+            id,
+            number: opened.number,
+            url: opened.url,
+            head: level.branch,
+            chunk: level.chunk.id
+          }, {
+            id: PushId.make(id),
+            pr: id,
+            commit,
+            onto: level.onto.branch,
+            on: lastUnmerged(inStack)?.commit ?? position.base,
+            built,
+            hashes: hashesOf(stack, [level.chunk.id])
+          }, yield* now)
+        })
+
         return ChangeState.of({
           views: Stream.unwrap(watched.pipe(Effect.as(SubscriptionRef.changes(state).pipe(Stream.map((current) => current.view))))),
           chunkFiles: Effect.fn("ChangeState.chunkFiles")(function*(hash, query) {
@@ -713,67 +784,25 @@ export class ChangeState extends Context.Service<ChangeState, {
             yield* refresh
           }),
           openPr: Effect.fn("ChangeState.openPr")(function*(write) {
-            const { current, facts } = yield* atHead(write.change)
-            const { view } = current
-            const { position, stack } = current.current
-            const done = facts.shipped.find((shipped) => shipped.id === write.id)
-            if (done !== undefined) return { number: done.number, url: done.url }
-            const blocked = shipBlocked(view)
-            if (blocked !== null || view.branch === null) return yield* new ShipBlocked({ reason: blocked ?? "" })
-            if (!isClosedSelection(unshipped(view.chunks, view.prs), write.chunks)) return yield* new BadSelection()
-            const target = shipTarget({
-              branch: view.branch,
-              baseRef,
-              prs: view.prs,
-              chunks: view.chunks.length,
-              ticked: write.chunks.length
-            })
-            const inStack = notClosed(view.prs)
-            const below = facts.shipped.find((shipped) => shipped.number === inStack.at(-1)?.number)
-            const under = below === undefined ? undefined : facts.pushes.findLast((push) => push.pr === below.id)
-            const message = `${write.title}\n\n${write.body}`
-            const { commit, built } = target._tag === "WholeBranch"
-              ? { commit: position.head, built: position.head }
-              : yield* Effect.gen(function*() {
-                const fresh = yield* buildSlice({
-                  stack,
-                  chunks: [...inStack.flatMap((pr) => pr.chunks), ...write.chunks],
-                  base: position.base,
-                  head: position.head,
-                  parents: [target.on ?? position.base],
-                  message
-                })
-                const landed = yield* keepingWhatLanded(fresh, under === undefined ? [] : [under], message)
-                if (under === undefined || inStack.at(-1)?.head === target.onto) return { commit: landed, built: fresh }
-                const tip = yield* git.fetch(target.onto)
-                return { commit: yield* restackOnto({ below: under.commit, onto: tip, top: landed, message }), built: fresh }
-              }).pipe(Effect.provideService(Git, git), prFailure("open"))
-            const opened = yield* stackTool.open({
-              branch: target.branch,
-              commit,
-              onto: target.onto,
-              trunk: trunkOf(baseRef),
-              title: write.title,
-              body: write.body,
-              below: view.prs.filter((pr) => !isFinished(pr)).map((pr) => pr.number)
-            })
-            yield* store.ship(write.change, {
-              id: write.id,
-              number: opened.number,
-              url: opened.url,
-              head: target.branch,
-              cover: target._tag === "WholeBranch" ? { _tag: "Branch" } : { _tag: "Chunks", ids: write.chunks }
-            }, {
-              id: PushId.make(write.id),
-              pr: write.id,
-              commit,
-              onto: target.onto,
-              on: lastUnmerged(inStack)?.commit ?? position.base,
-              built,
-              hashes: hashesOf(stack, write.chunks)
-            }, yield* now)
+            const idOf = (chunk: ChunkId) => ShipId.make(`${write.id}-${chunk}`)
+            const opened = (shipped: ReadonlyArray<Shipped>) =>
+              write.chunks.flatMap((chunk) =>
+                shipped.filter((pr) => pr.id === idOf(chunk)).map((pr) => ({ number: pr.number, url: pr.url }))
+              )
+            const before = yield* atHead(write.change)
+            const left = write.chunks.filter((chunk) => !before.facts.shipped.some((shipped) => shipped.id === idOf(chunk)))
+            if (left.length === 0) return opened(before.facts.shipped)
+            const { levels } = yield* nextLevels(before.current.view)
+            if (left.some((chunk, index) => levels[index]?.chunk.id !== chunk)) return yield* new BadSelection()
+            for (const chunk of left) {
+              const { current, facts } = yield* atHead(write.change)
+              const [level] = (yield* nextLevels(current.view)).levels
+              if (level?.chunk.id !== chunk) return yield* new BadSelection()
+              yield* shipLevel(current, facts, level, idOf(chunk))
+              yield* refresh
+            }
             yield* afterPrAction
-            return opened
+            return opened((yield* store.facts(write.change)).shipped)
           }, onePrActionAtATime.withPermit),
           pushPr: Effect.fn("ChangeState.pushPr")(function*(number, write) {
             const { current, pr, shipped, stacked, last, openBelow, done } = yield* onPr(number, write)
@@ -781,20 +810,18 @@ export class ChangeState extends Context.Service<ChangeState, {
             const { position, stack } = current.current
             const message = `Update ${pr.head}`
             const under = openBelow?.commit ?? position.base
-            const { commit, built } = shipped.cover._tag === "Branch"
-              ? { commit: position.head, built: position.head }
-              : yield* Effect.gen(function*() {
-                const fresh = yield* buildSlice({
-                  stack,
-                  chunks: stacked.flatMap((below) => below.chunks),
-                  base: position.base,
-                  head: position.head,
-                  parents: under === last.on ? [last.commit] : [last.commit, under],
-                  message
-                })
-                const landed = yield* keepingWhatLanded(fresh, [last, ...(openBelow === undefined ? [] : [openBelow])], message)
-                return { commit: landed, built: fresh }
-              }).pipe(Effect.provideService(Git, git), prFailure("push"))
+            const { commit, built } = yield* Effect.gen(function*() {
+              const fresh = yield* buildSlice({
+                stack,
+                chunks: stacked.map((below) => below.chunk),
+                base: position.base,
+                head: position.head,
+                parents: under === last.on ? [last.commit] : [last.commit, under],
+                message
+              })
+              const landed = yield* keepingWhatLanded(fresh, [last, ...(openBelow === undefined ? [] : [openBelow])], message)
+              return { commit: landed, built: fresh }
+            }).pipe(Effect.provideService(Git, git), prFailure("push"))
             yield* stackTool.push({ branch: pr.head, commit, lease: last.commit })
             yield* store.pushed({
               id: write.id,
@@ -803,7 +830,7 @@ export class ChangeState extends Context.Service<ChangeState, {
               onto: last.onto,
               on: under,
               built,
-              hashes: hashesOf(stack, pr.chunks)
+              hashes: hashesOf(stack, [pr.chunk])
             }, yield* now)
             yield* afterPrAction
           }, onePrActionAtATime.withPermit),

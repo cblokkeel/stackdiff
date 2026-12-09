@@ -114,13 +114,7 @@ export type WriteToAgent = typeof WriteToAgent.Type
 export const CloseSession = Schema.Struct({ change: ChangeAt, id: EventId, by: Schema.Literals(["agent", "reviewer"]) })
 export type CloseSession = typeof CloseSession.Type
 
-export const WriteShip = Schema.Struct({
-  change: ChangeAt,
-  id: ShipId,
-  chunks: Schema.NonEmptyArray(ChunkId),
-  title: Text,
-  body: Schema.String
-})
+export const WriteShip = Schema.Struct({ change: ChangeAt, id: ShipId, chunks: Schema.NonEmptyArray(ChunkId) })
 export type WriteShip = typeof WriteShip.Type
 
 const OpenedPr = Schema.Struct({ number: PrNumber, url: Schema.String })
@@ -206,7 +200,7 @@ class PrGroup extends HttpApiGroup.make("prs")
   .add(
     HttpApiEndpoint.post("open", "/prs", {
       payload: WriteShip,
-      success: OpenedPr,
+      success: Schema.Array(OpenedPr),
       error: [ChangeMoved, BadSelection, ShipBlocked, PrActionFailed]
     }),
     HttpApiEndpoint.post("push", "/prs/:number/push", { ...OnPr, error: [ChangeMoved, PrNotFound, PrActionFailed] }),

@@ -4,26 +4,14 @@ import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ChunkId, PrNumber, PushId, ShipId } from "../../../src/domain/ids"
 import { ChangeAt } from "../../../src/domain/review"
-import {
-  approvedPrefix,
-  draftPr,
-  neededBy,
-  numberRanges,
-  shipBlocked,
-  shipSelection,
-  shipTarget,
-  type PrView,
-  type ShipTarget,
-  unshipped
-} from "../../../src/domain/ship"
-import { changeAt, type ChangeView, type ChunkSummary } from "../../../src/domain/view"
+import { numberRanges, type Onto, type PrView, shipBlocked, shipPlan, type Tool, trunkOf } from "../../../src/domain/ship"
+import { changeAt, type ChangeView } from "../../../src/domain/view"
 import { Button } from "../../kit/Button"
-import { fileCount, plural } from "../../kit/ChunkRow"
+import { plural, twoDigits } from "../../kit/ChunkRow"
 import { ConfirmDialog } from "../../kit/Dialog"
-import { Field } from "../../kit/Field"
 import { ShipChunkRow } from "../../kit/ShipChunkRow"
-import { Tag } from "../../kit/Tag"
 import { LiveChange } from "../queries/LiveChange"
+import { StackToolChoice } from "../queries/StackToolChoice"
 import { ApiClient } from "../services/ApiClient"
 import "./PrActions.css"
 
@@ -32,9 +20,6 @@ export const PrActionsMessage = UiSchema.TaggedEnum({
   PressedNext: { number: PrNumber },
   MadePushId: { id: PushId },
   Updated: {},
-  Toggled: { chunk: ChunkId },
-  ChangedTitle: { text: Schema.String },
-  ChangedBody: { text: Schema.String },
   Confirmed: {},
   Closed: {},
   MadeShipId: { id: ShipId },
@@ -49,9 +34,7 @@ export class OpenPullRequest extends Command.Service<OpenPullRequest>()("stackdi
   args: {
     change: ChangeAt,
     id: ShipId,
-    chunks: Schema.NonEmptyArray(ChunkId),
-    title: Schema.String,
-    body: Schema.String
+    chunks: Schema.NonEmptyArray(ChunkId)
   },
   success: PrActionsMessage
 }) {
@@ -64,7 +47,7 @@ export class OpenPullRequest extends Command.Service<OpenPullRequest>()("stackdi
           PrActionFailed: ({ reason }) => failed(reason),
           ShipBlocked: ({ reason }) => failed(reason),
           ChangeMoved: () => failed("The branch changed. Nothing was opened."),
-          BadSelection: () => failed("Those chunks can't ship without the ones they depend on.")
+          BadSelection: () => failed("The chunks to ship changed. Look again and retry.")
         }),
         Effect.catch(() => failed("Couldn't reach the review server."))
       )
@@ -104,9 +87,6 @@ export const NewShipId = Command.make(
 
 const Model = Schema.Struct({
   open: Schema.Boolean,
-  ticked: Schema.Array(ChunkId),
-  title: Schema.NullOr(Schema.String),
-  body: Schema.NullOr(Schema.String),
   shipId: Schema.NullOr(ShipId),
   pushId: Schema.NullOr(PushId),
   sending: Schema.Boolean,
@@ -114,28 +94,19 @@ const Model = Schema.Struct({
 })
 type Model = typeof Model.Type
 
-const chunkWord = (count: number) => plural(count, "chunk", "chunks")
+const toolNames: Record<Tool, string> = { graphite: "Graphite", "gh-stack": "gh stack", git: "git + gh" }
 
-const openLabel = (count: number) => `Open PR · ${chunkWord(count)}`
+const planOf = (view: ChangeView) =>
+  shipPlan({ branch: view.branch ?? "", baseRef: view.base.ref, chunks: view.chunks, prs: view.prs })
 
-const tickedChunks = (view: ChangeView, ticked: ReadonlyArray<ChunkId>) =>
-  view.chunks.filter((chunk) => ticked.includes(chunk.id))
+const prCount = (count: number) => plural(count, "PR", "PRs")
 
-const drafted = (view: ChangeView, model: Model) => {
-  const draft = draftPr(tickedChunks(view, model.ticked), view.chunks.length)
-  return { title: model.title ?? draft.title, body: model.body ?? draft.body }
+const shipLabel = (view: ChangeView, count: number) => {
+  if (count === 0) return "Ship"
+  return view.prs.length === 0 ? `Ship ${plural(count, "chunk", "chunks")}` : `Ship ${count} more`
 }
 
-const targetOf = (view: ChangeView, ticked: number) =>
-  shipTarget({ branch: view.branch ?? "", baseRef: view.base.ref, prs: view.prs, chunks: view.chunks.length, ticked })
-
-const pushLine = (target: ShipTarget, staying: ReadonlyArray<ChunkSummary>) => {
-  if (target._tag === "WholeBranch") return `Pushes ${target.branch} as it is, for a PR into ${target.onto}`
-  const rest = staying.length === 0
-    ? ""
-    : ` · ${numberRanges(staying.map((chunk) => chunk.num))} ${staying.length === 1 ? "stays" : "stay"} on the stack, restacked on top`
-  return `Pushes ${target.branch} off ${target.onto}${rest}`
-}
+const ontoLabel = (onto: Onto) => onto.num === null ? onto.branch : twoDigits(onto.num)
 
 const NextStep = (h: Html.H<PrActionsMessage>, pr: PrView, model: Model) => {
   const label = pr.next._tag === "Push" ? `Push #${pr.number}` : `Restack #${pr.number}`
@@ -152,76 +123,48 @@ const NextStep = (h: Html.H<PrActionsMessage>, pr: PrView, model: Model) => {
   )
 }
 
-const Tags = <M>(h: Html.H<M>, chunk: ChunkSummary, needed: number | undefined, ticked: boolean) => [
-  needed !== undefined && Tag(h, { tone: "accent", label: `needed by ${String(needed).padStart(2, "0")}` }),
-  ticked && chunk.review._tag !== "Approved" && Tag(h, { tone: "neutral", label: "Not approved" })
-]
-
-const Dialog = (h: Html.H<PrActionsMessage>, view: ChangeView, model: Model) => {
-  const open = unshipped(view.chunks, view.prs)
-  const needed = neededBy(open, model.ticked)
-  const target = targetOf(view, model.ticked.length)
-  const { title, body } = drafted(view, model)
-  const staying = open.filter((chunk) => !model.ticked.includes(chunk.id))
+const Dialog = (h: Html.H<PrActionsMessage>, view: ChangeView, model: Model, tool: Tool | null) => {
+  const { levels, later } = planOf(view)
   const close = PrActionsMessage.Closed()
   const confirm = PrActionsMessage.Confirmed()
-  const cannot = model.ticked.length === 0 ? "Tick a chunk to ship" : title.trim() === "" ? "Give the PR a title" : undefined
   return ConfirmDialog(h, {
     key: "open-pr",
     open: model.open,
-    eyebrow: "Open PR",
-    title: target._tag === "WholeBranch" ? "Ship the whole stack" : "Ship part of the stack",
-    meta: `${target.branch} → ${target.onto}`,
+    eyebrow: "Open PRs",
+    title: tool === null ? "Ship stack" : `Ship stack · via ${toolNames[tool]}`,
+    meta: `${view.branch} → ${trunkOf(view.base.ref)}`,
     note: "Comments, chat and approvals stay on this machine.",
     body: [
       h.div.class("op-head").children(
-        h.span.class("op-label").children("Chunks · rail order"),
-        h.span.class("op-count").children(`${model.ticked.length} of ${open.length} ticked`)
+        h.span.class("op-label").children("One PR per chunk · bottom up")
       ),
-      h.div.class("op-rows").children(
-        open.map((chunk) => {
-          const ticked = model.ticked.includes(chunk.id)
-          return h.div.key(chunk.id).children(
-            ShipChunkRow(h, {
-              checked: ticked,
-              num: chunk.num,
-              title: chunk.title,
-              files: fileCount(chunk.files.length),
-              adds: chunk.adds,
-              dels: chunk.dels,
-              tags: Tags(h, chunk, needed.get(chunk.id), ticked),
-              onToggle: PrActionsMessage.Toggled({ chunk: chunk.id })
-            })
-          )
-        })
+      h.ol.class("op-rows").children(
+        levels.map(({ chunk, onto }) =>
+          ShipChunkRow(h, {
+            num: chunk.num,
+            title: chunk.title,
+            onto: ontoLabel(onto),
+            adds: chunk.adds,
+            dels: chunk.dels
+          })
+        )
       ),
-      h.div.class("op-fields").children(
-        Field(h, {
-          label: "Title",
-          hint: "Drafted from the ticked chunks",
-          multiline: false,
-          value: title,
-          onInput: (text) => PrActionsMessage.ChangedTitle({ text })
-        }),
-        Field(h, {
-          label: "Description",
-          hint: "Edit before opening",
-          multiline: true,
-          value: body,
-          onInput: (text) => PrActionsMessage.ChangedBody({ text })
-        }),
-        h.p.class("op-push").children(h.span.class("op-push-icon").attr("aria-hidden", "true"), pushLine(target, staying)),
-        model.failed !== null && h.p.class("op-error").attr("role", "alert").children(`Couldn't open the PR: ${model.failed}`)
+      h.div.class("op-foot").children(
+        later.length > 0 && h.p.class("op-later").children(
+          h.span.class("op-later-icon").attr("aria-hidden", "true"),
+          `${numberRanges(later.map((chunk) => chunk.num))} not approved yet: ship them later on top`
+        ),
+        model.failed !== null && h.p.class("op-error").attr("role", "alert").children(`Couldn't open the PRs: ${model.failed}`)
       )
     ],
     actions: [
       Button(h, { tone: "ghost", label: "Cancel", kbd: "Esc", onClick: close }),
       Button(h, {
         tone: "primary",
-        label: model.sending ? "Opening…" : openLabel(model.ticked.length),
+        label: model.sending ? "Opening…" : `Open ${prCount(levels.length)}`,
         kbd: "⌘↵",
         onClick: confirm,
-        ...(cannot === undefined ? {} : { disabled: cannot })
+        ...(levels.length === 0 ? { disabled: "Nothing to ship" } : {})
       })
     ],
     onSubmit: confirm,
@@ -233,19 +176,18 @@ export const PrActionsNoDeps = Html.component({
   name: "OpenPr",
   model: Model,
   message: PrActionsMessage,
-  queries: { change: { query: LiveChange, args: () => ({}) } }
+  queries: {
+    change: { query: LiveChange, args: () => ({}) },
+    tool: { query: StackToolChoice, args: () => ({}) }
+  }
 }).make({
   init: ($) =>
-    $.set({ open: false, ticked: [], title: null, body: null, shipId: null, pushId: null, sending: false, failed: null })
-      .run(NewShipId.make(), NewPushId.make()),
+    $.set({ open: false, shipId: null, pushId: null, sending: false, failed: null }).run(NewShipId.make(), NewPushId.make()),
   update: ($, message) => {
     const view = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value : undefined
-    const open = view === undefined ? [] : unshipped(view.chunks, view.prs)
     return PrActionsMessage.match(message, {
       PressedOpen: () =>
-        view === undefined || shipBlocked(view) !== null
-          ? $.model
-          : $.evolve({ open: true, ticked: approvedPrefix(open), title: null, body: null, failed: null }),
+        view === undefined || shipBlocked(view) !== null ? $.model : $.evolve({ open: true, failed: null }),
       PressedNext: ({ number }) => {
         const pr = view?.prs.find((candidate) => candidate.number === number)
         const id = $.model.pushId
@@ -255,17 +197,12 @@ export const PrActionsNoDeps = Html.component({
       },
       MadePushId: ({ id }) => $.evolve({ pushId: id }),
       Updated: () => $.evolve({ sending: false, pushId: null }).run(NewPushId.make()),
-      Toggled: ({ chunk }) => $.evolve({ ticked: shipSelection(open, $.model.ticked, chunk) }),
-      ChangedTitle: ({ text }) => $.evolve({ title: text }),
-      ChangedBody: ({ text }) => $.evolve({ body: text }),
       Confirmed: () => {
-        const [first, ...rest] = $.model.ticked
         const id = $.model.shipId
+        const [first, ...rest] = view === undefined ? [] : planOf(view).levels.map((level) => level.chunk.id)
         if (view === undefined || first === undefined || id === null || $.model.sending) return $.model
-        const { title, body } = drafted(view, $.model)
-        if (title.trim() === "") return $.model
         return $.evolve({ sending: true, failed: null }).run(
-          OpenPullRequest.make({ change: changeAt(view), id, chunks: [first, ...rest], title: title.trim(), body })
+          OpenPullRequest.make({ change: changeAt(view), id, chunks: [first, ...rest] })
         )
       },
       Closed: () => $.evolve({ open: false }),
@@ -277,26 +214,28 @@ export const PrActionsNoDeps = Html.component({
   view: (h, model) => {
     if (!AsyncResult.isSuccess(h.queries.change)) return h.span.class("op")
     const view = h.queries.change.value
-    const open = unshipped(view.chunks, view.prs)
     const waiting = view.prs.find((pr) => pr.next._tag !== "None")
     if (waiting !== undefined) return NextStep(h, waiting, model)
-    if (open.length === 0 || view.verdict._tag === "Locked") return h.span.class("op")
+    const { levels, later } = planOf(view)
+    if (levels.length + later.length === 0 || view.verdict._tag === "Locked") return h.span.class("op")
     const blocked = shipBlocked(view)
-    const count = approvedPrefix(open).length
+    const tool = AsyncResult.isSuccess(h.queries.tool) ? h.queries.tool.value.tool : null
     return h.span.class("op").children(
       Button(h, {
         tone: "secondary",
-        label: count === 0 ? "Open PR" : openLabel(count),
+        label: shipLabel(view, levels.length),
         onClick: PrActionsMessage.PressedOpen(),
         ...(blocked === null ? {} : { disabled: blocked })
       }),
-      Dialog(h, view, model)
+      Dialog(h, view, model, tool)
     )
   }
 })
 
 export const PrActions = PrActionsNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(LiveChange.layer, OpenPullRequest.layer, UpdatePullRequest.layer).pipe(Layer.provide(ApiClient.layer))
+    Layer.mergeAll(LiveChange.layer, StackToolChoice.layer, OpenPullRequest.layer, UpdatePullRequest.layer).pipe(
+      Layer.provide(ApiClient.layer)
+    )
   )
 )
