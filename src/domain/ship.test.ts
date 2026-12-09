@@ -3,11 +3,11 @@ import type { FileDiff, Hunk } from "./diff"
 import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, ShipId } from "./ids"
 import type { ChunkReview } from "./review"
 import {
+  approvedPrefix,
   applyHunks,
   draftPr,
   type Fetched,
   type GitHubPr,
-  initialTicks,
   isClosedSelection,
   neededBy,
   type NextStep,
@@ -76,18 +76,24 @@ describe("shipSelection (S-20: ticking ticks what it depends on, unticking untic
 const withReviews = (...approvedNums: ReadonlyArray<number>) =>
   planChunks.map((chunk) => ({ ...chunk, review: approvedNums.includes(chunk.num) ? approved : unreviewed }))
 
-describe("initialTicks (the button's count)", () => {
-  it("ticks approved chunks", () => {
-    assert.deepStrictEqual(initialTicks(withReviews(1, 2, 3)), ids(1, 2, 3))
-  })
+describe("approvedPrefix (what Open PR counts and ticks): chunks 01..k all approved, no gap", () => {
+  const changed: ChunkReview = { _tag: "Changed", since: CommitSha.make("old"), interdiff: null }
+  const cases: ReadonlyArray<readonly [string, ReadonlyArray<ChunkReview>, ReadonlyArray<number>]> = [
+    ["01 and 05 approved: only 01", [approved, unreviewed, unreviewed, unreviewed, approved], [1]],
+    ["01 to 03 approved", [approved, approved, approved, unreviewed, unreviewed], [1, 2, 3]],
+    ["every chunk approved", [approved, approved, approved, approved, approved], [1, 2, 3, 4, 5]],
+    ["01 not approved: nothing, whatever follows", [unreviewed, approved, approved, approved, approved], []],
+    ["a chunk changed since its approval ends the prefix", [approved, changed, approved, approved, approved], [1]],
+    ["nothing approved", [unreviewed, unreviewed, unreviewed, unreviewed, unreviewed], []],
+    ["an empty stack", [], []]
+  ]
 
-  it("ticks what an approved chunk depends on, approved or not", () => {
-    assert.deepStrictEqual(initialTicks(withReviews(4)), ids(1, 2, 3, 4))
-  })
-
-  it("ticks nothing before a review", () => {
-    assert.deepStrictEqual(initialTicks(withReviews()), [])
-  })
+  for (const [name, reviews, expected] of cases) {
+    it(name, () => {
+      const chunks = reviews.map((review, index) => ({ ...planChunks[index]!, review }))
+      assert.deepStrictEqual(approvedPrefix(chunks), ids(...expected))
+    })
+  }
 })
 
 describe("neededBy", () => {
@@ -391,11 +397,13 @@ describe("shipTarget (S-20 all ticked, S-22 stacked)", () => {
 })
 
 describe("shipBlocked", () => {
-  const chunks = [{ id: id("a"), review: approved }, { id: id("b"), review: unreviewed }]
+  const chunks = [{ id: id("a"), num: 1, review: approved }, { id: id("b"), num: 2, review: unreviewed }]
   const cases: ReadonlyArray<readonly [string, Parameters<typeof shipBlocked>[0], string | null]> = [
     ["an approved chunk to ship", { branch: "feature", prs: [], chunks }, null],
     ["detached HEAD", { branch: null, prs: [], chunks }, "Check out a branch to open a PR"],
-    ["nothing approved left to ship", { branch: "feature", prs: [prView(1, ["a"], null)], chunks }, "Approve a chunk first"],
+    ["the first chunk left to ship is not approved", { branch: "feature", prs: [prView(1, ["a"], null)], chunks }, "Approve 02 first"],
+    ["a later chunk approved does not count", { branch: "feature", prs: [], chunks: [chunks[1]!, { ...chunks[0]!, num: 3 }] }, "Approve 02 first"],
+    ["nothing left to ship", { branch: "feature", prs: [prView(1, ["a", "b"], null)], chunks }, "Nothing left to ship"],
     ["a PR to push first", { branch: "feature", prs: [prView(1, ["b"], null, push)], chunks }, "Push #1290 first"],
     ["a PR to restack first", {
       branch: "feature",

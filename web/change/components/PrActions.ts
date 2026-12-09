@@ -5,8 +5,8 @@ import { Html } from "effect/ui/html"
 import { ChunkId, PrNumber, PushId, ShipId } from "../../../src/domain/ids"
 import { ChangeAt } from "../../../src/domain/review"
 import {
+  approvedPrefix,
   draftPr,
-  initialTicks,
   neededBy,
   numberRanges,
   shipBlocked,
@@ -245,7 +245,7 @@ export const PrActionsNoDeps = Html.component({
       PressedOpen: () =>
         view === undefined || shipBlocked(view) !== null
           ? $.model
-          : $.evolve({ open: true, ticked: initialTicks(open), title: null, body: null, failed: null }),
+          : $.evolve({ open: true, ticked: approvedPrefix(open), title: null, body: null, failed: null }),
       PressedNext: ({ number }) => {
         const pr = view?.prs.find((candidate) => candidate.number === number)
         const id = $.model.pushId
@@ -282,7 +282,7 @@ export const PrActionsNoDeps = Html.component({
     if (waiting !== undefined) return NextStep(h, waiting, model)
     if (open.length === 0 || view.verdict._tag === "Locked") return h.span.class("op")
     const blocked = shipBlocked(view)
-    const count = initialTicks(open).length
+    const count = approvedPrefix(open).length
     return h.span.class("op").children(
       Button(h, {
         tone: "secondary",

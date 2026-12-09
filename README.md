@@ -152,9 +152,10 @@ starts no session.
 
 ## Pull requests
 
-Once a chunk is approved, **Open PR · 3 chunks** shows in the top bar. Its
-dialog lists the chunks not yet in a PR, in rail order, with the approved ones
-ticked. Ticking a chunk ticks the chunks it depends on (tagged "needed by 06",
+Once the first chunk not yet in a PR is approved, **Open PR · 3 chunks** shows in
+the top bar. It counts the approved run from that chunk on, with no gap: with 01
+and 05 approved and 02–04 not, it reads "Open PR · 1 chunk". Its dialog lists the
+chunks not yet in a PR, in rail order, with that run ticked. Ticking a chunk ticks the chunks it depends on (tagged "needed by 06",
 and Not approved if they are); unticking one unticks what depends on it. The
 title and description are drafted from the ticked chunks' summaries; edit them
 before you open the PR. Comments and approvals never go with it.

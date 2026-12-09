@@ -218,9 +218,9 @@ const dependentsOf = (chunks: ReadonlyArray<Pick<Shippable, "id" | "dependsOn">>
 const inRailOrder = (chunks: ReadonlyArray<{ readonly id: ChunkId }>, ids: ReadonlySet<ChunkId>) =>
   chunks.filter((chunk) => ids.has(chunk.id)).map((chunk) => chunk.id)
 
-export const initialTicks = (chunks: ReadonlyArray<Pick<Shippable, "id" | "dependsOn" | "review">>) => {
-  const approved = chunks.filter((chunk) => chunk.review._tag === "Approved").map((chunk) => chunk.id)
-  return inRailOrder(chunks, closure(chunks, approved, dependenciesOf(chunks)))
+export const approvedPrefix = (chunks: ReadonlyArray<Pick<Shippable, "id" | "review">>): ReadonlyArray<ChunkId> => {
+  const gap = chunks.findIndex((chunk) => chunk.review._tag !== "Approved")
+  return (gap === -1 ? chunks : chunks.slice(0, gap)).map((chunk) => chunk.id)
 }
 
 export const shipSelection = (
@@ -311,15 +311,16 @@ export const shipTarget = (input: {
 export const shipBlocked = (view: {
   readonly branch: string | null
   readonly prs: ReadonlyArray<PrView>
-  readonly chunks: ReadonlyArray<{ readonly id: ChunkId; readonly review: ChunkReview }>
+  readonly chunks: ReadonlyArray<Pick<Shippable, "id" | "num" | "review">>
 }): string | null => {
   if (view.branch === null) return "Check out a branch to open a PR"
   for (const pr of view.prs) {
     if (pr.next._tag === "Push") return `Push #${pr.number} first`
     if (pr.next._tag === "Retarget") return `Restack #${pr.number} onto ${pr.next.onto} first`
   }
-  const approved = unshipped(view.chunks, view.prs).some((chunk) => chunk.review._tag === "Approved")
-  return approved ? null : "Approve a chunk first"
+  const [next] = unshipped(view.chunks, view.prs)
+  if (next === undefined) return "Nothing left to ship"
+  return next.review._tag === "Approved" ? null : `Approve ${twoDigits(next.num)} first`
 }
 
 export type SliceFile =

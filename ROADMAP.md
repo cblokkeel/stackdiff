@@ -47,7 +47,8 @@ your reply reopens a thread for the next send, and a thread the agent is in stay
 its lines. The agent pill (waiting, working, offline, ended) is derived from the log and the waits open right
 now (S-34–S-42, R13, R15).
 
-**6. PR management** — Open PR (S-20) ships the ticked chunks as a commit built with git plumbing from the
+**6. PR management** — Open PR (S-20) counts and ticks the approved prefix of what is not shipped yet (01..k all
+approved, no gap: `approvedPrefix`) and ships the ticked chunks as a commit built with git plumbing from the
 merge base plus exactly their lines, so your branch, index and working tree never move; ticking pulls in what a
 chunk depends on (`shipSelection`), title and description are drafted from the summaries. Later PRs stack on the
 last one (S-22), Push sends one new commit when a shipped chunk changed (S-21), Restack merges the base into a PR

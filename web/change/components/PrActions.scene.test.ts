@@ -86,7 +86,7 @@ const row = (num: string) => HtmlLocator.role("checkbox", { name: new RegExp(`^$
 const dialog = HtmlLocator.role("dialog")
 
 describe("PrActions (S-20 to S-22)", () => {
-  it.effect("the button counts what it ships, and the dialog ticks the approved chunks in rail order", () =>
+  it.effect("the button counts the approved chunks from 01 with no gap, and the dialog ticks them", () =>
     Effect.gen(function*() {
       const s = yield* mounted
       s.loaded("change", viewOf(chunks(1, 2, 3)))
@@ -124,9 +124,11 @@ describe("PrActions (S-20 to S-22)", () => {
       const title = HtmlLocator.role("textbox", { name: /Title/ })
       const s = yield* mounted
       s.loaded("change", viewOf(chunks(1, 3)))
+        .expect(openButton(/^Open PR · 1 chunk$/)).toExist()
         .click(openButton(/^Open PR/))
         .type(title, "Batch frame writes")
         .click(row("02"))
+        .click(row("03"))
         .click(Locator.inside(dialog, openButton(/^Open PR · 3 chunks/)))
         .expectExact(OpenPullRequest.make({
           change: { branch: "feature", base: "origin/main", head },
@@ -168,7 +170,7 @@ describe("PrActions (S-20 to S-22)", () => {
     Effect.gen(function*() {
       const s = yield* mounted
       s.loaded("change", viewOf(chunks()))
-        .expect(openButton(/^Open PR$/)).toHaveAttribute("title", "Approve a chunk first")
+        .expect(openButton(/^Open PR$/)).toHaveAttribute("title", "Approve 01 first")
         .click(openButton(/^Open PR$/))
         .expect(dialog).toHaveCount(0)
     }))
