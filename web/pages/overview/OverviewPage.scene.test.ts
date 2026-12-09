@@ -11,7 +11,7 @@ import { DrawWiring, toMermaid } from "../../change/components/WiringDiagram"
 import { RecordVisit } from "../../change/services/RecordVisit"
 import { OverviewPageNoDeps } from "./OverviewPage"
 
-const chunk = (num: number, id: string, reviewed = false): ChunkSummary => ({
+const chunk = (num: number, id: string, approved = false): ChunkSummary => ({
   id: ChunkId.make(id),
   hash: ContentHash.make(`hash-${id}`),
   num,
@@ -19,7 +19,7 @@ const chunk = (num: number, id: string, reviewed = false): ChunkSummary => ({
   summary: null,
   dependsOn: [],
   files: [{ _tag: "Added", path: FilePath.make(`${id}.ts`), adds: 1, dels: 0 }],
-  review: reviewed ? { _tag: "Reviewed" } : { _tag: "Unreviewed" },
+  review: approved ? { _tag: "Approved" } : { _tag: "Unreviewed" },
   adds: 1,
   dels: 0
 })
@@ -45,7 +45,7 @@ const view: ChangeView = {
   overview,
   chunks: [chunk(1, "batch", true), chunk(2, "commit"), chunk(3, "writer")],
   totals: { files: 3, adds: 3, dels: 0 },
-  progress: { reviewed: 1, total: 3 },
+  progress: { approved: 1, total: 3 },
   review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
@@ -78,7 +78,7 @@ describe("OverviewPage (S-06)", () => {
         .expect(Locator.className("ho-to")).toHaveText("02 · 03")
     }))
 
-  it.effect("continues with the first chunk left to review", () =>
+  it.effect("continues with the first chunk left to approve", () =>
     Effect.gen(function*() {
       const s = yield* opened(view)
       s

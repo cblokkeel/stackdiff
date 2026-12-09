@@ -8,20 +8,22 @@ Rule and scenario ids below (R04, S-20…) point into that spec.
 **1. Open a branch** — `stackdiff open` starts a server per worktree and shows the branch's diff
 against its base, one chunk per file, live over SSE. Rail, chunk page with `@pierre/diffs`, J/K.
 
-**2. Mark reviewed + local state** — SQLite at `<git common dir>/stackdiff/review.db` holds facts only
-(a chunk marked at a content hash and head, per branch and base; the diff settings). Review state,
-progress and where to land are derived. M marks and unmarks (R04, S-08), progress 3/9 with the segment
-bar, "changed since your review" with an interdiff from `git diff <reviewed head> <head> -- <files>`
-(S-26), and the diff settings popover with Unified/Split and hide whitespace from `git diff -w` (S-12).
+**2. Approve chunks + local state** — SQLite at `<git common dir>/stackdiff/review.db` holds facts only
+(a chunk approved at a content hash and head, per branch and base; the diff settings). Chunk state, progress and
+where to land are derived. A approves and unapproves the chunk and moves to the next one left to approve (R04,
+S-08), progress 3/9 approved with the segment bar, "changed since approval" with an interdiff from
+`git diff <approved head> <head> -- <files>` (S-26), and the diff settings popover with Unified/Split and hide
+whitespace from `git diff -w` (S-12).
 
-**3. Comments, Send, Approve** — select lines to comment (S-11); the comment is stored with the commit
+**3. Comments, Send** — select lines to comment (S-11); the comment is stored with the commit
 and the text of its lines, and `relocate` follows the range through `git diff <commit> <head>` hunks, so
 it moves with its lines and turns Outdated, for good, once one of them changes or goes (R05, §14 deleted
 lines anchor on the old side). Replies, Resolve and Unresolve (S-25, R15). The rail marks chunks with open
-comments and the review lands there (S-24). Send comments `S` and Approve `A` record facts; the review
-state (Unreviewed, Reviewed with comments, Approved · N open comments) is derived from the content each
-verdict covered, so a rebase that keeps the content keeps it (S-13–S-18, §12).
-Every write carries the change it was made against and gets 409 when the branch or base moved.
+comments and the review lands there (S-24). Send comments `S` records a fact with the content it covered, so
+the change reads Reviewed with comments until the content changes, and a rebase that keeps the content keeps
+it (S-16, §12). The change is Approved (· N open comments) when every chunk is approved at its current hash;
+that is derived, never stored. Every write carries the change it was made against and gets 409 when the branch
+or base moved.
 
 **4a. Chunk plans + Overview** — the agent writes `plan.json` (ordered chunks with ids, titles, two-line
 summaries, dependencies and the lines each owns per file, plus Overview notes) and runs
@@ -36,7 +38,7 @@ handoffs) is pinned in the rail and is where the first open lands (S-06); chunk 
 what it relies on (S-09). Chunk files are fetched by hash and head; a draft keeps one id until it is saved.
 
 **4b. Agent sessions** — `open --plan` starts a session (the plan is what marks an agent; a plain `open` has
-none) that lasts until Approve or close. What reaches the agent is a log of events with ids, in order
+none) that lasts until the change is approved (the last chunk approved) or closed. What reaches the agent is a log of events with ids, in order
 (`review_comments` on Send, `comment` on Send to agent, `answer` when you reply where it asked, `approved`,
 `closed`); `wait` long-polls for the undelivered ones and the next `wait` counts them delivered, so nothing is
 lost and the offline queue is just the undelivered rows (S-41). `reply` takes one of Note, Fix (`--commit`) or
@@ -57,7 +59,7 @@ repo or by `stackdiff stack-tool`. Code only, never review data (R12).
 **Smaller items** — `bun run build` compiles one executable per platform with the web app embedded, a `v*` tag
 releases them, and `scripts/install.sh` installs one. `open` restarts a server whose version or code (a hash of the
 source, or the build id baked into the executable) changed. Logs of servers gone for over a week are removed when a
-server starts. Coming back lands on the first chunk left to review, or on the page you left once all are reviewed
+server starts. Coming back lands on the first chunk left to approve, or on the page you left once all are approved
 (S-07). An agent's fix commit that changed lines in another chunk reads "Addressed in 04 · a1c9e2f" (§10).
 
 ## Next
@@ -73,6 +75,10 @@ server starts. Coming back lands on the first chunk left to review, or on the pa
   (`skills/stackdiff/SKILL.md`) teaches it to write the plan. Without a plan, stackdiff falls back to
   one chunk per file. This also means no API keys and no AI cost.
 - **Agent sessions need comments**, so 2 → 3 → 4 is the shortest path to the agent loop.
+- **One Approve per chunk, none for the stack.** This departs from spec R08 and S-13–S-18 (one Approve per
+  stack, with prompts for unreviewed or changed chunks) by user decision: Mark reviewed and Approve were the
+  same act twice. Approval is per chunk; the change is approved when every chunk is, and the agent hears
+  `approved` then, once.
 
 ### PR management: one stack tool, picked per repo
 
@@ -101,7 +107,7 @@ checks out your branch.
   chat as "from removed chunk 05" (chat is undecided).
 - R11 (the Overview follows the stack) is the agent's job: a new plan replaces the Overview. Nodes whose chunk
   left the rail read "not in the stack".
-- §12 "chunk splits in two / two chunks merge" only happen through a new plan; review marks follow the id.
+- §12 "chunk splits in two / two chunks merge" only happen through a new plan; approvals follow the id.
 - PR comment count is issue comments plus reviews that commented or asked for changes; inline review comments
   need the GitHub API and are not counted.
 - After a rebase onto a newer base, the lowest PR must be pushed (it merges the new base in) before the next one opens.

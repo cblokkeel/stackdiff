@@ -4,7 +4,7 @@ import { Command, Component, Mount, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { ChunkId } from "../../../src/domain/ids"
 import { askedIn, type CommentView, openCommentsIn } from "../../../src/domain/comments"
-import { firstToReview } from "../../../src/domain/review"
+import { firstToApprove } from "../../../src/domain/review"
 import { prOf, type PrView } from "../../../src/domain/ship"
 import { type ChangeView, type Chunker, type ChunkSummary, neighbour } from "../../../src/domain/view"
 import { ChunkRow, type ChunkRowState, fileCount } from "../../kit/ChunkRow"
@@ -37,13 +37,13 @@ export const ScrollIntoView = Mount.make("ScrollIntoView", {}, (node: HTMLElemen
 
 export const chunkRowState = (chunk: ChunkSummary, current: ChunkId | null): ChunkRowState => {
   if (chunk.id === current) return "current"
-  return chunk.review._tag === "Reviewed" ? "reviewed" : "unreviewed"
+  return chunk.review._tag === "Approved" ? "approved" : "unreviewed"
 }
 
 const rowMeta = (chunk: ChunkSummary) => {
   if (chunk.review._tag !== "Changed") return fileCount(chunk.files.length)
   const { interdiff } = chunk.review
-  return interdiff === null ? "changed since review" : `+${interdiff.adds} −${interdiff.dels} since review`
+  return interdiff === null ? "changed since approval" : `+${interdiff.adds} −${interdiff.dels} since approval`
 }
 
 const commentNote = (comments: ReadonlyArray<CommentView>, chunk: ChunkId) => {
@@ -135,7 +135,7 @@ export const RailNoDeps = Html.component({
     const chunks = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value.chunks : []
     const current = currentChunk($.props.at)
     const target = current === null && message._tag === "PressedNext"
-      ? firstToReview(chunks)
+      ? firstToApprove(chunks)
       : neighbour(chunks, current, message._tag === "PressedNext" ? 1 : -1)?.id
     if (target === undefined) return $.model
     return $.run(AppNavigation.Chunk.push({ params: { id: target } }).pipe(Command.asNoop))

@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Layer, Ref, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Added, type FileDiff, Modified } from "../domain/diff"
-import { ApprovalId, ChunkId, CommentId, CommitSha, FilePath, SendId } from "../domain/ids"
+import { ChunkId, CommentId, CommitSha, FilePath, SendId } from "../domain/ids"
 import { Git, type TestRepo } from "../services/git/Git"
 import { StackTool } from "../services/stack-tool/StackTool"
 import { Store } from "../services/store/Store"
@@ -67,26 +67,26 @@ describe("ChangeState", () => {
       ])
     }))
 
-  it.effect("flips a reviewed chunk to changed with its interdiff, and keeps the others reviewed (S-26)", () =>
+  it.effect("flips an approved chunk to changed with its interdiff, and keeps the others approved (S-26)", () =>
     Effect.gen(function*() {
       const repo = yield* Ref.make(before)
 
       const view = yield* Effect.gen(function*() {
         const state = yield* ChangeState
         const first = yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
-        for (const chunk of first.chunks) yield* state.mark({ change: { branch: "feature", base: "main", head: first.head }, chunk: chunk.id, hash: chunk.hash })
+        for (const chunk of first.chunks) yield* state.approve({ change: { branch: "feature", base: "main", head: first.head }, chunk: chunk.id, hash: chunk.hash })
         yield* commit(repo, after)
         return yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
       }).pipe(Effect.provide(live(repo)))
 
       assert.deepStrictEqual(view.chunks.map((chunk) => [chunk.title, chunk.review]), [
         ["a.ts", { _tag: "Changed", since: before.head, interdiff: { adds: 1, dels: 1 } }],
-        ["b.ts", { _tag: "Reviewed" }]
+        ["b.ts", { _tag: "Approved" }]
       ])
-      assert.deepStrictEqual(view.progress, { reviewed: 1, total: 2 })
+      assert.deepStrictEqual(view.progress, { approved: 1, total: 2 })
     }))
 
-  it.effect("keeps a chunk reviewed when a rebase leaves its content as it was (R04)", () =>
+  it.effect("keeps a chunk approved when a rebase leaves its content as it was (R04)", () =>
     Effect.gen(function*() {
       const repo = yield* Ref.make(before)
       const rebased = { ...before, head: CommitSha.make("rebased"), mergeBase: CommitSha.make("newer-main") }
@@ -94,15 +94,15 @@ describe("ChangeState", () => {
       const view = yield* Effect.gen(function*() {
         const state = yield* ChangeState
         const first = yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
-        for (const chunk of first.chunks) yield* state.mark({ change: { branch: "feature", base: "main", head: first.head }, chunk: chunk.id, hash: chunk.hash })
+        for (const chunk of first.chunks) yield* state.approve({ change: { branch: "feature", base: "main", head: first.head }, chunk: chunk.id, hash: chunk.hash })
         yield* commit(repo, rebased)
         return yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
       }).pipe(Effect.provide(live(repo)))
 
-      assert.deepStrictEqual([view.head, view.progress], [rebased.head, { reviewed: 2, total: 2 }])
+      assert.deepStrictEqual([view.head, view.progress], [rebased.head, { approved: 2, total: 2 }])
     }))
 
-  it.effect("keeps Approved through a rebase that leaves the content as it was, and drops it on a real change", () =>
+  it.effect("keeps the change Approved through a rebase that leaves the content as it was, and drops it on a real change", () =>
     Effect.gen(function*() {
       const repo = yield* Ref.make(before)
       const rebased = { ...before, head: CommitSha.make("rebased"), mergeBase: CommitSha.make("newer-main") }
@@ -111,22 +111,17 @@ describe("ChangeState", () => {
         const state = yield* ChangeState
         const latest = state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
         const first = yield* latest
-        yield* state.approve({
-          change: { branch: "feature", base: "main", head: first.head },
-          id: ApprovalId.make("a1"),
-          approved: first.head,
-          summary: null
-        })
+        for (const chunk of first.chunks) yield* state.approve({ change: { branch: "feature", base: "main", head: first.head }, chunk: chunk.id, hash: chunk.hash })
         yield* commit(repo, rebased)
         const afterRebase = (yield* latest).review
         yield* commit(repo, { ...after, mergeBase: rebased.mergeBase })
         return [afterRebase, (yield* latest).review]
       }).pipe(Effect.provide(live(repo)))
 
-      assert.deepStrictEqual(states, [{ _tag: "Approved", head: before.head, openComments: 0 }, { _tag: "Unreviewed" }])
+      assert.deepStrictEqual(states, [{ _tag: "Approved", openComments: 0 }, { _tag: "Unreviewed" }])
     }))
 
-  it.effect("says the interdiff is unknown when the reviewed commit is gone", () =>
+  it.effect("says the interdiff is unknown when the approved commit is gone", () =>
     Effect.gen(function*() {
       const repo = yield* Ref.make(before)
 
@@ -134,7 +129,7 @@ describe("ChangeState", () => {
         const state = yield* ChangeState
         const first = yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
         const a = first.chunks[0]!
-        yield* state.mark({ change: { branch: "feature", base: "main", head: CommitSha.make("gone") }, chunk: a.id, hash: a.hash })
+        yield* state.approve({ change: { branch: "feature", base: "main", head: CommitSha.make("gone") }, chunk: a.id, hash: a.hash })
         yield* commit(repo, after)
         return yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
       }).pipe(Effect.provide(live(repo)))
@@ -160,14 +155,14 @@ describe("ChangeState", () => {
               )
           }))
       ).pipe(Layer.provide(Git.layerTest(repo)))
-      const markOfBSignals = Layer.effect(
+      const approvalOfBSignals = Layer.effect(
         Store,
         Effect.map(Store, (store) =>
           Store.of({
             ...store,
-            mark: (change, mark) =>
-              store.mark(change, mark).pipe(
-                Effect.andThen(mark.chunk === b ? Deferred.succeed(stored, undefined) : Effect.void)
+            approve: (change, approval) =>
+              store.approve(change, approval).pipe(
+                Effect.andThen(approval.chunk === b ? Deferred.succeed(stored, undefined) : Effect.void)
               )
           }))
       ).pipe(Layer.provide(Store.layerMemory))
@@ -177,18 +172,18 @@ describe("ChangeState", () => {
         const first = yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
         const change = { branch: "feature", base: "main", head: first.head }
         const [a, bAtOne] = first.chunks
-        yield* state.mark({ change, chunk: a!.id, hash: a!.hash })
+        yield* state.approve({ change, chunk: a!.id, hash: a!.hash })
         yield* commit(repo, after)
         yield* Deferred.await(waiting)
-        yield* state.mark({ change, chunk: b, hash: bAtOne!.hash })
+        yield* state.approve({ change, chunk: b, hash: bAtOne!.hash })
         return yield* state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
       }).pipe(Effect.provide(ChangeState.layer({ baseRef: "main" }).pipe(
-        Layer.provide([interdiffWaitsForTheWrite, markOfBSignals, StackTool.layerTest({})])
+        Layer.provide([interdiffWaitsForTheWrite, approvalOfBSignals, StackTool.layerTest({})])
       )))
 
       assert.deepStrictEqual([view.head, view.chunks.map((chunk) => chunk.review._tag)], [
         after.head,
-        ["Changed", "Reviewed"]
+        ["Changed", "Approved"]
       ])
     }))
   it.effect("keeps a comment in place when git can't follow it to a new commit, and doesn't mark it outdated", () =>

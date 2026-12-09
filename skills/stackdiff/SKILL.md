@@ -54,7 +54,7 @@ git diff --find-renames $(git merge-base main HEAD) HEAD
 - `chunks`, in review order. One chunk = one idea a reviewer can judge alone.
   A type and its only caller stay together.
 - `id`: kebab-case, stable. Keep the same ids when you send a new plan, so
-  the user's review marks and comments stay on them. `new-changes` is taken.
+  the user's approvals and comments stay on them. `new-changes` is taken.
 - `summary`: two lines, backticks for code. The second line names what the
   chunk relies on.
 - `dependsOn`: ids of earlier chunks only.
@@ -128,8 +128,9 @@ listening. The same event can come twice: skip an `id` you already handled.
   `stackdiff reply <id> --question "<question>"`; the answer comes back as an
   `answer` event. `--commit` and `--question` don't go together.
 - `answer`: finish that comment with the answer, as above.
-- `approved`: the user approved `head`. Tell them in one line and stop. Do not
-  push or open a PR unless they ask.
+- `approved`: the user approved every chunk at `head`, so the whole change is
+  approved. It comes once and ends the session. Tell them in one line and stop.
+  Do not push or open a PR unless they ask.
 - `closed`: the user ended the session. Stop.
 - `--commit` takes a commit of this branch (a short sha is fine); any other
   is refused with exit 1.

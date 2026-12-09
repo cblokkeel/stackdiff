@@ -99,7 +99,7 @@ export const AgentSessionNoDeps = Html.component({
           note: "Only this machine. The review stays as it is.",
           body: [
             h.p.class("as-text").children(
-              `${session.agent} hears "closed" on its next wait and stops listening. Your comments, marks and replies stay.`
+              `${session.agent} hears "closed" on its next wait and stops listening. Your comments, approvals and replies stay.`
             ),
             model.failed !== null && h.p.class("as-error").attr("role", "alert").children(failureNote[model.failed])
           ],

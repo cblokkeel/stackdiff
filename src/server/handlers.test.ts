@@ -7,7 +7,7 @@ import packageJson from "../../package.json" with { type: "json" }
 import { Api, PlanRefused, type WriteAgentReply } from "../api/Api"
 import { Added, Deleted, type FileDiff, Modified } from "../domain/diff"
 import { Plan } from "../domain/plan"
-import { ApprovalId, ChunkId, CommentId, CommitSha, EventId, FilePath, MessageId, PlanId, ReplyId, SendId } from "../domain/ids"
+import { ChunkId, CommentId, CommitSha, EventId, FilePath, MessageId, PlanId, ReplyId, SendId } from "../domain/ids"
 import type { Page } from "../domain/review"
 import type { AgentStatus } from "../domain/session"
 import type { ChangeView, ChunkSummary } from "../domain/view"
@@ -76,7 +76,7 @@ const latestView = Effect.gen(function*() {
   return yield* views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
 })
 
-const markOf = (chunk: ChunkSummary, head: CommitSha) => ({ change: changeAt(head), chunk: chunk.id, hash: chunk.hash })
+const approvalOf = (chunk: ChunkSummary, head: CommitSha) => ({ change: changeAt(head), chunk: chunk.id, hash: chunk.hash })
 
 describe("Api handlers", () => {
   it.effect("reports the package version and the build of the running code on health", () =>
@@ -106,25 +106,25 @@ describe("Api handlers", () => {
       })
     ))
 
-  it.effect("marks and unmarks a chunk, and retrying either is harmless", () =>
+  it.effect("approves and unapproves a chunk, and retrying either is harmless", () =>
     withRepo(() =>
       Effect.gen(function*() {
         const api = yield* client
         const [a] = (yield* latestView).chunks
         const states = []
 
-        yield* api.change.mark({ payload: markOf(a!, first.head) })
-        yield* api.change.mark({ payload: markOf(a!, first.head) })
+        yield* api.change.approve({ payload: approvalOf(a!, first.head) })
+        yield* api.change.approve({ payload: approvalOf(a!, first.head) })
         states.push((yield* latestView).progress)
-        yield* api.change.unmark({ payload: { change: changeAt(first.head), chunk: a!.id } })
-        yield* api.change.unmark({ payload: { change: changeAt(first.head), chunk: a!.id } })
+        yield* api.change.unapprove({ payload: { change: changeAt(first.head), chunk: a!.id } })
+        yield* api.change.unapprove({ payload: { change: changeAt(first.head), chunk: a!.id } })
         states.push((yield* latestView).progress)
 
-        assert.deepStrictEqual(states, [{ reviewed: 1, total: 2 }, { reviewed: 0, total: 2 }])
+        assert.deepStrictEqual(states, [{ approved: 1, total: 2 }, { approved: 0, total: 2 }])
       })
     ))
 
-  it.effect("pushes the new view to every open stream when a chunk is marked", () =>
+  it.effect("pushes the new view to every open stream when a chunk is approved", () =>
     withRepo(() =>
       Effect.gen(function*() {
         const api = yield* client
@@ -132,13 +132,13 @@ describe("Api handlers", () => {
         const views = yield* api.change.view()
         const received = yield* views.pipe(
           Stream.tap((view) =>
-            view.progress.reviewed === 0 ? api.change.mark({ payload: markOf(a!, first.head) }) : Effect.void
+            view.progress.approved === 0 ? api.change.approve({ payload: approvalOf(a!, first.head) }) : Effect.void
           ),
           Stream.take(2),
           Stream.runCollect
         )
 
-        assert.deepStrictEqual(received.map((view) => view.chunks[0]?.review._tag), ["Unreviewed", "Reviewed"])
+        assert.deepStrictEqual(received.map((view) => view.chunks[0]?.review._tag), ["Unreviewed", "Approved"])
       })
     ))
 
@@ -189,7 +189,7 @@ describe("Api handlers", () => {
       })
     ))
 
-  it.effect("serves what changed in a chunk since the head it was reviewed at", () =>
+  it.effect("serves what changed in a chunk since the head it was approved at", () =>
     withRepo((repo) =>
       Effect.gen(function*() {
         const api = yield* client
@@ -455,31 +455,34 @@ describe("Comments over the api", () => {
       })
     ))
 
-  it.effect("approves the head you saw, with open comments counted (S-14, S-18)", () =>
+  it.effect("approves the change once every chunk is, and keeps its comments open (S-14)", () =>
     withCommentRepo(() =>
       Effect.gen(function*() {
         const api = yield* client
         yield* writeNit()
         yield* api.change.send({ payload: { change: changeAt(written.head), id: SendId.make("s1"), summary: null } })
-        yield* api.change.approve({
-          payload: { change: changeAt(written.head), id: ApprovalId.make("a1"), approved: written.head, summary: null }
-        })
+        const [chunk] = (yield* latestView).chunks
+        yield* api.change.approve({ payload: approvalOf(chunk!, written.head) })
+        const view = yield* latestView
 
-        assert.deepStrictEqual((yield* latestView).review, { _tag: "Approved", head: written.head, openComments: 1 })
+        assert.deepStrictEqual([view.review, view.comments.map((comment) => comment.state._tag)], [
+          { _tag: "Approved", openComments: 1 },
+          ["Open"]
+        ])
       })
     ))
 })
 
-it.effect("answers 409 to a mark made against another branch", () =>
+it.effect("answers 409 to an approval made against another branch", () =>
   withRepo(() =>
     Effect.gen(function*() {
       const api = yield* client
       const [a] = (yield* latestView).chunks
       const error = yield* Effect.flip(
-        api.change.mark({ payload: { ...markOf(a!, first.head), change: changeAt(first.head, "other") } })
+        api.change.approve({ payload: { ...approvalOf(a!, first.head), change: changeAt(first.head, "other") } })
       )
 
-      assert.deepStrictEqual([error._tag, (yield* latestView).progress.reviewed], ["ChangeMoved", 0])
+      assert.deepStrictEqual([error._tag, (yield* latestView).progress.approved], ["ChangeMoved", 0])
     })
   ))
 
@@ -803,22 +806,27 @@ describe("Agent sessions over the api (section 11)", () => {
       })
     ))
 
-  it.effect("Approve ends the session: wait prints approved, then the session is over (S-42)", () =>
-    withCommentRepo(() =>
+  it.effect("approving the last chunk ends the session once; unapproving does not reopen it (S-42)", () =>
+    withRepo(() =>
       Effect.gen(function*() {
         const api = yield* client
-        const { session } = yield* opened()
-        yield* api.change.approve({
-          payload: { change: changeAt(written.head), id: ApprovalId.make("a1"), approved: written.head, summary: null }
-        })
-        const ended = (yield* latestView).session?.status
+        const { session } = yield* opened(first.head)
+        const [a, b] = (yield* latestView).chunks
+        yield* api.change.approve({ payload: approvalOf(a!, first.head) })
+        const partly = (yield* latestView).session?.status._tag
+        yield* api.change.approve({ payload: approvalOf(b!, first.head) })
+        yield* api.change.approve({ payload: approvalOf(b!, first.head) })
+        yield* api.change.unapprove({ payload: { change: changeAt(first.head), chunk: b!.id } })
+        yield* api.change.approve({ payload: approvalOf(b!, first.head) })
+        const ended = (yield* latestView).session?.status._tag
         const { events } = yield* waitFor()
         const after = yield* Effect.flip(waitFor())
-        const next = yield* opened()
+        const next = yield* opened(first.head)
 
-        assert.deepStrictEqual([ended, events, after._tag, next.session === session], [
-          { _tag: "Ended" },
-          [{ type: "approved", id: EventId.make("a1"), session, head: written.head }],
+        assert.deepStrictEqual([partly, ended, events, after._tag, next.session === session], [
+          "Offline",
+          "Ended",
+          [{ type: "approved", id: EventId.make(`${session}-approved`), session, head: first.head }],
           "SessionEnded",
           false
         ])

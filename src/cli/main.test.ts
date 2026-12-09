@@ -103,6 +103,10 @@ const viewJson = async () => {
   return JSON.parse(text.split("\n").find((line) => line.startsWith("data:"))!.slice(5))
 }
 
+const approveEvery = async (change: { branch: string; base: string; head: string }) => {
+  for (const chunk of (await viewJson()).chunks) await post("/review/approve", { change, chunk: chunk.id, hash: chunk.hash })
+}
+
 const untilAgent = async (status: string) => {
   while (statusJson().session?.status._tag !== status) await Bun.sleep(50)
 }
@@ -166,9 +170,14 @@ describe("the agent loop (section 11)", () => {
 
     const secondWait = waitInBackground("--timeout", "60s")
     await untilWaiting()
-    await post("/review/approve", { change: { ...change, head: fix }, id: "a-loop", approved: fix, summary: null })
+    await approveEvery({ ...change, head: fix })
     const approved = await secondWait
-    expect([approved.exitCode, JSON.parse(approved.stdout)]).toEqual([0, { type: "approved", id: "a-loop", session, head: fix }])
+    expect([approved.exitCode, JSON.parse(approved.stdout)]).toEqual([0, {
+      type: "approved",
+      id: `${session}-approved`,
+      session,
+      head: fix
+    }])
     expect(stackdiff("wait").exitCode).toBe(4)
 
     const reopened = stackdiff("open", "--no-browser", "--plan", writePlan("loop.json", planOwning(["a.ts", "b.ts"])))
@@ -192,10 +201,10 @@ describe("the agent loop (section 11)", () => {
     await Bun.sleep(3_000)
     await untilWaiting()
     const head = git("rev-parse", "HEAD").stdout.trim()
-    await post("/review/approve", { change: { branch: "feature", base: "main", head }, id: "a-restart", approved: head, summary: null })
+    await approveEvery({ branch: "feature", base: "main", head })
 
     const heard = await waiting
-    expect([heard.exitCode, JSON.parse(heard.stdout)]).toEqual([0, { type: "approved", id: "a-restart", session, head }])
+    expect([heard.exitCode, JSON.parse(heard.stdout)]).toEqual([0, { type: "approved", id: `${session}-approved`, session, head }])
   }, 60_000)
 })
 

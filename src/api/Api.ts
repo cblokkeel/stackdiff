@@ -3,7 +3,6 @@ import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/ht
 import { AgentReply, Anchor } from "../domain/comments"
 import { FileDiff } from "../domain/diff"
 import {
-  ApprovalId,
   ChunkId,
   CommentId,
   CommitSha,
@@ -70,7 +69,6 @@ export class ShipBlocked extends Schema.TaggedError<ShipBlocked>()("ShipBlocked"
 }, { httpApiStatus: 409 }) {}
 
 const Text = Schema.String.check(Schema.isMinLength(1))
-const Summary = Schema.NullOr(Text)
 
 export const WriteComment = Schema.Struct({ change: ChangeAt, id: CommentId, chunk: ChunkId, ...Anchor.fields, body: Text })
 export type WriteComment = typeof WriteComment.Type
@@ -78,20 +76,17 @@ export type WriteComment = typeof WriteComment.Type
 export const WriteReply = Schema.Struct({ change: ChangeAt, id: ReplyId, body: Text })
 export type WriteReply = typeof WriteReply.Type
 
-export const WriteSend = Schema.Struct({ change: ChangeAt, id: SendId, summary: Summary })
+export const WriteSend = Schema.Struct({ change: ChangeAt, id: SendId, summary: Schema.NullOr(Text) })
 export type WriteSend = typeof WriteSend.Type
 
-export const WriteApproval = Schema.Struct({ change: ChangeAt, id: ApprovalId, approved: CommitSha, summary: Summary })
+export const WriteApproval = Schema.Struct({ change: ChangeAt, chunk: ChunkId, hash: ContentHash })
 export type WriteApproval = typeof WriteApproval.Type
-
-export const WriteMark = Schema.Struct({ change: ChangeAt, chunk: ChunkId, hash: ContentHash })
-export type WriteMark = typeof WriteMark.Type
 
 export const WriteVisit = Schema.Struct({ change: ChangeAt, page: Page })
 export type WriteVisit = typeof WriteVisit.Type
 
-export const WriteUnmark = Schema.Struct({ change: ChangeAt, chunk: ChunkId })
-export type WriteUnmark = typeof WriteUnmark.Type
+export const WriteUnapproval = Schema.Struct({ change: ChangeAt, chunk: ChunkId })
+export type WriteUnapproval = typeof WriteUnapproval.Type
 
 export const WritePlan = Schema.Struct({ change: ChangeAt, id: PlanId, plan: Plan })
 export type WritePlan = typeof WritePlan.Type
@@ -163,8 +158,8 @@ class ChangeGroup extends HttpApiGroup.make("change")
       success: Schema.Array(FileDiff),
       error: ChunkNotFound
     }),
-    HttpApiEndpoint.post("mark", "/review/mark", { payload: WriteMark, error: ChangeMoved }),
-    HttpApiEndpoint.post("unmark", "/review/unmark", { payload: WriteUnmark, error: ChangeMoved }),
+    HttpApiEndpoint.post("approve", "/review/approve", { payload: WriteApproval, error: [ChangeMoved, ReviewLocked] }),
+    HttpApiEndpoint.post("unapprove", "/review/unapprove", { payload: WriteUnapproval, error: [ChangeMoved, ReviewLocked] }),
     HttpApiEndpoint.put("setDiffSettings", "/settings/diff", { payload: DiffSettings }),
     HttpApiEndpoint.put("visit", "/review/visit", { payload: WriteVisit, error: ChangeMoved }),
     HttpApiEndpoint.post("comment", "/comments", { payload: WriteComment, error: [ChangeMoved, RangeNotInChunk] }),
@@ -172,7 +167,6 @@ class ChangeGroup extends HttpApiGroup.make("change")
     HttpApiEndpoint.post("resolve", "/comments/:comment/resolve", { ...OnComment, payload: WriteOnComment }),
     HttpApiEndpoint.post("unresolve", "/comments/:comment/unresolve", { ...OnComment, payload: WriteOnComment }),
     HttpApiEndpoint.post("send", "/review/send", { payload: WriteSend, error: [ChangeMoved, ReviewLocked] }),
-    HttpApiEndpoint.post("approve", "/review/approve", { payload: WriteApproval, error: [ChangeMoved, ReviewLocked] }),
     HttpApiEndpoint.post("plan", "/plans", { payload: WritePlan, error: [ChangeMoved, PlanRefused] }),
     HttpApiEndpoint.post("sendToAgent", "/comments/:comment/send", {
       params: { comment: CommentId },

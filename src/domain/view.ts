@@ -16,11 +16,12 @@ import {
 } from "./comments"
 import { ChunkId, type CommentId, CommitSha, ContentHash, FilePath, type PrNumber } from "./ids"
 import {
+  allApproved,
   ChunkReview,
   chunkReview,
   Counts,
   DiffSettings,
-  firstToReview,
+  firstToApprove,
   Page,
   progress,
   type ReviewFacts,
@@ -67,7 +68,7 @@ export const ChangeView = Schema.Struct({
   overview: Schema.NullOr(Overview),
   chunks: Schema.Array(ChunkSummary),
   totals: Schema.Struct({ files: Schema.Int, ...CountFields }),
-  progress: Schema.Struct({ reviewed: Schema.Int, total: Schema.Int }),
+  progress: Schema.Struct({ approved: Schema.Int, total: Schema.Int }),
   review: ReviewState,
   comments: Schema.Array(CommentView),
   unsent: Schema.Int,
@@ -131,7 +132,7 @@ export const changeView = (input: {
     summary: chunk.summary,
     dependsOn: chunk.dependsOn,
     files: chunk.files.map(fileSummary),
-    review: chunkReview(chunk, facts.marks, input.interdiffs),
+    review: chunkReview(chunk, facts.approvals, input.interdiffs),
     ...lineCounts(chunk.files)
   }))
   const resolved = new Set(facts.resolved)
@@ -175,7 +176,7 @@ export const changeView = (input: {
     chunks,
     totals: { files: new Set(files.map((file) => file.path)).size, ...lineCounts(files) },
     progress: progress(chunks),
-    review: reviewState(input.content, facts.events, open.length),
+    review: reviewState(chunks, input.content, facts.sends, open.length),
     comments,
     unsent: comments.filter((comment) => comment.unsent).length,
     chat: chatEntries(input.chat),
@@ -201,9 +202,8 @@ export const landing = (view: ChangeView): Page | undefined => {
   if (view.overview !== null && view.lastVisit === null && untouched(view)) return { _tag: "Overview" }
   const withComments = view.chunks.find((chunk) => openCommentsIn(view.comments, chunk.id) > 0)
   if (withComments !== undefined) return chunkPage(withComments.id)
-  const allReviewed = view.chunks.every((chunk) => chunk.review._tag === "Reviewed")
-  if (allReviewed && view.lastVisit !== null && stillShown(view, view.lastVisit)) return view.lastVisit
-  return chunkPage(firstToReview(view.chunks) ?? first.id)
+  if (allApproved(view.chunks) && view.lastVisit !== null && stillShown(view, view.lastVisit)) return view.lastVisit
+  return chunkPage(firstToApprove(view.chunks) ?? first.id)
 }
 
 export const fromRemovedChunks = (view: ChangeView): ReadonlyArray<CommentView> =>
@@ -230,6 +230,9 @@ export const chatOn = (view: ChangeView, page: Page): ReadonlyArray<ChatLine> =>
 
 export const listeningAgent = (view: ChangeView) =>
   view.session !== null && view.session.status._tag !== "Ended" ? view.session.agent : null
+
+export const readOnly = (view: ChangeView) =>
+  view.verdict._tag === "Locked" ? `${view.verdict.reason}: the review is read-only` : null
 
 export const changeAt = (view: ChangeView) => ({ branch: view.branch, base: view.base.ref, head: view.head })
 

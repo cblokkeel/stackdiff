@@ -5,7 +5,7 @@ import { HttpApiTest } from "effect/http-api"
 import { TestClock } from "effect/testing"
 import { Api } from "../api/Api"
 import { Added, type FileDiff, Modified } from "../domain/diff"
-import { ApprovalId, type ChunkId, CommitSha, FilePath, PrNumber, PushId, ShipId } from "../domain/ids"
+import { type ChunkId, CommitSha, FilePath, PrNumber, PushId, ShipId } from "../domain/ids"
 import { type GitHubPr, PrActionFailed } from "../domain/ship"
 import { Git, type TestRepo } from "../services/git/Git"
 import { type NewPr, type PushTo, type Retarget, StackTool } from "../services/stack-tool/StackTool"
@@ -115,11 +115,11 @@ const latestView = Effect.gen(function*() {
 
 const change = (head: CommitSha) => ({ branch: "feature", base: "origin/main", head })
 
-const markAll = Effect.fnUntraced(function*(head: CommitSha, count: number) {
+const approveFirst = Effect.fnUntraced(function*(head: CommitSha, count: number) {
   const api = yield* client
   const view = yield* latestView
   for (const chunk of view.chunks.slice(0, count)) {
-    yield* api.change.mark({ payload: { change: change(head), chunk: chunk.id, hash: chunk.hash } })
+    yield* api.change.approve({ payload: { change: change(head), chunk: chunk.id, hash: chunk.hash } })
   }
   return view.chunks.map((chunk) => chunk.id)
 })
@@ -140,7 +140,7 @@ describe("PR handlers (S-20 to S-23)", () => {
   it.effect("opens a PR with the ticked chunks: a slice branch off the base, drafted from the dialog", () =>
     withRepo((_, github) =>
       Effect.gen(function*() {
-        const [a] = yield* markAll(first.head, 1)
+        const [a] = yield* approveFirst(first.head, 1)
         const opened = yield* open("sh-1", [a!])
         const again = yield* open("sh-1", [a!])
         const view = yield* latestView
@@ -168,7 +168,7 @@ describe("PR handlers (S-20 to S-23)", () => {
   it.effect("all ticked, nothing shipped: pushes the branch as is", () =>
     withRepo((_, github) =>
       Effect.gen(function*() {
-        const ids = yield* markAll(first.head, 3)
+        const ids = yield* approveFirst(first.head, 3)
         yield* open("sh-1", ids)
         const [call] = (yield* Ref.get(github.calls)).open
 
@@ -176,23 +176,23 @@ describe("PR handlers (S-20 to S-23)", () => {
       })
     ))
 
-  it.effect("refuses a selection without its dependencies' closure, nothing reviewed, or a stale head", () =>
+  it.effect("refuses a selection without its dependencies' closure, nothing approved, or a stale head", () =>
     withRepo(() =>
       Effect.gen(function*() {
         const ids = (yield* latestView).chunks.map((chunk) => chunk.id)
-        const nothingReviewed = yield* Effect.flip(open("sh-1", [ids[0]!]))
-        yield* markAll(first.head, 1)
+        const nothingApproved = yield* Effect.flip(open("sh-1", [ids[0]!]))
+        yield* approveFirst(first.head, 1)
         const unknown = yield* Effect.flip(open("sh-2", ["nope" as ChunkId]))
         const stale = yield* Effect.flip(open("sh-3", [ids[0]!], CommitSha.make("older")))
 
-        assert.deepStrictEqual([nothingReviewed._tag, unknown._tag, stale._tag], ["ShipBlocked", "BadSelection", "ChangeMoved"])
+        assert.deepStrictEqual([nothingApproved._tag, unknown._tag, stale._tag], ["ShipBlocked", "BadSelection", "ChangeMoved"])
       })
     ))
 
   it.effect("GitHub unreachable: the action fails with the reason and nothing is stored (section 14)", () =>
     withRepo((_, github) =>
       Effect.gen(function*() {
-        const [a] = yield* markAll(first.head, 1)
+        const [a] = yield* approveFirst(first.head, 1)
         yield* Ref.set(github.failing, "error connecting to api.github.com")
         const failure = yield* Effect.flip(open("sh-1", [a!]))
 
@@ -206,7 +206,7 @@ describe("PR handlers (S-20 to S-23)", () => {
   it.effect("ships the rest as a stacked PR on top of the first (S-22)", () =>
     withRepo((_, github) =>
       Effect.gen(function*() {
-        const [a, b] = yield* markAll(first.head, 2)
+        const [a, b] = yield* approveFirst(first.head, 2)
         yield* open("sh-1", [a!])
         yield* open("sh-2", [b!])
         const [, call] = (yield* Ref.get(github.calls)).open
@@ -219,7 +219,7 @@ describe("PR handlers (S-20 to S-23)", () => {
     withRepo((repo, github) =>
       Effect.gen(function*() {
         const api = yield* client
-        const [a] = yield* markAll(first.head, 1)
+        const [a] = yield* approveFirst(first.head, 1)
         yield* open("sh-1", [a!])
         yield* Ref.set(repo, second)
         yield* TestClock.adjust("1 second")
@@ -240,7 +240,7 @@ describe("PR handlers (S-20 to S-23)", () => {
     withRepo((_, github) =>
       Effect.gen(function*() {
         const api = yield* client
-        const [a, b] = yield* markAll(first.head, 2)
+        const [a, b] = yield* approveFirst(first.head, 2)
         yield* open("sh-1", [a!])
         yield* open("sh-2", [b!])
         yield* Ref.update(github.prs, (prs) => new Map([...prs, [1290, pr(1290, { state: "merged" })]]))
@@ -269,7 +269,7 @@ describe("PR handlers (S-20 to S-23)", () => {
     withRepo((_, github) =>
       Effect.gen(function*() {
         const api = yield* client
-        const [a] = yield* markAll(first.head, 1)
+        const [a] = yield* approveFirst(first.head, 1)
         yield* open("sh-1", [a!])
         yield* Ref.update(github.prs, (prs) => new Map([...prs, [1290, pr(1290, { state: "closed" })]]))
         yield* api.prs.refresh()
@@ -290,7 +290,7 @@ describe("PR handlers (S-20 to S-23)", () => {
     withRepo((_, github) =>
       Effect.gen(function*() {
         const api = yield* client
-        const [a] = yield* markAll(first.head, 1)
+        const [a] = yield* approveFirst(first.head, 1)
         yield* open("sh-1", [a!])
         yield* Ref.update(github.prs, (prs) => new Map([...prs, [1290, pr(1290, { state: "merged" })]]))
         yield* api.prs.refresh()
@@ -304,15 +304,14 @@ describe("PR handlers (S-20 to S-23)", () => {
     withRepo((_, github) =>
       Effect.gen(function*() {
         const api = yield* client
-        const ids = yield* markAll(first.head, 3)
+        const ids = yield* approveFirst(first.head, 3)
         yield* open("sh-1", ids)
         yield* Ref.update(github.prs, (prs) => new Map([...prs, [1290, pr(1290, { state: "merged" })]]))
         yield* api.prs.refresh()
-        const approve = yield* Effect.flip(api.change.approve({
-          payload: { change: change(first.head), id: ApprovalId.make("a-1"), approved: first.head, summary: null }
-        }))
+        const [a] = (yield* latestView).chunks
+        const unapprove = yield* Effect.flip(api.change.unapprove({ payload: { change: change(first.head), chunk: a!.id } }))
 
-        assert.deepStrictEqual([(yield* latestView).verdict, approve._tag], [
+        assert.deepStrictEqual([(yield* latestView).verdict, unapprove._tag], [
           { _tag: "Locked", reason: "#1290 merged" },
           "ReviewLocked"
         ])
@@ -323,7 +322,7 @@ describe("PR handlers (S-20 to S-23)", () => {
     withRepo((_, github) =>
       Effect.gen(function*() {
         const api = yield* client
-        const [a] = yield* markAll(first.head, 1)
+        const [a] = yield* approveFirst(first.head, 1)
         yield* open("sh-1", [a!])
         yield* Ref.set(github.failing, "error connecting to api.github.com")
         yield* api.prs.refresh()
@@ -337,7 +336,7 @@ describe("PR handlers (S-20 to S-23)", () => {
     withRepo((_, github) =>
       Effect.gen(function*() {
         const api = yield* client
-        const [a] = yield* markAll(first.head, 1)
+        const [a] = yield* approveFirst(first.head, 1)
         yield* open("sh-1", [a!])
         yield* Ref.update(github.prs, (prs) => new Map([...prs, [1290, pr(1290, { draft: false })]]))
         yield* TestClock.adjust("60 seconds")

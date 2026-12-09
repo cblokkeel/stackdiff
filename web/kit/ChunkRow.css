@@ -54,11 +54,11 @@
 .cr-del {
   color: var(--color-del);
 }
-.cr[data-state="reviewed"] .cr-sq {
+.cr[data-state="approved"] .cr-sq {
   background: var(--color-ink-faint);
   border-color: var(--color-ink-faint);
 }
-.cr[data-state="reviewed"] .cr-title {
+.cr[data-state="approved"] .cr-title {
   color: var(--color-ink-muted);
 }
 .cr[data-state="current"] {

@@ -32,7 +32,7 @@ const view: ChangeView = {
   overview: null,
   chunks: [first, second, third],
   totals: { files: 3, adds: 3, dels: 0 },
-  progress: { reviewed: 0, total: 3 },
+  progress: { approved: 0, total: 3 },
   review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
@@ -57,7 +57,7 @@ const planned: ChangeView = {
   ...view,
   chunker: { _tag: "Plan", agent: "Claude Code" },
   overview: { headline: "How it fits", paragraph: "", wiring: { nodes: [], edges: [] }, handoffs: [] },
-  chunks: [{ ...first, review: { _tag: "Reviewed" } }, second, third]
+  chunks: [{ ...first, review: { _tag: "Approved" } }, second, third]
 }
 
 const overviewLink = HtmlLocator.role("link", { name: /Overview/ })
@@ -90,20 +90,20 @@ describe("Rail", () => {
         .expectExact()
     }))
 
-  it.effect("shows reviewed rows, and what changed since review in place of the file count", () =>
+  it.effect("shows approved rows, and what changed since approval in place of the file count", () =>
     Effect.gen(function*() {
-      const reviewed = { ...first, review: { _tag: "Reviewed" as const } }
+      const approved = { ...first, review: { _tag: "Approved" as const } }
       const changed = {
         ...third,
         review: { _tag: "Changed" as const, since: CommitSha.make("old"), interdiff: { adds: 1, dels: 1 } }
       }
       const s = yield* HtmlScene.make(RailNoDeps, at(second))
-      s.loaded("change", { ...view, chunks: [reviewed, second, changed] }).expectMount(ScrollIntoView())
-        .expect(rowOf(/a\.ts/, "cr")).toHaveAttribute("data-state", "reviewed")
+      s.loaded("change", { ...view, chunks: [approved, second, changed] }).expectMount(ScrollIntoView())
+        .expect(rowOf(/a\.ts/, "cr")).toHaveAttribute("data-state", "approved")
         .expect(rowOf(/b\.ts/, "cr")).toHaveAttribute("data-state", "current")
         .expect(rowOf(/c\.ts/, "cr")).toHaveAttribute("data-state", "unreviewed")
         .expect(rowOf(/a\.ts/, "cr-file")).toHaveText("1 file")
-        .expect(rowOf(/c\.ts/, "cr-file")).toHaveText("+1 −1 since review")
+        .expect(rowOf(/c\.ts/, "cr-file")).toHaveText("+1 −1 since approval")
     }))
 
   it.effect("ignores J while typing in a field", () =>
@@ -163,7 +163,7 @@ describe("Rail", () => {
         .expect(Locator.className("rail-chunker")).toHaveText("one per file")
     }))
 
-  it.effect("goes from the Overview to the first chunk left to review on J", () =>
+  it.effect("goes from the Overview to the first chunk left to approve on J", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(RailNoDeps, onOverview)
       s.loaded("change", planned).expectMount(ScrollIntoView())

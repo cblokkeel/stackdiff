@@ -16,7 +16,7 @@ const empty: ChangeView = {
   overview: null,
   chunks: [],
   totals: { files: 0, adds: 0, dels: 0 },
-  progress: { reviewed: 0, total: 0 },
+  progress: { approved: 0, total: 0 },
   review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
@@ -50,12 +50,12 @@ describe("IndexPage", () => {
         .resolve(Router.Replace, "navigated")
     }))
 
-  it.effect("lands on the first chunk left to review when you come back (S-07)", () =>
+  it.effect("lands on the first chunk left to approve when you come back (S-07)", () =>
     Effect.gen(function*() {
-      const reviewed = { ...first, review: { _tag: "Reviewed" as const } }
+      const approved = { ...first, review: { _tag: "Approved" as const } }
       const second = { ...first, id: ChunkId.make("file:b.ts"), num: 2, title: "b.ts" }
       const s = yield* HtmlScene.make(IndexPageNoDeps, {})
-      s.loaded("change", { ...empty, chunks: [reviewed, second], totals: { files: 2, adds: 2, dels: 0 } })
+      s.loaded("change", { ...empty, chunks: [approved, second], totals: { files: 2, adds: 2, dels: 0 } })
         .expectExact(AppNavigation.Chunk.replace({ params: { id: second.id } }))
         .resolve(Router.Replace, "navigated")
     }))

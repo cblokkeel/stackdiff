@@ -45,7 +45,7 @@ const viewWith = (comments: ChangeView["comments"]): ChangeView => ({
   overview: null,
   chunks: [],
   totals: { files: 1, adds: 2, dels: 1 },
-  progress: { reviewed: 0, total: 1 },
+  progress: { approved: 0, total: 1 },
   review: { _tag: "Unreviewed" },
   comments,
   unsent: 0,

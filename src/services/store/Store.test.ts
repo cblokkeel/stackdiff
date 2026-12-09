@@ -1,11 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
+import { Database } from "bun:sqlite"
 import { Effect, Option } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Comment, Reply } from "../../domain/comments"
 import {
-  ApprovalId,
   ChunkId,
   CommentId,
   CommitSha,
@@ -18,12 +18,12 @@ import {
   SessionId
 } from "../../domain/ids"
 import type { PlanFact } from "../../domain/plan"
-import { type Change, defaultDiffSettings, type Mark, type ReviewEvent } from "../../domain/review"
+import { type Approval, type Change, defaultDiffSettings, type Send } from "../../domain/review"
 import type { SessionEvent } from "../../domain/session"
 import { Store, type Telling } from "./Store"
 
-const marksOf = (store: Store["Service"], change: Change) =>
-  store.facts(change).pipe(Effect.map((facts) => facts.marks))
+const approvalsOf = (store: Store["Service"], change: Change) =>
+  store.facts(change).pipe(Effect.map((facts) => facts.approvals))
 
 const feature = { branch: "feature", base: "main" }
 const other = { branch: "other", base: "main" }
@@ -31,7 +31,7 @@ const other = { branch: "other", base: "main" }
 const batch = ChunkId.make("file:src/batch.ts")
 const commit = ChunkId.make("file:src/commit.ts")
 
-const markAt = (chunk: ChunkId, hash: string, head = "3e1a9f0"): Mark => ({
+const approvalAt = (chunk: ChunkId, hash: string, head = "3e1a9f0"): Approval => ({
   chunk,
   hash: ContentHash.make(hash),
   head: CommitSha.make(head)
@@ -48,20 +48,11 @@ const nit: Comment = {
   createdAt: 1
 }
 
-const send: Extract<ReviewEvent, { _tag: "Send" }> = {
-  _tag: "Send",
+const send: Send = {
   id: SendId.make("s1"),
   head: CommitSha.make("a1c9e2f"),
   content: ContentHash.make("seen"),
   summary: "Two nits"
-}
-
-const approval: Extract<ReviewEvent, { _tag: "Approval" }> = {
-  _tag: "Approval",
-  id: ApprovalId.make("a1"),
-  head: CommitSha.make("a1c9e2f"),
-  content: ContentHash.make("seen"),
-  summary: null
 }
 
 const planFact = (id: string, title: string): PlanFact => ({
@@ -90,45 +81,45 @@ describe("Store", () => {
       )
     }).pipe(Effect.provide(Store.layerMemory)))
 
-  it.effect("keeps one mark per chunk, so marking twice is harmless", () =>
+  it.effect("keeps one approval per chunk, so approving twice is harmless", () =>
     Effect.gen(function*() {
       const store = yield* Store
-      yield* store.mark(feature, markAt(batch, "a1c9"))
-      yield* store.mark(feature, markAt(batch, "a1c9"))
+      yield* store.approve(feature, approvalAt(batch, "a1c9"))
+      yield* store.approve(feature, approvalAt(batch, "a1c9"))
 
-      assert.deepStrictEqual(yield* marksOf(store, feature), [markAt(batch, "a1c9")])
+      assert.deepStrictEqual(yield* approvalsOf(store, feature), [approvalAt(batch, "a1c9")])
     }).pipe(Effect.provide(Store.layerMemory)))
 
-  it.effect("replaces a chunk's mark when you mark it at a new hash", () =>
+  it.effect("replaces a chunk's approval when you approve it at a new hash", () =>
     Effect.gen(function*() {
       const store = yield* Store
-      yield* store.mark(feature, markAt(batch, "a1c9", "3e1a9f0"))
-      yield* store.mark(feature, markAt(batch, "d04f", "7b2e410"))
+      yield* store.approve(feature, approvalAt(batch, "a1c9", "3e1a9f0"))
+      yield* store.approve(feature, approvalAt(batch, "d04f", "7b2e410"))
 
-      assert.deepStrictEqual(yield* marksOf(store, feature), [markAt(batch, "d04f", "7b2e410")])
+      assert.deepStrictEqual(yield* approvalsOf(store, feature), [approvalAt(batch, "d04f", "7b2e410")])
     }).pipe(Effect.provide(Store.layerMemory)))
 
-  it.effect("unmarks one chunk, and unmarking twice is harmless", () =>
+  it.effect("unapproves one chunk, and unapproving twice is harmless", () =>
     Effect.gen(function*() {
       const store = yield* Store
-      yield* store.mark(feature, markAt(batch, "a1c9"))
-      yield* store.mark(feature, markAt(commit, "77aa"))
-      yield* store.unmark(feature, batch)
-      yield* store.unmark(feature, batch)
+      yield* store.approve(feature, approvalAt(batch, "a1c9"))
+      yield* store.approve(feature, approvalAt(commit, "77aa"))
+      yield* store.unapprove(feature, batch)
+      yield* store.unapprove(feature, batch)
 
-      assert.deepStrictEqual(yield* marksOf(store, feature), [markAt(commit, "77aa")])
+      assert.deepStrictEqual(yield* approvalsOf(store, feature), [approvalAt(commit, "77aa")])
     }).pipe(Effect.provide(Store.layerMemory)))
 
-  it.effect("keeps each change's marks apart, detached HEAD included", () =>
+  it.effect("keeps each change's approvals apart, detached HEAD included", () =>
     Effect.gen(function*() {
       const store = yield* Store
       const detached = { branch: null, base: "main" }
-      yield* store.mark(feature, markAt(batch, "a1c9"))
-      yield* store.mark(detached, markAt(batch, "ffff"))
+      yield* store.approve(feature, approvalAt(batch, "a1c9"))
+      yield* store.approve(detached, approvalAt(batch, "ffff"))
 
       assert.deepStrictEqual(
-        [yield* marksOf(store, feature), yield* marksOf(store, other), yield* marksOf(store, detached)],
-        [[markAt(batch, "a1c9")], [], [markAt(batch, "ffff")]]
+        [yield* approvalsOf(store, feature), yield* approvalsOf(store, other), yield* approvalsOf(store, detached)],
+        [[approvalAt(batch, "a1c9")], [], [approvalAt(batch, "ffff")]]
       )
     }).pipe(Effect.provide(Store.layerMemory)))
 
@@ -193,7 +184,7 @@ describe("Store", () => {
       )
     }).pipe(Effect.provide(Store.layerMemory)))
 
-  it.effect("records a send with its comments once, and keeps sends and approvals in order", () =>
+  it.effect("records a send with its comments once", () =>
     Effect.gen(function*() {
       const store = yield* Store
       const later = { ...nit, id: CommentId.make("c2") }
@@ -201,13 +192,11 @@ describe("Store", () => {
       yield* store.comment(feature, later)
       yield* store.send(feature, send, [{ comment: nit.id, after: 0 }], null)
       yield* store.send(feature, send, [{ comment: nit.id, after: 0 }, { comment: later.id, after: 0 }], null)
-      yield* store.approve(feature, approval, null)
-      yield* store.approve(feature, approval, null)
       const facts = yield* store.facts(feature)
 
-      assert.deepStrictEqual([facts.handed, facts.events, facts.session], [
+      assert.deepStrictEqual([facts.handed, facts.sends, facts.session], [
         [{ comment: nit.id, after: 0, toAgent: false }],
-        [send, approval],
+        [send],
         null
       ])
     }).pipe(Effect.provide(Store.layerMemory)))
@@ -273,7 +262,7 @@ describe("Store", () => {
       }).pipe(Effect.provide(Store.layerMemory)))
   })
 
-  it.effect("keeps marks, comments and settings after the database is opened again", () =>
+  it.effect("keeps approvals, comments and settings after the database is opened again", () =>
     Effect.gen(function*() {
       const directory = mkdtempSync(join(tmpdir(), "stackdiff-store-"))
       const layer = () => Store.layerAt(join(directory, "review.db"))
@@ -281,7 +270,7 @@ describe("Store", () => {
 
       yield* Effect.gen(function*() {
         const store = yield* Store
-        yield* store.mark(feature, markAt(batch, "a1c9"))
+        yield* store.approve(feature, approvalAt(batch, "a1c9"))
         yield* store.setDiffSettings({ layout: "split", whitespace: "show" })
         yield* store.comment(feature, nit)
       }).pipe(Effect.provide(layer()))
@@ -289,9 +278,30 @@ describe("Store", () => {
       const reopened = yield* Effect.gen(function*() {
         const store = yield* Store
         const facts = yield* store.facts(feature)
-        return [facts.marks, facts.comments, yield* store.diffSettings] as const
+        return [facts.approvals, facts.comments, yield* store.diffSettings] as const
       }).pipe(Effect.provide(layer()))
 
-      assert.deepStrictEqual(reopened, [[markAt(batch, "a1c9")], [nit], { layout: "split", whitespace: "show" }])
+      assert.deepStrictEqual(reopened, [[approvalAt(batch, "a1c9")], [nit], { layout: "split", whitespace: "show" }])
+    }).pipe(Effect.scoped))
+
+  it.effect("ignores the change-level approvals older versions stored", () =>
+    Effect.gen(function*() {
+      const directory = mkdtempSync(join(tmpdir(), "stackdiff-store-"))
+      const filename = join(directory, "review.db")
+      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(directory, { recursive: true, force: true })))
+      const sends = Effect.gen(function*() {
+        const store = yield* Store
+        yield* store.send(feature, send, [], null)
+        return (yield* store.facts(feature)).sends
+      })
+
+      yield* sends.pipe(Effect.provide(Store.layerAt(filename)))
+      const db = new Database(filename)
+      db.run(
+        "INSERT INTO review_events (id, branch, base, kind, head, content, summary) VALUES ('a1', 'feature', 'main', 'Approval', 'a1c9e2f', 'seen', NULL)"
+      )
+      db.close()
+
+      assert.deepStrictEqual(yield* sends.pipe(Effect.provide(Store.layerAt(filename))), [send])
     }).pipe(Effect.scoped))
 })

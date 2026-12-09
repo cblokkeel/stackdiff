@@ -15,7 +15,7 @@ import {
   UpdatePullRequest
 } from "./PrActions"
 
-const reviewed: ChunkReview = { _tag: "Reviewed" }
+const approved: ChunkReview = { _tag: "Approved" }
 const unreviewed: ChunkReview = { _tag: "Unreviewed" }
 
 const plan: ReadonlyArray<readonly [string, string, string, ReadonlyArray<string>]> = [
@@ -26,7 +26,7 @@ const plan: ReadonlyArray<readonly [string, string, string, ReadonlyArray<string
   ["drop-legacy", "Remove the legacy flush", "Deletes `legacyFlush()`.\nRelies on 04.", ["writer-commits"]]
 ]
 
-const chunks = (...reviewedNums: ReadonlyArray<number>): ReadonlyArray<ChunkSummary> =>
+const chunks = (...approvedNums: ReadonlyArray<number>): ReadonlyArray<ChunkSummary> =>
   plan.map(([id, title, summary, dependsOn], index) => ({
     id: ChunkId.make(id),
     hash: ContentHash.make(`hash-${index}`),
@@ -35,7 +35,7 @@ const chunks = (...reviewedNums: ReadonlyArray<number>): ReadonlyArray<ChunkSumm
     summary,
     dependsOn: dependsOn.map((dependency) => ChunkId.make(dependency)),
     files: [{ _tag: "Modified", path: FilePath.make(`${id}.ts`), adds: 3, dels: 1 }],
-    review: reviewedNums.includes(index + 1) ? reviewed : unreviewed,
+    review: approvedNums.includes(index + 1) ? approved : unreviewed,
     adds: 3,
     dels: 1
   }))
@@ -50,7 +50,7 @@ const viewOf = (list: ReadonlyArray<ChunkSummary>, prs: ReadonlyArray<PrView> = 
   overview: null,
   chunks: list,
   totals: { files: list.length, adds: 15, dels: 5 },
-  progress: { reviewed: list.filter((chunk) => chunk.review._tag === "Reviewed").length, total: list.length },
+  progress: { approved: list.filter((chunk) => chunk.review._tag === "Approved").length, total: list.length },
   review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
@@ -87,7 +87,7 @@ const row = (num: string) => HtmlLocator.role("checkbox", { name: new RegExp(`^$
 const dialog = HtmlLocator.role("dialog")
 
 describe("PrActions (S-20 to S-22)", () => {
-  it.effect("the button counts what it ships, and the dialog ticks the reviewed chunks in rail order", () =>
+  it.effect("the button counts what it ships, and the dialog ticks the approved chunks in rail order", () =>
     Effect.gen(function*() {
       const s = yield* mounted
       s.loaded("change", viewOf(chunks(1, 2, 3)))
@@ -110,7 +110,7 @@ describe("PrActions (S-20 to S-22)", () => {
         .click(row("05"))
         .expect(row("04")).toHaveAttribute("aria-checked", "true")
         .expect(Locator.inside(row("04"), Locator.className("tag"))).toHaveCount(2)
-        .expect(row("04")).toHaveText(/needed by 05.*Unreviewed/)
+        .expect(row("04")).toHaveText(/needed by 05.*Not approved/)
         .expect(Locator.className("op-count")).toHaveText("5 of 5 ticked")
         .expect(Locator.className("dlg-meta")).toHaveText("feature → main")
         .expect(Locator.className("op-push")).toHaveText("Pushes feature as it is, for a PR into main")
@@ -165,11 +165,11 @@ describe("PrActions (S-20 to S-22)", () => {
         .expect(dialog).toExist()
     }))
 
-  it.effect("is off with the reason until a chunk is reviewed, and while a PR waits for a push", () =>
+  it.effect("is off with the reason until a chunk is approved, and while a PR waits for a push", () =>
     Effect.gen(function*() {
       const s = yield* mounted
       s.loaded("change", viewOf(chunks()))
-        .expect(openButton(/^Open PR$/)).toHaveAttribute("title", "Review a chunk first")
+        .expect(openButton(/^Open PR$/)).toHaveAttribute("title", "Approve a chunk first")
         .click(openButton(/^Open PR$/))
         .expect(dialog).toHaveCount(0)
     }))

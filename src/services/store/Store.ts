@@ -6,7 +6,7 @@ import { type ChatMessage, ChatMessageJson } from "../../domain/chat"
 import { Comment, Handed, LineRange, Reply, ReplyAuthor } from "../../domain/comments"
 import { type ChunkId, CommentId, type CommitSha, type EventId, SessionId } from "../../domain/ids"
 import { PlanFact, PlanJson } from "../../domain/plan"
-import { type Change, defaultDiffSettings, DiffSettings, Mark, Page, ReviewEvent, type ReviewFacts } from "../../domain/review"
+import { Approval, type Change, defaultDiffSettings, DiffSettings, Page, type ReviewFacts, Send } from "../../domain/review"
 import { type SessionEvent, SessionEventJson } from "../../domain/session"
 import { ChunkAt, Cover, Pushed, Shipped, StackToolSetting } from "../../domain/ship"
 import { Git } from "../git/Git"
@@ -239,13 +239,10 @@ const ShippedRow = Schema.Struct({ ...Shipped.fields, cover: CoverJson })
 
 const PushedRow = Schema.Struct({ ...Pushed.fields, hashes: HashesJson })
 
-type Send = Extract<ReviewEvent, { _tag: "Send" }>
-type Approval = Extract<ReviewEvent, { _tag: "Approval" }>
-
 export class Store extends Context.Service<Store, {
   readonly facts: (change: Change) => Effect.Effect<ReviewFacts>
-  readonly mark: (change: Change, mark: Mark) => Effect.Effect<void>
-  readonly unmark: (change: Change, chunk: ChunkId) => Effect.Effect<void>
+  readonly approve: (change: Change, approval: Approval) => Effect.Effect<void>
+  readonly unapprove: (change: Change, chunk: ChunkId) => Effect.Effect<void>
   readonly comment: (change: Change, comment: Comment) => Effect.Effect<void>
   readonly reply: (reply: Reply, answer: Telling | null) => Effect.Effect<void>
   readonly chatMessages: (change: Change) => Effect.Effect<ReadonlyArray<ChatMessage>>
@@ -259,7 +256,6 @@ export class Store extends Context.Service<Store, {
     handed: ReadonlyArray<Handing>,
     telling: Telling | null
   ) => Effect.Effect<void>
-  readonly approve: (change: Change, approval: Approval, telling: Telling | null) => Effect.Effect<void>
   readonly openSession: (change: Change, session: Opened) => Effect.Effect<void>
   readonly tell: (telling: Telling) => Effect.Effect<void>
   readonly deliver: (events: ReadonlyArray<EventId>) => Effect.Effect<void>
@@ -276,9 +272,9 @@ export class Store extends Context.Service<Store, {
   private static readonly make = Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
 
-    const findMarks = SqlSchema.findAll({
+    const findApprovals = SqlSchema.findAll({
       Request: ChangeRow,
-      Result: Mark,
+      Result: Approval,
       execute: ({ branch, base }) =>
         sql`SELECT chunk, hash, head FROM marks WHERE branch = ${branch} AND base = ${base} ORDER BY chunk`
     })
@@ -357,13 +353,13 @@ export class Store extends Context.Service<Store, {
     const ids = (table: "resolutions" | "outdated", change: typeof ChangeRow.Type) =>
       commentIdsIn(table)(change).pipe(Effect.map((rows) => rows.map((row) => row.id)))
 
-    const findEvents = SqlSchema.findAll({
+    const findSends = SqlSchema.findAll({
       Request: ChangeRow,
-      Result: ReviewEvent,
+      Result: Send,
       execute: ({ branch, base }) =>
         sql`
-          SELECT kind AS _tag, id, head, content, summary
-          FROM review_events WHERE branch = ${branch} AND base = ${base} ORDER BY rowid
+          SELECT id, head, content, summary FROM review_events
+          WHERE branch = ${branch} AND base = ${base} AND kind = 'Send' ORDER BY rowid
         `
     })
 
@@ -445,21 +441,6 @@ export class Store extends Context.Service<Store, {
         ON CONFLICT (name) DO UPDATE SET value = excluded.value
       `.pipe(Effect.asVoid)
 
-    const insertEvent = (change: Change, event: ReviewEvent) =>
-      sql`
-        INSERT INTO review_events ${
-        sql.insert({
-          id: event.id,
-          ...changeRow(change),
-          kind: event._tag,
-          head: event.head,
-          content: event.content,
-          summary: event.summary
-        })
-      }
-        ON CONFLICT (id) DO NOTHING RETURNING id
-      `
-
     const insertHanded = (via: string, handed: ReadonlyArray<Handing>) => {
       const rows = handed.map((handing) => ({ comment: handing.comment, via, after: handing.after }))
       if (!Arr.isArrayNonEmpty(rows)) return Effect.void
@@ -486,25 +467,25 @@ export class Store extends Context.Service<Store, {
       facts: (change) => {
         const row = changeRow(change)
         return Effect.all({
-          marks: findMarks(row),
+          approvals: findApprovals(row),
           comments: findComments(row),
           replies: findReplies(row),
           resolved: ids("resolutions", row),
           outdated: ids("outdated", row),
           handed: findHanded(row),
-          events: findEvents(row),
+          sends: findSends(row),
           session: sessionOf(row),
           shipped: findShipped(row),
           pushes: findPushes(row),
           lastVisit: findVisit(row).pipe(Effect.map(Option.match({ onNone: () => null, onSome: (visit) => visit.page })))
         }).pipe(Effect.orDie)
       },
-      mark: (change, mark) =>
+      approve: (change, approval) =>
         sql`
-          INSERT INTO marks ${sql.insert({ ...changeRow(change), ...mark })}
+          INSERT INTO marks ${sql.insert({ ...changeRow(change), ...approval })}
           ON CONFLICT (branch, base, chunk) DO UPDATE SET hash = excluded.hash, head = excluded.head
         `.pipe(Effect.asVoid, Effect.orDie),
-      unmark: (change, chunk) => {
+      unapprove: (change, chunk) => {
         const { branch, base } = changeRow(change)
         return sql`DELETE FROM marks WHERE branch = ${branch} AND base = ${base} AND chunk = ${chunk}`.pipe(
           Effect.asVoid,
@@ -570,15 +551,13 @@ export class Store extends Context.Service<Store, {
       },
       send: (change, send, handed, telling) =>
         Effect.gen(function*() {
-          const inserted = yield* insertEvent(change, send)
+          const inserted = yield* sql`
+            INSERT INTO review_events ${sql.insert({ ...send, ...changeRow(change), kind: "Send" })}
+            ON CONFLICT (id) DO NOTHING RETURNING id
+          `
           if (inserted.length === 0) return
           yield* insertHanded(send.id, handed)
           if (telling !== null) yield* insertTelling(telling)
-        }).pipe(sql.withTransaction, Effect.orDie),
-      approve: (change, approval, telling) =>
-        Effect.gen(function*() {
-          const inserted = yield* insertEvent(change, approval)
-          if (inserted.length > 0 && telling !== null) yield* insertTelling(telling)
         }).pipe(sql.withTransaction, Effect.orDie),
       openSession: (change, session) =>
         sql`

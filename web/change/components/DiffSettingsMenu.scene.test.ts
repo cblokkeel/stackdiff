@@ -15,7 +15,7 @@ const viewWith = (settings: DiffSettings): ChangeView => ({
   overview: null,
   chunks: [],
   totals: { files: 0, adds: 0, dels: 0 },
-  progress: { reviewed: 0, total: 0 },
+  progress: { approved: 0, total: 0 },
   review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,

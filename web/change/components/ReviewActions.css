@@ -18,41 +18,6 @@
   font: var(--text-md) / 1.5 var(--font-sans);
   color: var(--color-ink-muted);
 }
-.ra-list {
-  padding: 16px 20px 4px;
-}
-.ra-list-head {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 8px;
-  font: var(--text-xs) / 16px var(--font-mono);
-  color: var(--color-ink-faint);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-.ra-rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.ra-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 36px;
-}
-.ra-num {
-  font: var(--text-sm) / 1 var(--font-mono);
-  color: var(--color-ink-faint);
-}
-.ra-title {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font: 500 var(--text-base) / 1 var(--font-sans);
-  color: var(--color-ink);
-}
 .ra-summary {
   display: flex;
   flex-direction: column;

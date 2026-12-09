@@ -21,9 +21,9 @@ const chunk = (num: number, review: ChunkReview): ChunkSummary => ({
 })
 
 const chunks = [
-  chunk(1, { _tag: "Reviewed" }),
+  chunk(1, { _tag: "Approved" }),
   chunk(2, { _tag: "Unreviewed" }),
-  chunk(3, { _tag: "Reviewed" }),
+  chunk(3, { _tag: "Approved" }),
   chunk(4, { _tag: "Changed", since: CommitSha.make("old"), interdiff: null })
 ]
 
@@ -35,7 +35,7 @@ const view: ChangeView = {
   overview: null,
   chunks,
   totals: { files: 4, adds: 4, dels: 0 },
-  progress: { reviewed: 2, total: 4 },
+  progress: { approved: 2, total: 4 },
   review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
@@ -54,8 +54,8 @@ describe("TopBar", () => {
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(TopBarNoDeps, { current: chunks[1]!.id })
       s.loaded("change", view)
-        .expect(Locator.className("top-progress")).toHaveText("2/4 reviewed")
-        .expect(segment("reviewed")).toHaveCount(2)
+        .expect(Locator.className("top-progress")).toHaveText("2/4 approved")
+        .expect(segment("approved")).toHaveCount(2)
         .expect(segment("current")).toHaveCount(1)
         .expect(segment("unreviewed")).toHaveCount(1)
     }))
@@ -63,8 +63,8 @@ describe("TopBar", () => {
   const states: ReadonlyArray<readonly [ChangeView["review"], string]> = [
     [{ _tag: "Unreviewed" }, "Unreviewed"],
     [{ _tag: "ReviewedWithComments", since: CommitSha.make("0123456789") }, "Reviewed with comments"],
-    [{ _tag: "Approved", head: CommitSha.make("a1c9e2f000"), openComments: 0 }, "Approved a1c9e2f"],
-    [{ _tag: "Approved", head: CommitSha.make("a1c9e2f000"), openComments: 2 }, "Approved a1c9e2f · 2 open comments"]
+    [{ _tag: "Approved", openComments: 0 }, "Approved"],
+    [{ _tag: "Approved", openComments: 2 }, "Approved · 2 open comments"]
   ]
 
   for (const [review, label] of states) {

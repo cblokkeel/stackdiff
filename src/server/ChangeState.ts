@@ -24,13 +24,12 @@ import {
   type WriteChatAnswer,
   type WriteComment,
   type WriteReply,
-  type WriteMark,
   type WritePlan,
   type WriteSend,
   type WritePush,
   type WriteShip,
   type WriteToAgent,
-  type WriteUnmark,
+  type WriteUnapproval,
   type WriteVisit
 } from "../api/Api"
 import {
@@ -57,7 +56,7 @@ import {
   PushId,
   SessionId
 } from "../domain/ids"
-import { type Change, type ChangeAt, changedSinceReview, type DiffSettings, sameChange } from "../domain/review"
+import { type Change, type ChangeAt, changedSinceApproval, type DiffSettings, sameChange } from "../domain/review"
 import { atPlanHead, checkPlan, clipToChunk, type Plan, type PlanFact, traceBack } from "../domain/plan"
 import { perFileStack, planStack, type Stack, stackHash } from "../domain/stack"
 import {
@@ -131,14 +130,13 @@ export class ChangeState extends Context.Service<ChangeState, {
     hash: ContentHash,
     query: ChunkDiffQuery
   ) => Effect.Effect<ReadonlyArray<FileDiff>, ChunkNotFound>
-  readonly mark: (write: WriteMark) => Effect.Effect<void, ChangeMoved>
-  readonly unmark: (write: WriteUnmark) => Effect.Effect<void, ChangeMoved>
+  readonly approve: (write: WriteApproval) => Effect.Effect<void, ChangeMoved | ReviewLocked>
+  readonly unapprove: (write: WriteUnapproval) => Effect.Effect<void, ChangeMoved | ReviewLocked>
   readonly comment: (write: WriteComment) => Effect.Effect<void, ChangeMoved | RangeNotInChunk>
   readonly reply: (comment: CommentId, write: WriteReply) => Effect.Effect<void, ChangeMoved | CommentNotFound>
   readonly resolve: (comment: CommentId, change: ChangeAt) => Effect.Effect<void, ChangeMoved | CommentNotFound>
   readonly unresolve: (comment: CommentId, change: ChangeAt) => Effect.Effect<void, ChangeMoved | CommentNotFound>
   readonly send: (write: WriteSend) => Effect.Effect<void, ChangeMoved | ReviewLocked>
-  readonly approve: (write: WriteApproval) => Effect.Effect<void, ChangeMoved | ReviewLocked>
   readonly plan: (write: WritePlan) => Effect.Effect<void, ChangeMoved | PlanRefused>
   readonly setDiffSettings: (settings: DiffSettings) => Effect.Effect<void>
   readonly visit: (write: WriteVisit) => Effect.Effect<void, ChangeMoved>
@@ -279,7 +277,7 @@ export class ChangeState extends Context.Service<ChangeState, {
           const change = changeOf(snapshot)
           const facts = yield* store.facts(change)
           const interdiffs = new Map(
-            yield* Effect.forEach(changedSinceReview(stack.chunks, facts.marks), ({ chunk, since }) =>
+            yield* Effect.forEach(changedSinceApproval(stack.chunks, facts.approvals), ({ chunk, since }) =>
               git.diff({ from: since, to: position.head, whitespace: "show", paths: pathsOf(chunk.files) }).pipe(
                 Effect.map((diff) => [chunk.id, lineCounts(clipToChunk(stack, chunk, diff.files))] as const),
                 Effect.orElseSucceed(() => [chunk.id, null] as const)
@@ -445,6 +443,15 @@ export class ChangeState extends Context.Service<ChangeState, {
             ? Effect.fail(new ReviewLocked({ reason: current.view.verdict.reason }))
             : Effect.void
 
+        const tellIfApproved = Effect.gen(function*() {
+          const current = yield* SubscriptionRef.get(state)
+          const session = openSessionIn(current)
+          if (session === null || current.view.review._tag !== "Approved") return
+          const id = EventId.make(`${session.id}-approved`)
+          yield* store.tell(yield* toAgent({ type: "approved", id, session: session.id, head: current.view.head }, []))
+          yield* refresh
+        })
+
         const prFailure = (action: PrActionFailed["action"]) =>
           Effect.mapError((error: PrActionFailed | GitError | MergeConflict | SliceDoesNotApply) => {
             switch (error._tag) {
@@ -544,13 +551,17 @@ export class ChangeState extends Context.Service<ChangeState, {
             }).pipe(Effect.orDie)
             return clipToChunk(snapshot.stack, chunk, diff.files)
           }),
-          mark: ({ change, chunk, hash }) =>
-            against(change).pipe(
-              Effect.andThen(store.mark(change, { chunk, hash, head: change.head })),
-              Effect.andThen(refresh)
-            ),
-          unmark: ({ change, chunk }) =>
-            against(change).pipe(Effect.andThen(store.unmark(change, chunk)), Effect.andThen(refresh)),
+          approve: Effect.fn("ChangeState.approve")(function*({ change, chunk, hash }) {
+            yield* unlocked(yield* against(change))
+            yield* store.approve(change, { chunk, hash, head: change.head })
+            yield* refresh
+            yield* tellIfApproved
+          }),
+          unapprove: Effect.fn("ChangeState.unapprove")(function*({ change, chunk }) {
+            yield* unlocked(yield* against(change))
+            yield* store.unapprove(change, chunk)
+            yield* refresh
+          }),
           comment: Effect.fn("ChangeState.comment")(function*(write) {
             const { seen } = yield* seenAt(write.change)
             const anchor = { path: write.path, range: write.range }
@@ -597,28 +608,11 @@ export class ChangeState extends Context.Service<ChangeState, {
               comments: unsent.map((comment) => forAgent(current, comment))
             }, unsent.map((comment) => handing(comment)))
             yield* store.send(write.change, {
-              _tag: "Send",
               id: write.id,
               head: write.change.head,
               content: seen.content,
               summary: write.summary
             }, unsent.map((comment) => handing(comment)), telling)
-            yield* refresh
-          }),
-          approve: Effect.fn("ChangeState.approve")(function*(write) {
-            const { current, seen } = yield* seenAt(write.change)
-            yield* unlocked(current)
-            const session = openSessionIn(current)
-            const telling = session === null
-              ? null
-              : yield* toAgent({ type: "approved", id: EventId.make(write.id), session: session.id, head: write.approved }, [])
-            yield* store.approve(write.change, {
-              _tag: "Approval",
-              id: write.id,
-              head: write.approved,
-              content: seen.content,
-              summary: write.summary
-            }, telling)
             yield* refresh
           }),
           plan: Effect.fn("ChangeState.plan")(function*(write) {

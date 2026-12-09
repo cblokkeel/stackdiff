@@ -9,7 +9,7 @@ import { type ChangeView, changeAt, type ChunkSummary } from "../../../src/domai
 import { commentAt } from "../../change/components/testComments"
 import { RecordVisit } from "../../change/services/RecordVisit"
 import { AppNavigation, AppRoute } from "../../routes"
-import { ChunkPageMessage, ChunkPageNoDeps, MarkChunk, UnmarkChunk } from "./ChunkPage"
+import { ApproveChunk, ChunkPageMessage, ChunkPageNoDeps, UnapproveChunk } from "./ChunkPage"
 
 const chunk = (num: number, path: string, review: ChunkReview = { _tag: "Unreviewed" }): ChunkSummary => ({
   id: ChunkId.make(`file:${path}`),
@@ -32,7 +32,7 @@ const viewOf = (...chunks: ReadonlyArray<ChunkSummary>): ChangeView => ({
   overview: null,
   chunks,
   totals: { files: chunks.length, adds: 3 * chunks.length, dels: chunks.length },
-  progress: { reviewed: chunks.filter((c) => c.review._tag === "Reviewed").length, total: chunks.length },
+  progress: { approved: chunks.filter((c) => c.review._tag === "Approved").length, total: chunks.length },
   review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
@@ -45,12 +45,12 @@ const viewOf = (...chunks: ReadonlyArray<ChunkSummary>): ChangeView => ({
 })
 
 const first = chunk(1, "src/a.ts")
-const reviewedSecond = chunk(2, "src/b.ts", { _tag: "Reviewed" })
+const approvedSecond = chunk(2, "src/b.ts", { _tag: "Approved" })
 const third = chunk(3, "src/c.ts")
-const view = viewOf(first, reviewedSecond, third)
+const view = viewOf(first, approvedSecond, third)
 
 const change = { branch: "feature", base: "main", head: view.head }
-const markOf = (target: ChunkSummary) => ({ write: { change, chunk: target.id, hash: target.hash } })
+const approvalOf = (target: ChunkSummary) => ({ write: { change, chunk: target.id, hash: target.hash } })
 
 const opened = (id: ChunkId, shown: ChangeView) =>
   Effect.map(HtmlScene.make(ChunkPageNoDeps, { id }), (s) =>
@@ -71,9 +71,9 @@ describe("ChunkPage", () => {
       const planned = {
         ...third,
         summary: "Retries a failed `commitDraft()`.\nRelies on the batch.",
-        dependsOn: [first.id, reviewedSecond.id]
+        dependsOn: [first.id, approvedSecond.id]
       }
-      const s = yield* opened(planned.id, viewOf(first, reviewedSecond, planned))
+      const s = yield* opened(planned.id, viewOf(first, approvedSecond, planned))
       s
         .expect(Locator.className("chunk-summary")).toHaveText("Retries a failed commitDraft(). Relies on the batch.")
         .expect(Locator.inside(Locator.className("chunk-summary"), Locator.tag("code"))).toHaveText("commitDraft()")
@@ -100,63 +100,73 @@ describe("ChunkPage", () => {
         .expect(Locator.className("chunk-meta")).toHaveText("src/a.ts+3 −1")
     }))
 
-  it.effect("marks the chunk on M at the hash and head on screen, then goes to the next unreviewed chunk", () =>
+  it.effect("approves the chunk on A at the hash and head on screen, then goes to the next chunk to approve", () =>
     Effect.gen(function*() {
       const s = yield* opened(first.id, view)
       s
-        .fireDocument("keydown", { key: "m" })
-        .expectExact(MarkChunk.make(markOf(first)))
-        .resolve(MarkChunk, ChunkPageMessage.SucceededMark())
+        .fireDocument("keydown", { key: "a" })
+        .expectExact(ApproveChunk.make(approvalOf(first)))
+        .resolve(ApproveChunk, ChunkPageMessage.SucceededApprove())
         .expectExact(AppNavigation.Chunk.push({ params: { id: third.id } }))
         .resolve(Router.Push, "navigated")
     }))
 
-  it.effect("marks the chunk from the Mark reviewed button", () =>
+  it.effect("approves the chunk from the Approve button", () =>
     Effect.gen(function*() {
       const s = yield* opened(third.id, view)
       s
-        .click(HtmlLocator.role("button", { name: /Mark reviewed/ }))
-        .expectExact(MarkChunk.make(markOf(third)))
-        .resolve(MarkChunk, ChunkPageMessage.SucceededMark())
+        .click(HtmlLocator.role("button", { name: /^Approve/ }))
+        .expectExact(ApproveChunk.make(approvalOf(third)))
+        .resolve(ApproveChunk, ChunkPageMessage.SucceededApprove())
         .expectExact(AppNavigation.Chunk.push({ params: { id: first.id } }))
         .resolve(Router.Push, "navigated")
     }))
 
-  it.effect("unmarks a reviewed chunk on M and stays on it", () =>
+  it.effect("unapproves an approved chunk on A and stays on it", () =>
     Effect.gen(function*() {
-      const s = yield* opened(reviewedSecond.id, view)
+      const s = yield* opened(approvedSecond.id, view)
       s
-        .expect(HtmlLocator.role("button", { name: /Unmark reviewed/ })).toExist()
-        .fireDocument("keydown", { key: "m" })
-        .expectExact(UnmarkChunk.make({ write: { change, chunk: reviewedSecond.id } }))
-        .resolve(UnmarkChunk, ChunkPageMessage.SucceededUnmark())
+        .expect(HtmlLocator.role("button", { name: /Unapprove/ })).toExist()
+        .fireDocument("keydown", { key: "a" })
+        .expectExact(UnapproveChunk.make({ write: { change, chunk: approvedSecond.id } }))
+        .resolve(UnapproveChunk, ChunkPageMessage.SucceededUnapprove())
         .expectExact()
     }))
 
-  it.effect("says so when the mark could not be saved", () =>
+  it.effect("says so when the approval could not be saved", () =>
     Effect.gen(function*() {
       const s = yield* opened(first.id, view)
       s
-        .fireDocument("keydown", { key: "m" })
-        .resolve(MarkChunk, ChunkPageMessage.FailedReviewWrite({ failure: "Unsaved" }))
-        .expect(HtmlLocator.role("alert")).toHaveText("Couldn't save your review. Press M to try again.")
+        .fireDocument("keydown", { key: "a" })
+        .resolve(ApproveChunk, ChunkPageMessage.FailedApprove({ failure: "Unsaved" }))
+        .expect(HtmlLocator.role("alert")).toHaveText("Couldn't save your approval. Press A to try again.")
     }))
 
-  it.effect("says nothing was saved when the branch changed under the mark", () =>
+  it.effect("says nothing was saved when the branch changed under the approval", () =>
     Effect.gen(function*() {
       const s = yield* opened(first.id, view)
       s
-        .fireDocument("keydown", { key: "m" })
-        .resolve(MarkChunk, ChunkPageMessage.FailedReviewWrite({ failure: "ChangeMoved" }))
-        .expect(HtmlLocator.role("alert")).toHaveText("The branch changed before your review was saved. Nothing was saved.")
+        .fireDocument("keydown", { key: "a" })
+        .resolve(ApproveChunk, ChunkPageMessage.FailedApprove({ failure: "ChangeMoved" }))
+        .expect(HtmlLocator.role("alert")).toHaveText("The branch changed before your approval was saved. Nothing was saved.")
     }))
 
-  it.effect("ignores M while typing in a field", () =>
+  it.effect("ignores A while typing in a field", () =>
     Effect.gen(function*() {
       const s = yield* opened(first.id, view)
       s
-        .fireDocument("keydown", { key: "m", editable: true })
+        .fireDocument("keydown", { key: "a", editable: true })
         .expectIgnored()
+    }))
+
+  it.effect("turns Approve off once every chunk is in a merged PR (S-19)", () =>
+    Effect.gen(function*() {
+      const s = yield* opened(first.id, { ...view, verdict: { _tag: "Locked", reason: "#1290 merged" } })
+      s
+        .expect(HtmlLocator.role("button", { name: /^Approve/ }))
+        .toHaveAttribute("title", "#1290 merged: the review is read-only")
+        .fireDocument("keydown", { key: "a" })
+        .expectExact()
     }))
 
   it.effect("links to the next chunk in the stack, naming a changed one", () =>
@@ -168,7 +178,7 @@ describe("ChunkPage", () => {
         .toHaveAttribute("href", AppRoute.Chunk.href({ params: { id: changed.id } }))
     }))
 
-  it.effect("opens a chunk changed since your review on its interdiff, and switches to the full chunk", () =>
+  it.effect("opens a chunk changed since you approved it on its interdiff, and switches to the full chunk", () =>
     Effect.gen(function*() {
       const changed = chunk(1, "src/a.ts", {
         _tag: "Changed",
@@ -178,19 +188,19 @@ describe("ChunkPage", () => {
       const s = yield* opened(changed.id, viewOf(changed))
       s
         .expect(HtmlLocator.role("status"))
-        .toHaveText("Changed since your review. Showing what changed since 3e1a9f0, the commit you reviewed.InterdiffFull chunk")
+        .toHaveText("Changed since you approved it. Showing what changed since 3e1a9f0, the commit you approved.InterdiffFull chunk")
         .expect(HtmlLocator.role("button", { name: "Interdiff" })).toHaveAttribute("aria-pressed", "true")
         .click(HtmlLocator.role("button", { name: "Full chunk" }))
         .expect(HtmlLocator.role("button", { name: "Full chunk" })).toHaveAttribute("aria-pressed", "true")
     }))
 
-  it.effect("shows the full chunk when the reviewed commit is gone", () =>
+  it.effect("shows the full chunk when the approved commit is gone", () =>
     Effect.gen(function*() {
       const changed = chunk(1, "src/a.ts", { _tag: "Changed", since: CommitSha.make("deadbeef00"), interdiff: null })
       const s = yield* opened(changed.id, viewOf(changed))
       s
         .expect(HtmlLocator.role("status"))
-        .toHaveText("Changed since your review. The commit you reviewed, deadbee, is gone, so this is the full chunk.")
+        .toHaveText("Changed since you approved it. The commit you approved, deadbee, is gone, so this is the full chunk.")
         .expect(HtmlLocator.role("button", { name: "Interdiff" })).toHaveCount(0)
     }))
 

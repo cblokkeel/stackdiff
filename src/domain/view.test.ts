@@ -9,13 +9,13 @@ import { perFileStack } from "./stack"
 import { ChangeView, changeView, type ChatLine, chatOn, fixedElsewhere, fromRemovedChunks, landing } from "./view"
 
 const noFacts: ReviewFacts = {
-  marks: [],
+  approvals: [],
   comments: [],
   replies: [],
   resolved: [],
   outdated: [],
   handed: [],
-  events: [],
+  sends: [],
   shipped: [],
   pushes: [],
   session: null,
@@ -97,16 +97,16 @@ describe("changeView", () => {
     assert.deepStrictEqual([empty.chunks, empty.totals], [[], { files: 0, adds: 0, dels: 0 }])
   })
 
-  it("derives each chunk's review and the progress from the marks", () => {
+  it("derives each chunk's review and the progress from the approvals", () => {
     const stack = perFileStack({ files: [commit, batch] })
     const [first, second] = stack.chunks
     const head = CommitSha.make("bbb")
-    const reviewed = changeView({
+    const partly = changeView({
       ...input,
       stack,
       facts: {
         ...noFacts,
-        marks: [
+        approvals: [
           { chunk: first!.id, hash: first!.hash, head },
           { chunk: second!.id, hash: ContentHash.make("old"), head: CommitSha.make("aaa1") }
         ]
@@ -114,11 +114,26 @@ describe("changeView", () => {
       interdiffs: new Map([[second!.id, { adds: 1, dels: 1 }]])
     })
 
-    assert.deepStrictEqual(reviewed.chunks.map((chunk) => chunk.review), [
-      { _tag: "Reviewed" },
+    assert.deepStrictEqual(partly.chunks.map((chunk) => chunk.review), [
+      { _tag: "Approved" },
       { _tag: "Changed", since: CommitSha.make("aaa1"), interdiff: { adds: 1, dels: 1 } }
     ])
-    assert.deepStrictEqual(reviewed.progress, { reviewed: 1, total: 2 })
+    assert.deepStrictEqual([partly.progress, partly.review], [{ approved: 1, total: 2 }, { _tag: "Unreviewed" }])
+  })
+
+  it("approves the change once every chunk is approved at its current hash", () => {
+    const stack = perFileStack({ files: [commit, batch] })
+    const head = CommitSha.make("bbb")
+    const approved = changeView({
+      ...input,
+      stack,
+      facts: { ...noFacts, approvals: stack.chunks.map((chunk) => ({ chunk: chunk.id, hash: chunk.hash, head })) }
+    })
+
+    assert.deepStrictEqual([approved.progress, approved.review], [{ approved: 2, total: 2 }, {
+      _tag: "Approved",
+      openComments: 0
+    }])
   })
 
   describe("comments", () => {
@@ -141,7 +156,7 @@ describe("changeView", () => {
         comments: [written("c1", commitChunk!.id), written("c2", commitChunk!.id), written("c3", commitChunk!.id)],
         resolved: [CommentId.make("c3")],
         handed: [{ comment: CommentId.make("c1"), after: 0, toAgent: false }],
-        events: [{ _tag: "Send", id: SendId.make("s1"), head: CommitSha.make("bbb"), content: input.content, summary: null }]
+        sends: [{ id: SendId.make("s1"), head: CommitSha.make("bbb"), content: input.content, summary: null }]
       },
       places: new Map([
         [CommentId.make("c1"), { exact: placed(commitChunk!.id), near: placed(commitChunk!.id) }],
@@ -191,11 +206,11 @@ describe("changeView", () => {
 
     describe("S-06: first open lands on the Overview when the plan has one", () => {
       const overview = { headline: "How it fits", paragraph: "", wiring: { nodes: [], edges: [] }, handoffs: [] }
-      const reviewed = { ...view, overview, chunks: view.chunks.map((chunk) => ({ ...chunk, review: { _tag: "Reviewed" as const } })) }
+      const approved = { ...view, overview, chunks: view.chunks.map((chunk) => ({ ...chunk, review: { _tag: "Approved" as const } })) }
       const cases: ReadonlyArray<{ name: string; view: ChangeView; lands: Page | undefined }> = [
         { name: "nothing marked or commented yet", view: { ...view, overview }, lands: { _tag: "Overview" } },
         { name: "no overview (per-file or a small change, S-02)", view, lands: { _tag: "Chunk", id: batchChunk!.id } },
-        { name: "a chunk marked: coming back (S-07)", view: reviewed, lands: { _tag: "Chunk", id: batchChunk!.id } },
+        { name: "a chunk approved: coming back (S-07)", view: approved, lands: { _tag: "Chunk", id: batchChunk!.id } },
         { name: "a comment written (S-24)", view: { ...withComments, overview }, lands: { _tag: "Chunk", id: commitChunk!.id } },
         { name: "no chunks", view: { ...view, overview, chunks: [] }, lands: undefined }
       ]
@@ -206,45 +221,45 @@ describe("changeView", () => {
 
     describe("S-07: coming back", () => {
       const overview = { headline: "How it fits", paragraph: "", wiring: { nodes: [], edges: [] }, handoffs: [] }
-      const reviewedOnly = (ids: ReadonlyArray<ChunkId>) =>
+      const approvedOnly = (ids: ReadonlyArray<ChunkId>) =>
         view.chunks.map((chunk) => ({
           ...chunk,
-          review: ids.includes(chunk.id) ? { _tag: "Reviewed" as const } : { _tag: "Unreviewed" as const }
+          review: ids.includes(chunk.id) ? { _tag: "Approved" as const } : { _tag: "Unreviewed" as const }
         }))
       const changed = { _tag: "Changed" as const, since: CommitSha.make("aaa"), interdiff: { adds: 1, dels: 0 } }
-      const allReviewed = reviewedOnly([batchChunk!.id, commitChunk!.id])
+      const allApproved = approvedOnly([batchChunk!.id, commitChunk!.id])
       const leftOn = (page: Page) => ({ ...view, overview, lastVisit: page })
       const onCommit: Page = { _tag: "Chunk", id: commitChunk!.id }
       const cases: ReadonlyArray<{ name: string; view: ChangeView; lands: Page | undefined }> = [
         {
-          name: "visited before but marked nothing: the first unreviewed chunk, not the Overview",
+          name: "visited before but approved nothing: the first chunk to approve, not the Overview",
           view: leftOn({ _tag: "Overview" }),
           lands: { _tag: "Chunk", id: batchChunk!.id }
         },
         {
-          name: "a chunk still unreviewed: that chunk, wherever you left",
-          view: { ...leftOn(onCommit), chunks: reviewedOnly([commitChunk!.id]) },
+          name: "a chunk still unapproved: that chunk, wherever you left",
+          view: { ...leftOn(onCommit), chunks: approvedOnly([commitChunk!.id]) },
           lands: { _tag: "Chunk", id: batchChunk!.id }
         },
         {
-          name: "a reviewed chunk changed since: that chunk",
-          view: { ...leftOn({ _tag: "Chunk", id: batchChunk!.id }), chunks: [allReviewed[0]!, { ...allReviewed[1]!, review: changed }] },
+          name: "an approved chunk changed since: that chunk",
+          view: { ...leftOn({ _tag: "Chunk", id: batchChunk!.id }), chunks: [allApproved[0]!, { ...allApproved[1]!, review: changed }] },
           lands: onCommit
         },
-        { name: "nothing changed: the chunk you left", view: { ...leftOn(onCommit), chunks: allReviewed }, lands: onCommit },
+        { name: "nothing changed: the chunk you left", view: { ...leftOn(onCommit), chunks: allApproved }, lands: onCommit },
         {
           name: "nothing changed and you left on the Overview: the Overview",
-          view: { ...leftOn({ _tag: "Overview" }), chunks: allReviewed },
+          view: { ...leftOn({ _tag: "Overview" }), chunks: allApproved },
           lands: { _tag: "Overview" }
         },
         {
           name: "the chunk you left is gone: the first chunk",
-          view: { ...leftOn({ _tag: "Chunk", id: ChunkId.make("gone") }), chunks: allReviewed },
+          view: { ...leftOn({ _tag: "Chunk", id: ChunkId.make("gone") }), chunks: allApproved },
           lands: { _tag: "Chunk", id: batchChunk!.id }
         },
         {
           name: "open comments still come first (S-24)",
-          view: { ...withComments, overview, lastVisit: { _tag: "Chunk", id: batchChunk!.id }, chunks: allReviewed },
+          view: { ...withComments, overview, lastVisit: { _tag: "Chunk", id: batchChunk!.id }, chunks: allApproved },
           lands: onCommit
         }
       ]

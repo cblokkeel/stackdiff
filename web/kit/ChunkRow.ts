@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html"
 import "./ChunkRow.css"
 
-export type ChunkRowState = "unreviewed" | "reviewed" | "current"
+export type ChunkRowState = "unreviewed" | "approved" | "current"
 
 type ChunkRowProps = {
   readonly state: ChunkRowState

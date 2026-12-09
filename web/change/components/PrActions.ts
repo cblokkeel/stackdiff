@@ -154,7 +154,7 @@ const NextStep = (h: Html.H<PrActionsMessage>, pr: PrView, model: Model) => {
 
 const Tags = <M>(h: Html.H<M>, chunk: ChunkSummary, needed: number | undefined, ticked: boolean) => [
   needed !== undefined && Tag(h, { tone: "accent", label: `needed by ${String(needed).padStart(2, "0")}` }),
-  ticked && chunk.review._tag !== "Reviewed" && Tag(h, { tone: "neutral", label: "Unreviewed" })
+  ticked && chunk.review._tag !== "Approved" && Tag(h, { tone: "neutral", label: "Not approved" })
 ]
 
 const Dialog = (h: Html.H<PrActionsMessage>, view: ChangeView, model: Model) => {

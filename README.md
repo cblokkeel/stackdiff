@@ -39,19 +39,19 @@ prints its URL and opens it in your browser.
 
 | Key | What it does |
 | --- | --- |
-| `j` / `k` | Next / previous chunk (`j` on the Overview: the first chunk left to review) |
-| `m` | Mark the chunk reviewed and go to the next one left to review; press again to unmark |
+| `j` / `k` | Next / previous chunk (`j` on the Overview: the first chunk left to approve) |
+| `a` | Approve the chunk and go to the next one left to approve; press again to unapprove |
 | `s` | Send your open comments (with an optional summary) |
-| `a` | Approve the change |
 | `Esc` | Close the comment box or a dialog |
 | `⌘↵` | Save a comment or reply, confirm a dialog |
 
-Reviewed is pinned to the chunk's content: a rebase that keeps the content keeps
-it reviewed, and a commit that changes it shows "+1 −1 since review" in the rail
-and opens the chunk on its interdiff (what changed since the commit you
-reviewed), with a toggle to the full chunk. The top bar counts reviewed chunks,
-and opening the review lands on the first chunk left to review; once every chunk
-is reviewed, it lands on the page you last opened. The Diff menu in the top bar
+Approval is per chunk and pinned to the chunk's content: a rebase that keeps the
+content keeps it approved, and a commit that changes it shows "+1 −1 since
+approval" in the rail and opens the chunk on its interdiff (what changed since
+the commit you approved), with a toggle to the full chunk. The top bar counts
+approved chunks ("3/9 approved"), and opening the review lands on the first chunk
+left to approve; once every chunk is approved, it lands on the page you last
+opened. The change is approved when every chunk is; nothing else approves it. The Diff menu in the top bar
 sets Unified / Split and Hide whitespace for every chunk.
 
 Select lines in a diff (click a line number, shift-click another) to comment on
@@ -63,14 +63,11 @@ review lands on the first of them.
 
 The top bar shows the review state. Send comments (`s`) marks every open
 comment not yet sent and turns the state to "Reviewed with comments" until the
-content changes. With no agent session nothing leaves your machine. Approve (`a`)
-pins your approval to the content you saw and shows its commit ("Approved
-a1c9e2f · 2 open comments"): a rebase, squash or reword keeps it, a real change
-returns the review to Unreviewed.
-It asks first when chunks are unreviewed, or when chunks changed since you
-opened the review; "Approve anyway" then approves the commit you opened.
+content changes. With no agent session nothing leaves your machine. Once every
+chunk is approved the state reads "Approved · 2 open comments": a chunk with open
+comments can be approved, and its comments stay open.
 
-Review marks, comments, sends, approvals, the PRs stackdiff opened and the settings live in
+Chunk approvals, comments, sends, the PRs stackdiff opened and the settings live in
 `.git/stackdiff/review.db` (SQLite) as facts, so they survive restarts and stay
 on your machine. Nothing is ever posted to GitHub. Two windows on one review
 stay in sync. Every write carries the branch and base it was made against, so a
@@ -106,7 +103,7 @@ through git's own diff and keeps its chunk; a new line joins the chunk of the
 nearest planned line in its hunk (so that chunk shows as changed since your
 review); a hunk with no planned line goes to a "New changes" chunk at the end;
 a chunk whose code is all reverted leaves the rail. Chunk ids never change, so
-review marks and comments follow them. The agent sends a new plan to place new
+approvals and comments follow them. The agent sends a new plan to place new
 changes.
 
 ## Agent sessions
@@ -132,13 +129,14 @@ stackdiff wait                               # … until approved or closed
 The agent hears only what you send (R13): Send comments (`s`) hands it every
 open comment not yet sent, with your summary; Send to agent on a thread hands
 that one at once; your reply on a thread where the agent asked goes at once as
-the answer. Chat, marks and Viewed never go. A thread reads Sent to agent, then
+the answer. Chat, approvals and Viewed never go. A thread reads Sent to agent, then
 Addressed when the agent replies with a fix commit (its claim, not your
 sign-off), or Agent asked (the rail marks the chunk). When the fix commit
 changed lines in another chunk, its reply reads "Addressed in 04 · a1c9e2f" and
 links to that chunk; the comment stays where you wrote it. Your reply on an Addressed
-or Sent thread reopens it for your next send. Only you resolve. Approve ends the
-session; stackdiff never tells the agent to push.
+or Sent thread reopens it for your next send. Only you resolve. Approving the
+last chunk left ends the session (the agent hears `approved` once; unapproving
+later does not reopen it); stackdiff never tells the agent to push.
 
 Any other failure exits 1 with the reason on stderr. These commands start the
 review server when none runs, and `wait` keeps listening across a server restart.
@@ -155,10 +153,10 @@ starts no session.
 
 ## Pull requests
 
-Once a chunk is reviewed, **Open PR · 3 chunks** sits left of Approve. Its
-dialog lists the chunks not yet in a PR, in rail order, with the reviewed ones
+Once a chunk is approved, **Open PR · 3 chunks** shows in the top bar. Its
+dialog lists the chunks not yet in a PR, in rail order, with the approved ones
 ticked. Ticking a chunk ticks the chunks it depends on (tagged "needed by 06",
-and Unreviewed if they are); unticking one unticks what depends on it. The
+and Not approved if they are); unticking one unticks what depends on it. The
 title and description are drafted from the ticked chunks' summaries; edit them
 before you open the PR. Comments, review state and approvals never go with it.
 
@@ -243,7 +241,7 @@ The code uses [Effect](https://effect.website) 4 and runs on Bun.
 | `web/kit/` | Design-system pieces and CSS (tokens, Button, ChunkRow, CommentCard, Dialog, FileHeader, Handoff, Kbd, OverviewRow, Tag, ThreadFooter, …). Imports no app code. |
 | `web/pages/` | One file per route. |
 | `web/components/` | Components no slice owns. |
-| `web/change/` | The change slice: API client, live queries, rail, top bar, diff settings, chunk diff, comment threads, send and approve, PR actions and status, the wiring diagram. |
+| `web/change/` | The change slice: API client, live queries, rail, top bar, diff settings, chunk diff, comment threads, send, PR actions and status, the wiring diagram. |
 | `scripts/` | `dev.ts`, `fixture.ts`, `build.ts` (the executables) and `install.sh`. |
 
 Imports point one way:

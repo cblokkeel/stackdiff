@@ -31,7 +31,7 @@ import {
 import { chunkHash } from "./stack"
 
 const id = ChunkId.make
-const reviewed: ChunkReview = { _tag: "Reviewed" }
+const approved: ChunkReview = { _tag: "Approved" }
 const unreviewed: ChunkReview = { _tag: "Unreviewed" }
 
 const planChunks = [
@@ -73,15 +73,15 @@ describe("shipSelection (S-20: ticking ticks what it depends on, unticking untic
   })
 })
 
-const withReviews = (...reviewedNums: ReadonlyArray<number>) =>
-  planChunks.map((chunk) => ({ ...chunk, review: reviewedNums.includes(chunk.num) ? reviewed : unreviewed }))
+const withReviews = (...approvedNums: ReadonlyArray<number>) =>
+  planChunks.map((chunk) => ({ ...chunk, review: approvedNums.includes(chunk.num) ? approved : unreviewed }))
 
 describe("initialTicks (the button's count)", () => {
-  it("ticks reviewed chunks", () => {
+  it("ticks approved chunks", () => {
     assert.deepStrictEqual(initialTicks(withReviews(1, 2, 3)), ids(1, 2, 3))
   })
 
-  it("ticks what a reviewed chunk depends on, reviewed or not", () => {
+  it("ticks what an approved chunk depends on, approved or not", () => {
     assert.deepStrictEqual(initialTicks(withReviews(4)), ids(1, 2, 3, 4))
   })
 
@@ -91,11 +91,11 @@ describe("initialTicks (the button's count)", () => {
 })
 
 describe("neededBy", () => {
-  it("tags an unreviewed chunk ticked because a ticked chunk depends on it", () => {
+  it("tags an unapproved chunk ticked because a ticked chunk depends on it", () => {
     assert.deepStrictEqual(neededBy(withReviews(1, 2, 3), ids(1, 2, 3, 4, 5)), new Map([[id("writer-commits"), 5]]))
   })
 
-  it("leaves reviewed dependencies untagged", () => {
+  it("leaves approved dependencies untagged", () => {
     assert.deepStrictEqual(neededBy(withReviews(1, 2, 3, 4), ids(1, 2, 3, 4)), new Map())
   })
 })
@@ -391,11 +391,11 @@ describe("shipTarget (S-20 all ticked, S-22 stacked)", () => {
 })
 
 describe("shipBlocked", () => {
-  const chunks = [{ id: id("a"), review: reviewed }, { id: id("b"), review: unreviewed }]
+  const chunks = [{ id: id("a"), review: approved }, { id: id("b"), review: unreviewed }]
   const cases: ReadonlyArray<readonly [string, Parameters<typeof shipBlocked>[0], string | null]> = [
-    ["a reviewed chunk to ship", { branch: "feature", prs: [], chunks }, null],
+    ["an approved chunk to ship", { branch: "feature", prs: [], chunks }, null],
     ["detached HEAD", { branch: null, prs: [], chunks }, "Check out a branch to open a PR"],
-    ["nothing reviewed left to ship", { branch: "feature", prs: [prView(1, ["a"], null)], chunks }, "Review a chunk first"],
+    ["nothing approved left to ship", { branch: "feature", prs: [prView(1, ["a"], null)], chunks }, "Approve a chunk first"],
     ["a PR to push first", { branch: "feature", prs: [prView(1, ["b"], null, push)], chunks }, "Push #1290 first"],
     ["a PR to restack first", {
       branch: "feature",

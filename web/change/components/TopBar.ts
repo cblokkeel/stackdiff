@@ -35,15 +35,15 @@ const ReviewState = <M>(h: Html.H<M>, view: ChangeView) => {
       return Tag(h, {
         tone: "add",
         label: review.openComments === 0
-          ? `Approved ${shortSha(review.head)}`
-          : `Approved ${shortSha(review.head)} · ${plural(review.openComments, "open comment", "open comments")}`
+          ? "Approved"
+          : `Approved · ${plural(review.openComments, "open comment", "open comments")}`
       })
   }
 }
 
 const Progress = <M>(h: Html.H<M>, view: ChangeView, current: ChunkId | null) =>
   h.span.class("top-progress").children(
-    `${view.progress.reviewed}/${view.progress.total} reviewed`,
+    `${view.progress.approved}/${view.progress.total} approved`,
     h.span.class("top-segments").attr("aria-hidden", "true").children(
       view.chunks.map((chunk) =>
         h.span.key(chunk.id).class("top-segment").attr("data-state", chunkRowState(chunk, current))

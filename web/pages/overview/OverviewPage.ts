@@ -4,7 +4,7 @@ import { Component, Head, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import type { ChunkId } from "../../../src/domain/ids"
 import type { Overview } from "../../../src/domain/plan"
-import { ChangeAt, firstToReview } from "../../../src/domain/review"
+import { ChangeAt, firstToApprove } from "../../../src/domain/review"
 import { changeAt, type ChangeView } from "../../../src/domain/view"
 import { RemovedChunkComments } from "../../change/components/RemovedChunkComments"
 import { DrawWiring, toMermaid } from "../../change/components/WiringDiagram"
@@ -57,7 +57,7 @@ const Handoffs = <M>(h: Html.H<M>, overview: Overview, numberOf: (id: ChunkId) =
   )
 
 const Continue = <M>(h: Html.H<M>, view: ChangeView) => {
-  const first = firstToReview(view.chunks)
+  const first = firstToApprove(view.chunks)
   const next = view.chunks.find((chunk) => chunk.id === first)
   return next !== undefined &&
     h.div.class("overview-actions").children(

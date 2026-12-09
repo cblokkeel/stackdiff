@@ -219,8 +219,8 @@ const inRailOrder = (chunks: ReadonlyArray<{ readonly id: ChunkId }>, ids: Reado
   chunks.filter((chunk) => ids.has(chunk.id)).map((chunk) => chunk.id)
 
 export const initialTicks = (chunks: ReadonlyArray<Pick<Shippable, "id" | "dependsOn" | "review">>) => {
-  const reviewed = chunks.filter((chunk) => chunk.review._tag === "Reviewed").map((chunk) => chunk.id)
-  return inRailOrder(chunks, closure(chunks, reviewed, dependenciesOf(chunks)))
+  const approved = chunks.filter((chunk) => chunk.review._tag === "Approved").map((chunk) => chunk.id)
+  return inRailOrder(chunks, closure(chunks, approved, dependenciesOf(chunks)))
 }
 
 export const shipSelection = (
@@ -245,7 +245,7 @@ export const neededBy = (
   ticked: ReadonlyArray<ChunkId>
 ): ReadonlyMap<ChunkId, number> =>
   new Map(chunks.flatMap((chunk) => {
-    if (!ticked.includes(chunk.id) || chunk.review._tag === "Reviewed") return []
+    if (!ticked.includes(chunk.id) || chunk.review._tag === "Approved") return []
     const dependent = chunks.find((other) => ticked.includes(other.id) && other.dependsOn.includes(chunk.id))
     return dependent === undefined ? [] : [[chunk.id, dependent.num] as const]
   }))
@@ -318,8 +318,8 @@ export const shipBlocked = (view: {
     if (pr.next._tag === "Push") return `Push #${pr.number} first`
     if (pr.next._tag === "Retarget") return `Restack #${pr.number} onto ${pr.next.onto} first`
   }
-  const reviewed = unshipped(view.chunks, view.prs).some((chunk) => chunk.review._tag === "Reviewed")
-  return reviewed ? null : "Review a chunk first"
+  const approved = unshipped(view.chunks, view.prs).some((chunk) => chunk.review._tag === "Approved")
+  return approved ? null : "Approve a chunk first"
 }
 
 export type SliceFile =
