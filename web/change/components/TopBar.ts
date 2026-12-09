@@ -6,8 +6,6 @@ import { ChunkId } from "../../../src/domain/ids"
 import type { ChangeView } from "../../../src/domain/view"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
-import { plural } from "../../kit/ChunkRow"
-import { Tag } from "../../kit/Tag"
 import { AgentSession } from "./AgentSession"
 import { DiffSettingsMenu } from "./DiffSettingsMenu"
 import { PullRequests } from "./PullRequests"
@@ -23,23 +21,6 @@ const Position = <M>(h: Html.H<M>, view: ChangeView) =>
     h.span.class("top-base").children(`vs ${view.base.ref}`),
     h.span.class("top-sha").children(shortSha(view.head))
   )
-
-const ReviewState = <M>(h: Html.H<M>, view: ChangeView) => {
-  const { review } = view
-  switch (review._tag) {
-    case "Unreviewed":
-      return Tag(h, { tone: "neutral", label: "Unreviewed" })
-    case "ReviewedWithComments":
-      return Tag(h, { tone: "accent", label: "Reviewed with comments" })
-    case "Approved":
-      return Tag(h, {
-        tone: "add",
-        label: review.openComments === 0
-          ? "Approved"
-          : `Approved · ${plural(review.openComments, "open comment", "open comments")}`
-      })
-  }
-}
 
 const Progress = <M>(h: Html.H<M>, view: ChangeView, current: ChunkId | null) =>
   h.span.class("top-progress").children(
@@ -64,10 +45,7 @@ export const TopBarNoDeps = Html.component({
     h.header.class("top").children(
       h.span.class("top-wordmark").children("stackdiff"),
       h.span.class("top-divider"),
-      AsyncResult.isSuccess(h.queries.change) && [
-        Position(h, h.queries.change.value),
-        ReviewState(h, h.queries.change.value)
-      ],
+      AsyncResult.isSuccess(h.queries.change) && Position(h, h.queries.change.value),
       PullRequests(h, { key: "pull-requests" }),
       h.span.class("top-space"),
       h.queries.change.waiting &&

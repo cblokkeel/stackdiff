@@ -19,10 +19,10 @@ whitespace from `git diff -w` (S-12).
 and the text of its lines, and `relocate` follows the range through `git diff <commit> <head>` hunks, so
 it moves with its lines and turns Outdated, for good, once one of them changes or goes (R05, §14 deleted
 lines anchor on the old side). Replies, Resolve and Unresolve (S-25, R15). The rail marks chunks with open
-comments and the review lands there (S-24). Send comments `S` records a fact with the content it covered, so
-the change reads Reviewed with comments until the content changes, and a rebase that keeps the content keeps
-it (S-16, §12). The change is Approved (· N open comments) when every chunk is approved at its current hash;
-that is derived, never stored. Every write carries the change it was made against and gets 409 when the branch
+comments and the review lands there (S-24). Send comments `S` records a fact with the head and content it
+covered (S-16). The change is approved when every chunk is approved at its current hash; that is derived, never
+stored, and only tells an agent session. The top bar shows no state for the whole change (no Unreviewed /
+Reviewed with comments pill, by user decision): the rail and progress say it. Every write carries the change it was made against and gets 409 when the branch
 or base moved.
 
 **4a. Chunk plans + Overview** — the agent writes `plan.json` (ordered chunks with ids, titles, two-line

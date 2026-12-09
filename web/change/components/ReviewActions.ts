@@ -118,9 +118,7 @@ export const ReviewActionsNoDeps = Html.component({
           ? "No agent session: nothing leaves this machine."
           : `Goes to ${agent} on this machine, when it next listens.`,
         body: [
-          h.p.class("ra-text").children(
-            "Your review becomes Reviewed with comments until the next commit. The comments stay open as the to-do list."
-          ),
+          h.p.class("ra-text").children("The comments stay open as the to-do list."),
           h.label.class("ra-summary").children(
             h.span.class("ra-summary-label").children("Summary (optional)"),
             h.textarea.class("ra-summary-input").attr("rows", "2").value(model.summary).on(

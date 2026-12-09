@@ -61,11 +61,10 @@ its lines changes or goes, it turns Outdated, collapses and stays in the chunk
 it was written in. The rail marks chunks with open comments, and opening the
 review lands on the first of them.
 
-The top bar shows the review state. Send comments (`s`) marks every open
-comment not yet sent and turns the state to "Reviewed with comments" until the
-content changes. With no agent session nothing leaves your machine. Once every
-chunk is approved the state reads "Approved · 2 open comments": a chunk with open
-comments can be approved, and its comments stay open.
+Send comments (`s`) marks every open comment not yet sent. With no agent
+session nothing leaves your machine. A chunk with open comments can be approved,
+and its comments stay open. The top bar shows no state for the whole change: the
+rail and the progress say where each chunk stands.
 
 Chunk approvals, comments, sends, the PRs stackdiff opened and the settings live in
 `.git/stackdiff/review.db` (SQLite) as facts, so they survive restarts and stay
@@ -158,7 +157,7 @@ dialog lists the chunks not yet in a PR, in rail order, with the approved ones
 ticked. Ticking a chunk ticks the chunks it depends on (tagged "needed by 06",
 and Not approved if they are); unticking one unticks what depends on it. The
 title and description are drafted from the ticked chunks' summaries; edit them
-before you open the PR. Comments, review state and approvals never go with it.
+before you open the PR. Comments and approvals never go with it.
 
 - **Part of the stack**: stackdiff builds a new commit, the merge base plus
   exactly the ticked chunks' lines, in a temporary index (your branch, HEAD,

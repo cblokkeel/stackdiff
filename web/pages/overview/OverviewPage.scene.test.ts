@@ -46,7 +46,6 @@ const view: ChangeView = {
   chunks: [chunk(1, "batch", true), chunk(2, "commit"), chunk(3, "writer")],
   totals: { files: 3, adds: 3, dels: 0 },
   progress: { approved: 1, total: 3 },
-  review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
   chat: [],

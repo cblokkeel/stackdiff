@@ -95,26 +95,6 @@ export const Send = Schema.Struct({
 })
 export type Send = typeof Send.Type
 
-export const ReviewState = Schema.Union([
-  Schema.TaggedStruct("Unreviewed", {}),
-  Schema.TaggedStruct("ReviewedWithComments", { since: CommitSha }),
-  Schema.TaggedStruct("Approved", { openComments: Schema.Int })
-])
-export type ReviewState = typeof ReviewState.Type
-
-export const reviewState = (
-  chunks: ReadonlyArray<Reviewable>,
-  content: ContentHash,
-  sends: ReadonlyArray<Send>,
-  openComments: number
-): ReviewState => {
-  if (allApproved(chunks)) return { _tag: "Approved", openComments }
-  const last = sends.at(-1)
-  return last !== undefined && last.content === content
-    ? { _tag: "ReviewedWithComments", since: last.head }
-    : { _tag: "Unreviewed" }
-}
-
 export const ReviewFacts = Schema.Struct({
   approvals: Schema.Array(Approval),
   comments: Schema.Array(Comment),
@@ -122,7 +102,6 @@ export const ReviewFacts = Schema.Struct({
   resolved: Schema.Array(CommentId),
   outdated: Schema.Array(CommentId),
   handed: Schema.Array(Handed),
-  sends: Schema.Array(Send),
   session: Schema.NullOr(SessionFacts),
   shipped: Schema.Array(Shipped),
   pushes: Schema.Array(Pushed),

@@ -19,7 +19,6 @@ const viewWith = (status: AgentStatus | null): ChangeView => ({
   chunks: [],
   totals: { files: 0, adds: 0, dels: 0 },
   progress: { approved: 0, total: 0 },
-  review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
   chat: [],

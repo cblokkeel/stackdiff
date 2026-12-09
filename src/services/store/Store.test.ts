@@ -1,5 +1,4 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Database } from "bun:sqlite"
 import { Effect, Option } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -194,9 +193,8 @@ describe("Store", () => {
       yield* store.send(feature, send, [{ comment: nit.id, after: 0 }, { comment: later.id, after: 0 }], null)
       const facts = yield* store.facts(feature)
 
-      assert.deepStrictEqual([facts.handed, facts.sends, facts.session], [
+      assert.deepStrictEqual([facts.handed, facts.session], [
         [{ comment: nit.id, after: 0, toAgent: false }],
-        [send],
         null
       ])
     }).pipe(Effect.provide(Store.layerMemory)))
@@ -282,26 +280,5 @@ describe("Store", () => {
       }).pipe(Effect.provide(layer()))
 
       assert.deepStrictEqual(reopened, [[approvalAt(batch, "a1c9")], [nit], { layout: "split", whitespace: "show" }])
-    }).pipe(Effect.scoped))
-
-  it.effect("ignores the change-level approvals older versions stored", () =>
-    Effect.gen(function*() {
-      const directory = mkdtempSync(join(tmpdir(), "stackdiff-store-"))
-      const filename = join(directory, "review.db")
-      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(directory, { recursive: true, force: true })))
-      const sends = Effect.gen(function*() {
-        const store = yield* Store
-        yield* store.send(feature, send, [], null)
-        return (yield* store.facts(feature)).sends
-      })
-
-      yield* sends.pipe(Effect.provide(Store.layerAt(filename)))
-      const db = new Database(filename)
-      db.run(
-        "INSERT INTO review_events (id, branch, base, kind, head, content, summary) VALUES ('a1', 'feature', 'main', 'Approval', 'a1c9e2f', 'seen', NULL)"
-      )
-      db.close()
-
-      assert.deepStrictEqual(yield* sends.pipe(Effect.provide(Store.layerAt(filename))), [send])
     }).pipe(Effect.scoped))
 })

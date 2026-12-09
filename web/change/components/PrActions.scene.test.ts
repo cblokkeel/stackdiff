@@ -51,7 +51,6 @@ const viewOf = (list: ReadonlyArray<ChunkSummary>, prs: ReadonlyArray<PrView> = 
   chunks: list,
   totals: { files: list.length, adds: 15, dels: 5 },
   progress: { approved: list.filter((chunk) => chunk.review._tag === "Approved").length, total: list.length },
-  review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
   chat: [],
@@ -99,7 +98,7 @@ describe("PrActions (S-20 to S-22)", () => {
         .expect(row("01")).toHaveAttribute("aria-checked", "true")
         .expect(row("04")).toHaveAttribute("aria-checked", "false")
         .expect(Locator.className("op-push")).toHaveText("Pushes feature-1 off main · 04–05 stay on the stack, restacked on top")
-        .expect(Locator.className("dlg-note")).toHaveText("Comments, chat, review state and approvals stay on this machine.")
+        .expect(Locator.className("dlg-note")).toHaveText("Comments, chat and approvals stay on this machine.")
     }))
 
   it.effect("ticking a chunk ticks what it needs, tagged; unticking unticks what depends on it", () =>

@@ -172,7 +172,7 @@ const Dialog = (h: Html.H<PrActionsMessage>, view: ChangeView, model: Model) => 
     eyebrow: "Open PR",
     title: target._tag === "WholeBranch" ? "Ship the whole stack" : "Ship part of the stack",
     meta: `${target.branch} → ${target.onto}`,
-    note: "Comments, chat, review state and approvals stay on this machine.",
+    note: "Comments, chat and approvals stay on this machine.",
     body: [
       h.div.class("op-head").children(
         h.span.class("op-label").children("Chunks · rail order"),

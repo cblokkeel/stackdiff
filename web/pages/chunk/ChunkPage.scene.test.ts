@@ -33,7 +33,6 @@ const viewOf = (...chunks: ReadonlyArray<ChunkSummary>): ChangeView => ({
   chunks,
   totals: { files: chunks.length, adds: 3 * chunks.length, dels: chunks.length },
   progress: { approved: chunks.filter((c) => c.review._tag === "Approved").length, total: chunks.length },
-  review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
   chat: [],

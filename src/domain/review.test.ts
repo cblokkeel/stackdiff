@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { ChunkId, CommitSha, ContentHash, SendId } from "./ids"
+import { ChunkId, CommitSha, ContentHash } from "./ids"
 import {
   allApproved,
   type Approval,
@@ -9,10 +9,7 @@ import {
   type Counts,
   firstToApprove,
   nextToApprove,
-  progress,
-  type ReviewState,
-  reviewState,
-  type Send
+  progress
 } from "./review"
 
 const id = ChunkId.make
@@ -115,36 +112,3 @@ describe("nextToApprove (S-08: after Approve)", () => {
     })
   }
 })
-
-describe("reviewState: approved is derived from the chunks, comments from the content each Send covered", () => {
-  const a1c9 = CommitSha.make("a1c9e2f")
-  const seen = ContentHash.make("content-seen")
-  const fixed = ContentHash.make("content-after-fix")
-  const sendAt = (content: ContentHash): Send => ({ id: SendId.make(`s-${content}`), head: a1c9, content, summary: null })
-  const cases: ReadonlyArray<
-    readonly [string, ReadonlyArray<ChunkReview>, ContentHash, ReadonlyArray<Send>, number, ReviewState]
-  > = [
-    ["nothing sent or approved", [unreviewed, unreviewed], seen, [], 0, { _tag: "Unreviewed" }],
-    ["some chunks approved", [approved, unreviewed], seen, [], 0, { _tag: "Unreviewed" }],
-    ["every chunk approved", [approved, approved], seen, [], 0, { _tag: "Approved", openComments: 0 }],
-    ["every chunk approved with open comments", [approved, approved], seen, [], 2, { _tag: "Approved", openComments: 2 }],
-    ["S-16 comments sent", [approved, unreviewed], seen, [sendAt(seen)], 2, {
-      _tag: "ReviewedWithComments",
-      since: a1c9
-    }],
-    ["S-16 the next commit with a change after sending", [unreviewed], fixed, [sendAt(seen)], 2, { _tag: "Unreviewed" }],
-    ["approving every chunk after sending wins", [approved, approved], seen, [sendAt(seen)], 1, {
-      _tag: "Approved",
-      openComments: 1
-    }],
-    ["S-18 a change after approving reopens a chunk", [approved, changed(null)], fixed, [], 0, { _tag: "Unreviewed" }],
-    ["an empty stack is not approved", [], seen, [], 0, { _tag: "Unreviewed" }]
-  ]
-
-  for (const [name, reviews, content, sends, open, expected] of cases) {
-    it(name, () => {
-      assert.deepStrictEqual(reviewState(stack(...reviews), content, sends, open), expected)
-    })
-  }
-})
-

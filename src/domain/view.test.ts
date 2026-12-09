@@ -3,7 +3,7 @@ import { Schema } from "effect"
 import { Added, type Hunk, Renamed } from "./diff"
 import type { Comment, Reply } from "./comments"
 import type { ChatEntry } from "./chat"
-import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, MessageId, ReplyId, SendId, SessionId } from "./ids"
+import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, MessageId, ReplyId, SessionId } from "./ids"
 import { defaultDiffSettings, type Page, type ReviewFacts } from "./review"
 import { perFileStack } from "./stack"
 import { ChangeView, changeView, type ChatLine, chatOn, fixedElsewhere, fromRemovedChunks, landing } from "./view"
@@ -15,7 +15,6 @@ const noFacts: ReviewFacts = {
   resolved: [],
   outdated: [],
   handed: [],
-  sends: [],
   shipped: [],
   pushes: [],
   session: null,
@@ -49,7 +48,6 @@ const input = {
   head: CommitSha.make("bbb"),
   stack: perFileStack({ files: [commit, batch] }),
   plan: null,
-  content: ContentHash.make("stack"),
   facts: noFacts,
   chat: [],
   interdiffs: new Map(),
@@ -118,22 +116,7 @@ describe("changeView", () => {
       { _tag: "Approved" },
       { _tag: "Changed", since: CommitSha.make("aaa1"), interdiff: { adds: 1, dels: 1 } }
     ])
-    assert.deepStrictEqual([partly.progress, partly.review], [{ approved: 1, total: 2 }, { _tag: "Unreviewed" }])
-  })
-
-  it("approves the change once every chunk is approved at its current hash", () => {
-    const stack = perFileStack({ files: [commit, batch] })
-    const head = CommitSha.make("bbb")
-    const approved = changeView({
-      ...input,
-      stack,
-      facts: { ...noFacts, approvals: stack.chunks.map((chunk) => ({ chunk: chunk.id, hash: chunk.hash, head })) }
-    })
-
-    assert.deepStrictEqual([approved.progress, approved.review], [{ approved: 2, total: 2 }, {
-      _tag: "Approved",
-      openComments: 0
-    }])
+    assert.deepStrictEqual(partly.progress, { approved: 1, total: 2 })
   })
 
   describe("comments", () => {
@@ -155,8 +138,7 @@ describe("changeView", () => {
         ...noFacts,
         comments: [written("c1", commitChunk!.id), written("c2", commitChunk!.id), written("c3", commitChunk!.id)],
         resolved: [CommentId.make("c3")],
-        handed: [{ comment: CommentId.make("c1"), after: 0, toAgent: false }],
-        sends: [{ id: SendId.make("s1"), head: CommitSha.make("bbb"), content: input.content, summary: null }]
+        handed: [{ comment: CommentId.make("c1"), after: 0, toAgent: false }]
       },
       places: new Map([
         [CommentId.make("c1"), { exact: placed(commitChunk!.id), near: placed(commitChunk!.id) }],
@@ -169,11 +151,8 @@ describe("changeView", () => {
       assert.deepStrictEqual(withComments.comments.map((comment) => comment.state._tag), ["Open", "Outdated", "Resolved"])
     })
 
-    it("counts open comments not yet sent, and the review state", () => {
-      assert.deepStrictEqual([withComments.unsent, withComments.review], [0, {
-        _tag: "ReviewedWithComments",
-        since: CommitSha.make("bbb")
-      }])
+    it("counts open comments not yet sent", () => {
+      assert.strictEqual(withComments.unsent, 0)
     })
 
     it("shows the agent's status only in a session, derived from its log and whether wait runs now", () => {

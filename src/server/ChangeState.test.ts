@@ -102,25 +102,6 @@ describe("ChangeState", () => {
       assert.deepStrictEqual([view.head, view.progress], [rebased.head, { approved: 2, total: 2 }])
     }))
 
-  it.effect("keeps the change Approved through a rebase that leaves the content as it was, and drops it on a real change", () =>
-    Effect.gen(function*() {
-      const repo = yield* Ref.make(before)
-      const rebased = { ...before, head: CommitSha.make("rebased"), mergeBase: CommitSha.make("newer-main") }
-
-      const states = yield* Effect.gen(function*() {
-        const state = yield* ChangeState
-        const latest = state.views.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
-        const first = yield* latest
-        for (const chunk of first.chunks) yield* state.approve({ change: { branch: "feature", base: "main", head: first.head }, chunk: chunk.id, hash: chunk.hash })
-        yield* commit(repo, rebased)
-        const afterRebase = (yield* latest).review
-        yield* commit(repo, { ...after, mergeBase: rebased.mergeBase })
-        return [afterRebase, (yield* latest).review]
-      }).pipe(Effect.provide(live(repo)))
-
-      assert.deepStrictEqual(states, [{ _tag: "Approved", openComments: 0 }, { _tag: "Unreviewed" }])
-    }))
-
   it.effect("says the interdiff is unknown when the approved commit is gone", () =>
     Effect.gen(function*() {
       const repo = yield* Ref.make(before)

@@ -421,7 +421,7 @@ describe("Comments over the api", () => {
           api.change.send({ payload: { change: changeAt(written.head, "other"), id: SendId.make("s1"), summary: null } })
         )
 
-        assert.deepStrictEqual([error._tag, (yield* latestView).review], ["ChangeMoved", { _tag: "Unreviewed" }])
+        assert.deepStrictEqual([error._tag, (yield* latestView).unsent], ["ChangeMoved", 0])
       })
     ))
 
@@ -436,26 +436,21 @@ describe("Comments over the api", () => {
       })
     ))
 
-  it.effect("sends the open comments, then the next commit returns the change to Unreviewed (S-16)", () =>
-    withCommentRepo((repo) =>
+  it.effect("sends the open comments once, and a retried send is harmless (S-16)", () =>
+    withCommentRepo(() =>
       Effect.gen(function*() {
         const api = yield* client
         yield* writeNit()
+        const before = (yield* latestView).unsent
         const send = { change: changeAt(written.head), id: SendId.make("s1"), summary: "One nit" }
         yield* api.change.send({ payload: send })
         yield* api.change.send({ payload: send })
-        const sent = yield* latestView
-        yield* commit(repo, shifted)
 
-        assert.deepStrictEqual([sent.review, sent.unsent, (yield* latestView).review], [
-          { _tag: "ReviewedWithComments", since: written.head },
-          0,
-          { _tag: "Unreviewed" }
-        ])
+        assert.deepStrictEqual([before, (yield* latestView).unsent], [1, 0])
       })
     ))
 
-  it.effect("approves the change once every chunk is, and keeps its comments open (S-14)", () =>
+  it.effect("approves a chunk with open comments and keeps them open (S-14)", () =>
     withCommentRepo(() =>
       Effect.gen(function*() {
         const api = yield* client
@@ -465,8 +460,8 @@ describe("Comments over the api", () => {
         yield* api.change.approve({ payload: approvalOf(chunk!, written.head) })
         const view = yield* latestView
 
-        assert.deepStrictEqual([view.review, view.comments.map((comment) => comment.state._tag)], [
-          { _tag: "Approved", openComments: 1 },
+        assert.deepStrictEqual([view.progress, view.comments.map((comment) => comment.state._tag)], [
+          { approved: 1, total: 1 },
           ["Open"]
         ])
       })
@@ -656,10 +651,9 @@ describe("Agent sessions over the api (section 11)", () => {
             replies: []
           }]
         }])
-        assert.deepStrictEqual([view.comments[0]?.state._tag, view.session?.status, view.review._tag], [
+        assert.deepStrictEqual([view.comments[0]?.state._tag, view.session?.status], [
           "Sent",
-          { _tag: "Working", comments: 1, messages: 0, since: 0 },
-          "ReviewedWithComments"
+          { _tag: "Working", comments: 1, messages: 0, since: 0 }
         ])
       })
     ))
@@ -923,7 +917,7 @@ describe("Chat over the api (S-10, R07)", () => {
           [MessageId.make("m1"), on, { _tag: "You" }, "Why throw instead of rebasing?"],
           [MessageId.make("a1"), on, { _tag: "Agent", name: "Claude Code" }, "Rebasing needs the edit history"]
         ])
-        assert.deepStrictEqual([view.comments, view.unsent, view.review], [[], 0, { _tag: "Unreviewed" }])
+        assert.deepStrictEqual([view.comments, view.unsent], [[], 0])
       })
     ))
 

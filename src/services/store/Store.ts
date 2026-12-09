@@ -6,7 +6,7 @@ import { type ChatMessage, ChatMessageJson } from "../../domain/chat"
 import { Comment, Handed, LineRange, Reply, ReplyAuthor } from "../../domain/comments"
 import { type ChunkId, CommentId, type CommitSha, type EventId, SessionId } from "../../domain/ids"
 import { PlanFact, PlanJson } from "../../domain/plan"
-import { Approval, type Change, defaultDiffSettings, DiffSettings, Page, type ReviewFacts, Send } from "../../domain/review"
+import { Approval, type Change, defaultDiffSettings, DiffSettings, Page, type ReviewFacts, type Send } from "../../domain/review"
 import { type SessionEvent, SessionEventJson } from "../../domain/session"
 import { ChunkAt, Cover, Pushed, Shipped, StackToolSetting } from "../../domain/ship"
 import { Git } from "../git/Git"
@@ -353,16 +353,6 @@ export class Store extends Context.Service<Store, {
     const ids = (table: "resolutions" | "outdated", change: typeof ChangeRow.Type) =>
       commentIdsIn(table)(change).pipe(Effect.map((rows) => rows.map((row) => row.id)))
 
-    const findSends = SqlSchema.findAll({
-      Request: ChangeRow,
-      Result: Send,
-      execute: ({ branch, base }) =>
-        sql`
-          SELECT id, head, content, summary FROM review_events
-          WHERE branch = ${branch} AND base = ${base} AND kind = 'Send' ORDER BY rowid
-        `
-    })
-
     const findChat = SqlSchema.findAll({
       Request: ChangeRow,
       Result: Schema.Struct({ message: ChatMessageJson }),
@@ -473,7 +463,6 @@ export class Store extends Context.Service<Store, {
           resolved: ids("resolutions", row),
           outdated: ids("outdated", row),
           handed: findHanded(row),
-          sends: findSends(row),
           session: sessionOf(row),
           shipped: findShipped(row),
           pushes: findPushes(row),

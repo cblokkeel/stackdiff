@@ -36,7 +36,6 @@ const view: ChangeView = {
   chunks,
   totals: { files: 4, adds: 4, dels: 0 },
   progress: { approved: 2, total: 4 },
-  review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
   chat: [],
@@ -60,19 +59,10 @@ describe("TopBar", () => {
         .expect(segment("unreviewed")).toHaveCount(1)
     }))
 
-  const states: ReadonlyArray<readonly [ChangeView["review"], string]> = [
-    [{ _tag: "Unreviewed" }, "Unreviewed"],
-    [{ _tag: "ReviewedWithComments", since: CommitSha.make("0123456789") }, "Reviewed with comments"],
-    [{ _tag: "Approved", openComments: 0 }, "Approved"],
-    [{ _tag: "Approved", openComments: 2 }, "Approved · 2 open comments"]
-  ]
-
-  for (const [review, label] of states) {
-    it.effect(`shows the review state: ${label}`, () =>
-      Effect.gen(function*() {
-        const s = yield* HtmlScene.make(TopBarNoDeps, { current: null })
-        s.loaded("change", { ...view, review })
-          .expect(Locator.className("tag")).toHaveText(label)
-      }))
-  }
+  it.effect("shows no review state for the whole change; the rail and progress say it", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(TopBarNoDeps, { current: null })
+      s.loaded("change", view)
+        .expect(Locator.className("tag")).toHaveCount(0)
+    }))
 })

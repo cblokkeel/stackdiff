@@ -56,7 +56,7 @@ import {
   PushId,
   SessionId
 } from "../domain/ids"
-import { type Change, type ChangeAt, changedSinceApproval, type DiffSettings, sameChange } from "../domain/review"
+import { allApproved, type Change, type ChangeAt, changedSinceApproval, type DiffSettings, sameChange } from "../domain/review"
 import { atPlanHead, checkPlan, clipToChunk, type Plan, type PlanFact, traceBack } from "../domain/plan"
 import { perFileStack, planStack, type Stack, stackHash } from "../domain/stack"
 import {
@@ -295,7 +295,6 @@ export class ChangeState extends Context.Service<ChangeState, {
             head: position.head,
             stack,
             plan: snapshot.plan,
-            content: snapshot.content,
             facts: { ...facts, outdated: [...facts.outdated, ...goneNow] },
             chat: yield* store.chatMessages(change),
             interdiffs,
@@ -446,7 +445,7 @@ export class ChangeState extends Context.Service<ChangeState, {
         const tellIfApproved = Effect.gen(function*() {
           const current = yield* SubscriptionRef.get(state)
           const session = openSessionIn(current)
-          if (session === null || current.view.review._tag !== "Approved") return
+          if (session === null || !allApproved(current.view.chunks)) return
           const id = EventId.make(`${session.id}-approved`)
           yield* store.tell(yield* toAgent({ type: "approved", id, session: session.id, head: current.view.head }, []))
           yield* refresh

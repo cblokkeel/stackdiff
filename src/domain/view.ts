@@ -25,8 +25,6 @@ import {
   Page,
   progress,
   type ReviewFacts,
-  ReviewState,
-  reviewState
 } from "./review"
 import { Overview, type Plan } from "./plan"
 import { type Presence, SessionView, sessionView } from "./session"
@@ -69,7 +67,6 @@ export const ChangeView = Schema.Struct({
   chunks: Schema.Array(ChunkSummary),
   totals: Schema.Struct({ files: Schema.Int, ...CountFields }),
   progress: Schema.Struct({ approved: Schema.Int, total: Schema.Int }),
-  review: ReviewState,
   comments: Schema.Array(CommentView),
   unsent: Schema.Int,
   chat: Schema.Array(ChatEntry),
@@ -112,7 +109,6 @@ export const changeView = (input: {
   readonly head: CommitSha
   readonly stack: Stack
   readonly plan: Plan | null
-  readonly content: ContentHash
   readonly facts: ReviewFacts
   readonly chat: ReadonlyArray<ChatMessage>
   readonly interdiffs: ReadonlyMap<ChunkId, Counts | null>
@@ -176,7 +172,6 @@ export const changeView = (input: {
     chunks,
     totals: { files: new Set(files.map((file) => file.path)).size, ...lineCounts(files) },
     progress: progress(chunks),
-    review: reviewState(chunks, input.content, facts.sends, open.length),
     comments,
     unsent: comments.filter((comment) => comment.unsent).length,
     chat: chatEntries(input.chat),
