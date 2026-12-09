@@ -33,6 +33,7 @@ const viewWith = (prs: ReadonlyArray<PrView>): ChangeView => ({
   review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
+  chat: [],
   session: null,
   prs,
   verdict: { _tag: "Open" },

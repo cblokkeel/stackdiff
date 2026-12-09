@@ -7,7 +7,8 @@ import packageJson from "../../package.json" with { type: "json" }
 import { Api, PlanRefused, type WriteAgentReply } from "../api/Api"
 import { Added, Deleted, type FileDiff, Modified } from "../domain/diff"
 import { Plan } from "../domain/plan"
-import { ApprovalId, ChunkId, CommentId, CommitSha, EventId, FilePath, PlanId, ReplyId, SendId } from "../domain/ids"
+import { ApprovalId, ChunkId, CommentId, CommitSha, EventId, FilePath, MessageId, PlanId, ReplyId, SendId } from "../domain/ids"
+import type { Page } from "../domain/review"
 import type { AgentStatus } from "../domain/session"
 import type { ChangeView, ChunkSummary } from "../domain/view"
 import { Git, type TestRepo } from "../services/git/Git"
@@ -654,7 +655,7 @@ describe("Agent sessions over the api (section 11)", () => {
         }])
         assert.deepStrictEqual([view.comments[0]?.state._tag, view.session?.status, view.review._tag], [
           "Sent",
-          { _tag: "Working", comments: 1, since: 0 },
+          { _tag: "Working", comments: 1, messages: 0, since: 0 },
           "ReviewedWithComments"
         ])
       })
@@ -871,6 +872,90 @@ describe("Agent sessions over the api (section 11)", () => {
           head: written.head,
           comments: { open: 0, sent: 1, addressed: 0 }
         }])
+      })
+    ))
+})
+
+const ask = (id: string, on: Page, change = changeAt(written.head)) =>
+  Effect.flatMap(client, (api) =>
+    api.change.chat({ payload: { change, id: MessageId.make(id), on, body: "Why throw instead of rebasing?" } }))
+
+const answer = (id: string, message: string) =>
+  Effect.flatMap(client, (api) =>
+    api.session.chat({
+      params: { message: MessageId.make(message) },
+      payload: { change: { branch: "feature", base: "main" }, id: MessageId.make(id), body: "Rebasing needs the edit history" }
+    }))
+
+describe("Chat over the api (S-10, R07)", () => {
+  it.effect("a chat message reaches the agent at once, the agent answers it, and both stay on the chunk; retries are harmless", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const { session } = yield* opened()
+        const [chunk] = (yield* latestView).chunks
+        const on: Page = { _tag: "Chunk", id: chunk!.id }
+        yield* ask("m1", on)
+        yield* ask("m1", on)
+        const { events } = yield* waitFor()
+        const working = (yield* statusIs("Working")).session?.status
+        yield* answer("a1", "m1")
+        yield* answer("a1", "m1")
+        const view = yield* latestView
+
+        assert.deepStrictEqual(events, [{
+          type: "chat",
+          id: EventId.make("m1"),
+          session,
+          message: MessageId.make("m1"),
+          chunk: chunk!.id,
+          body: "Why throw instead of rebasing?"
+        }])
+        assert.deepStrictEqual(working, { _tag: "Working", comments: 0, messages: 1, since: 0 })
+        assert.deepStrictEqual(view.chat.map((entry) => [entry.id, entry.on, entry.author, entry.body]), [
+          [MessageId.make("m1"), on, { _tag: "You" }, "Why throw instead of rebasing?"],
+          [MessageId.make("a1"), on, { _tag: "Agent", name: "Claude Code" }, "Rebasing needs the edit history"]
+        ])
+        assert.deepStrictEqual([view.comments, view.unsent, view.review], [[], 0, { _tag: "Unreviewed" }])
+      })
+    ))
+
+  it.effect("tells the agent an Overview message has no chunk", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        yield* opened()
+        yield* ask("m1", { _tag: "Overview" })
+        const { events } = yield* waitFor()
+
+        assert.deepStrictEqual(events.map((event) => event.type === "chat" ? event.chunk : "other"), [null])
+      })
+    ))
+
+  it.effect("refuses chat without a session or after it ended, and an answer to a message nobody asked", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const noSession = yield* Effect.flip(ask("m1", { _tag: "Overview" }))
+        yield* opened()
+        const unknown = yield* Effect.flip(answer("a1", "m-none"))
+        yield* api.session.close({ payload: { change: changeAt(written.head), id: EventId.make("e-close"), by: "agent" } })
+        const ended = yield* Effect.flip(ask("m2", { _tag: "Overview" }))
+
+        assert.deepStrictEqual([noSession._tag, unknown._tag, ended._tag, (yield* latestView).chat], [
+          "SessionEnded",
+          "MessageNotFound",
+          "SessionEnded",
+          []
+        ])
+      })
+    ))
+
+  it.effect("answers 409 ChangeMoved to a chat message written against another branch", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        yield* opened()
+        const error = yield* Effect.flip(ask("m1", { _tag: "Overview" }, changeAt(written.head, "other")))
+
+        assert.deepStrictEqual([error._tag, (yield* latestView).chat], ["ChangeMoved", []])
       })
     ))
 })

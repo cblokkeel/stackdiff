@@ -2,6 +2,7 @@ import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-bun"
 import { Array as Arr, Context, Effect, FileSystem, Layer, Option, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { dirname, join } from "node:path"
+import { type ChatMessage, ChatMessageJson } from "../../domain/chat"
 import { Comment, Handed, LineRange, Reply, ReplyAuthor } from "../../domain/comments"
 import { type ChunkId, CommentId, type CommitSha, type EventId, SessionId } from "../../domain/ids"
 import { PlanFact, PlanJson } from "../../domain/plan"
@@ -168,6 +169,17 @@ const migrations = SqliteMigrator.layer({
           PRIMARY KEY (branch, base)
         )
       `
+    }),
+    "0009_chat": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`
+        CREATE TABLE chat_messages (
+          id TEXT PRIMARY KEY,
+          branch TEXT NOT NULL,
+          base TEXT NOT NULL,
+          message TEXT NOT NULL
+        )
+      `
     })
   })
 })
@@ -236,6 +248,8 @@ export class Store extends Context.Service<Store, {
   readonly unmark: (change: Change, chunk: ChunkId) => Effect.Effect<void>
   readonly comment: (change: Change, comment: Comment) => Effect.Effect<void>
   readonly reply: (reply: Reply, answer: Telling | null) => Effect.Effect<void>
+  readonly chatMessages: (change: Change) => Effect.Effect<ReadonlyArray<ChatMessage>>
+  readonly chat: (change: Change, message: ChatMessage, telling: Telling | null) => Effect.Effect<void>
   readonly resolve: (comment: CommentId) => Effect.Effect<void>
   readonly unresolve: (comment: CommentId) => Effect.Effect<void>
   readonly outdate: (comments: ReadonlyArray<CommentId>, head: CommitSha) => Effect.Effect<void>
@@ -351,6 +365,13 @@ export class Store extends Context.Service<Store, {
           SELECT kind AS _tag, id, head, content, summary
           FROM review_events WHERE branch = ${branch} AND base = ${base} ORDER BY rowid
         `
+    })
+
+    const findChat = SqlSchema.findAll({
+      Request: ChangeRow,
+      Result: Schema.Struct({ message: ChatMessageJson }),
+      execute: ({ branch, base }) =>
+        sql`SELECT message FROM chat_messages WHERE branch = ${branch} AND base = ${base} ORDER BY rowid`
     })
 
     const findPlan = SqlSchema.findOneOption({
@@ -519,6 +540,18 @@ export class Store extends Context.Service<Store, {
             ON CONFLICT (id) DO NOTHING
           `
           if (answer !== null) yield* insertTelling(answer)
+        }).pipe(sql.withTransaction, Effect.orDie),
+      chatMessages: (change) =>
+        findChat(changeRow(change)).pipe(Effect.map((rows) => rows.map((row) => row.message)), Effect.orDie),
+      chat: (change, message, telling) =>
+        Effect.gen(function*() {
+          yield* sql`
+            INSERT INTO chat_messages ${
+            sql.insert({ id: message.id, ...changeRow(change), message: yield* Schema.encodeEffect(ChatMessageJson)(message) })
+          }
+            ON CONFLICT (id) DO NOTHING
+          `
+          if (telling !== null) yield* insertTelling(telling)
         }).pipe(sql.withTransaction, Effect.orDie),
       resolve: (comment) =>
         sql`INSERT INTO resolutions ${sql.insert({ comment })} ON CONFLICT (comment) DO NOTHING`.pipe(

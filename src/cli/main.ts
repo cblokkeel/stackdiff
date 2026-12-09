@@ -11,7 +11,7 @@ import packageJson from "../../package.json" with { type: "json" }
 import { Api, type ChangeMoved, SessionStatus } from "../api/Api"
 import type { AgentReply } from "../domain/comments"
 import { hashText } from "../domain/hash"
-import { CommentId, EventId, PlanId, ReplyId } from "../domain/ids"
+import { CommentId, EventId, MessageId, PlanId, ReplyId } from "../domain/ids"
 import { type Plan, PlanJson, PlanProblem } from "../domain/plan"
 import { SessionEventJson } from "../domain/session"
 import { StackToolSetting } from "../domain/ship"
@@ -63,7 +63,7 @@ const describe = (error: Failure): string => {
   }
 }
 
-const exitCodes = { planRefused: 2, timedOut: 3, sessionEnded: 4, commentClosed: 5 } as const
+const exitCodes = { planRefused: 2, timedOut: 3, sessionEnded: 4, commentClosed: 5, unknownMessage: 6 } as const
 
 class Stop extends Data.TaggedError("Stop")<{ readonly reason: keyof typeof exitCodes }> {
   override readonly [Runtime.errorExitCode] = exitCodes[this.reason]
@@ -243,6 +243,23 @@ const reply = Command.make(
   }, inWorktree, reportFailures)
 ).pipe(Command.withDescription("Reply under a comment: --commit <sha> addressed it, --question asks (exit 5 unknown or resolved)"))
 
+const chat = Command.make(
+  "chat",
+  {
+    base: sessionBase,
+    message: Argument.String("message").pipe(Argument.withDescription("The chat message's id, from the event")),
+    text: Argument.String("text").pipe(Argument.withDescription("Your answer"))
+  },
+  Effect.fnUntraced(function*({ base, message, text }) {
+    const { client, change } = yield* connect(base)
+    const id = MessageId.make(`a-${hashText(JSON.stringify([message, text])).slice(0, 16)}`)
+    yield* client.session.chat({ params: { message: MessageId.make(message) }, payload: { change, id, body: text } }).pipe(
+      Effect.catchTag("SessionEnded", sessionEnded),
+      Effect.catchTag("MessageNotFound", () => stopWith("unknownMessage", `no chat message ${message}`))
+    )
+  }, inWorktree, reportFailures)
+).pipe(Command.withDescription("Answer the reviewer's chat message; it shows in that chunk's chat (exit 6 unknown message)"))
+
 const status = Command.make(
   "status",
   { base: sessionBase },
@@ -309,7 +326,7 @@ const serve = Command.make(
 
 Command.make("stackdiff").pipe(
   Command.withDescription("Review a branch's diff as a stack of chunks"),
-  Command.withSubcommands([open, wait, reply, status, close, stackTool, stop, serve]),
+  Command.withSubcommands([open, wait, reply, chat, status, close, stackTool, stop, serve]),
   Command.run({ version: packageJson.version }),
   Effect.provide(Layer.merge(BunServices.layer, oneLineErrors)),
   BunRuntime.runMain

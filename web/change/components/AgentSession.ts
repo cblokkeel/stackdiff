@@ -39,14 +39,18 @@ export class EndSession extends Command.Service<EndSession>()("stackdiff/web/cha
   }))
 }
 
-const comments = (count: number) => count === 1 ? "1 comment" : `${count} comments`
+const counted = (count: number, noun: string) => count === 0 ? [] : [count === 1 ? `1 ${noun}` : `${count} ${noun}s`]
+
+const workingOn = (status: Extract<Status, { _tag: "Working" }>) =>
+  ["working", ...counted(status.comments, "comment"), ...counted(status.messages, "chat message"), `since ${clockTime(status.since)}`]
+    .join(" · ")
 
 const agentLabel = (status: Status): { readonly state: AgentState; readonly label: string } => {
   switch (status._tag) {
     case "Waiting":
       return { state: "waiting", label: "waiting" }
     case "Working":
-      return { state: "working", label: `working · ${comments(status.comments)} · since ${clockTime(status.since)}` }
+      return { state: "working", label: workingOn(status) }
     case "Offline":
       return { state: "offline", label: status.queued === 0 ? "offline" : `offline · ${status.queued} queued` }
     case "Ended":

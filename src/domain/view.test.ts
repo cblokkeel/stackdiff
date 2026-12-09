@@ -2,10 +2,11 @@ import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { Added, type Hunk, Renamed } from "./diff"
 import type { Comment, Reply } from "./comments"
-import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, ReplyId, SendId, SessionId } from "./ids"
+import type { ChatEntry } from "./chat"
+import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, MessageId, ReplyId, SendId, SessionId } from "./ids"
 import { defaultDiffSettings, type Page, type ReviewFacts } from "./review"
 import { perFileStack } from "./stack"
-import { ChangeView, changeView, fixedElsewhere, fromRemovedChunks, landing } from "./view"
+import { ChangeView, changeView, type ChatLine, chatOn, fixedElsewhere, fromRemovedChunks, landing } from "./view"
 
 const noFacts: ReviewFacts = {
   marks: [],
@@ -50,6 +51,7 @@ const input = {
   plan: null,
   content: ContentHash.make("stack"),
   facts: noFacts,
+  chat: [],
   interdiffs: new Map(),
   places: new Map(),
   fixes: new Map(),
@@ -288,5 +290,42 @@ describe("fixedElsewhere (§10: Addressed in 04 · a1c9e2f)", () => {
     it(name, () => {
       assert.deepStrictEqual(fixedElsewhere(replies, retry!.id, new Map([[fix, changed]]), chunks), expected)
     })
+  }
+})
+
+describe("chatOn (S-10, §12 removed chunks)", () => {
+  const [batchChunk, commitChunk] = view.chunks
+  const batchPage: Page = { _tag: "Chunk", id: batchChunk!.id }
+  const commitPage: Page = { _tag: "Chunk", id: commitChunk!.id }
+  const gonePage: Page = { _tag: "Chunk", id: ChunkId.make("gone") }
+  const overviewPage: Page = { _tag: "Overview" }
+  const overview = { headline: "How it fits", paragraph: "", wiring: { nodes: [], edges: [] }, handoffs: [] }
+  const entry = (id: string, on: Page): ChatEntry => ({
+    id: MessageId.make(id),
+    on,
+    author: { _tag: "You" },
+    body: id,
+    createdAt: 0
+  })
+  const chat = [entry("m1", commitPage), entry("m2", gonePage), entry("m3", overviewPage), entry("m4", batchPage)]
+  const shown = (lines: ReadonlyArray<ChatLine>) => lines.map((line): readonly [string, string | null] => [line.id, line.from?._tag ?? null])
+
+  const cases: ReadonlyArray<readonly [string, ChangeView, Page, ReadonlyArray<readonly [string, string | null]>]> = [
+    ["a chunk shows its own chat only", { ...view, overview, chat }, commitPage, [["m1", null]]],
+    ["the Overview shows its chat and a removed chunk's, in time order", { ...view, overview, chat }, overviewPage, [
+      ["m2", "Chunk"],
+      ["m3", null]
+    ]],
+    ["without an Overview, chunk 01 holds the removed chunk's chat and the old Overview's", { ...view, chat }, batchPage, [
+      ["m2", "Chunk"],
+      ["m3", "Overview"],
+      ["m4", null]
+    ]],
+    ["with an Overview, chunk 01 holds only its own", { ...view, overview, chat }, batchPage, [["m4", null]]],
+    ["no chat", view, commitPage, []]
+  ]
+
+  for (const [name, at, page, expected] of cases) {
+    it(name, () => assert.deepStrictEqual(shown(chatOn(at, page)), expected))
   }
 })

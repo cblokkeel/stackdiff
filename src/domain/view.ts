@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { ChatEntry, chatEntries, type ChatMessage, samePage } from "./chat"
 import { type FileDiff, lineCounts } from "./diff"
 import {
   commentState,
@@ -70,6 +71,7 @@ export const ChangeView = Schema.Struct({
   review: ReviewState,
   comments: Schema.Array(CommentView),
   unsent: Schema.Int,
+  chat: Schema.Array(ChatEntry),
   session: Schema.NullOr(SessionView),
   prs: Schema.Array(PrView),
   verdict: Verdict,
@@ -111,6 +113,7 @@ export const changeView = (input: {
   readonly plan: Plan | null
   readonly content: ContentHash
   readonly facts: ReviewFacts
+  readonly chat: ReadonlyArray<ChatMessage>
   readonly interdiffs: ReadonlyMap<ChunkId, Counts | null>
   readonly places: ReadonlyMap<CommentId, Placement>
   readonly fixes: ReadonlyMap<CommitSha, ReadonlyArray<ChunkId>>
@@ -175,6 +178,7 @@ export const changeView = (input: {
     review: reviewState(input.content, facts.events, open.length),
     comments,
     unsent: comments.filter((comment) => comment.unsent).length,
+    chat: chatEntries(input.chat),
     session: session === null ? null : sessionView(session, input.presence),
     prs,
     verdict: verdict(prs, chunks),
@@ -204,6 +208,25 @@ export const landing = (view: ChangeView): Page | undefined => {
 
 export const fromRemovedChunks = (view: ChangeView): ReadonlyArray<CommentView> =>
   view.comments.filter((comment) => !view.chunks.some((chunk) => chunk.id === shownIn(comment)))
+
+const removedHome = (view: ChangeView): Page | undefined => {
+  const first = view.chunks[0]
+  if (view.overview !== null) return { _tag: "Overview" }
+  return first === undefined ? undefined : chunkPage(first.id)
+}
+
+export interface ChatLine extends ChatEntry {
+  readonly from: Page | null
+}
+
+export const chatOn = (view: ChangeView, page: Page): ReadonlyArray<ChatLine> => {
+  const home = removedHome(view)
+  const isHome = home !== undefined && samePage(home, page)
+  return view.chat.flatMap((entry): ReadonlyArray<ChatLine> => {
+    if (samePage(entry.on, page)) return [{ ...entry, from: null }]
+    return isHome && !stillShown(view, entry.on) ? [{ ...entry, from: entry.on }] : []
+  })
+}
 
 export const listeningAgent = (view: ChangeView) =>
   view.session !== null && view.session.status._tag !== "Ended" ? view.session.agent : null

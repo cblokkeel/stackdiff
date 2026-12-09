@@ -47,6 +47,7 @@ const viewOf = (head: CommitSha, chunks: ReadonlyArray<ChunkSummary>, unsent = 0
   review: { _tag: "Unreviewed" },
   comments: [],
   unsent,
+  chat: [],
   session: null,
   prs: [],
   verdict: { _tag: "Open" },

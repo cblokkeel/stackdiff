@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { type CommentView, placeOf, Side } from "./comments"
-import { ChunkId, CommentId, CommitSha, EventId, FilePath, SessionId } from "./ids"
+import { ChunkId, CommentId, CommitSha, EventId, FilePath, MessageId, SessionId } from "./ids"
 import { LineSpan } from "./plan"
 
 const EventReply = Schema.Struct({ from: Schema.Literals(["you", "agent"]), body: Schema.String })
@@ -28,6 +28,13 @@ export const SessionEvent = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("comment"), ...sent, comment: EventComment }),
   Schema.Struct({ type: Schema.Literal("answer"), ...sent, comment: CommentId, body: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("chat"),
+    ...sent,
+    message: MessageId,
+    chunk: Schema.NullOr(ChunkId),
+    body: Schema.String
+  }),
   Schema.Struct({ type: Schema.Literal("approved"), ...sent, head: CommitSha }),
   Schema.Struct({ type: Schema.Literal("closed"), ...sent })
 ])
@@ -53,7 +60,7 @@ export interface Presence {
 
 export const AgentStatus = Schema.Union([
   Schema.TaggedStruct("Waiting", {}),
-  Schema.TaggedStruct("Working", { comments: Schema.Int, since: Schema.Int }),
+  Schema.TaggedStruct("Working", { comments: Schema.Int, messages: Schema.Int, since: Schema.Int }),
   Schema.TaggedStruct("Offline", { queued: Schema.Int }),
   Schema.TaggedStruct("Ended", {})
 ])
@@ -82,6 +89,7 @@ const commentsIn = (event: SessionEvent) => {
     case "comment":
     case "answer":
       return 1
+    case "chat":
     case "approved":
     case "closed":
       return 0
@@ -94,7 +102,12 @@ export const agentStatus = (session: SessionFacts, presence: Presence): AgentSta
   const { returned } = presence
   const working = returned === null ? [] : upTo(session, returned.last)
   if (returned === null || working.length === 0) return { _tag: "Offline", queued: pending(session).length }
-  return { _tag: "Working", comments: working.reduce((sum, event) => sum + commentsIn(event), 0), since: returned.at }
+  return {
+    _tag: "Working",
+    comments: working.reduce((sum, event) => sum + commentsIn(event), 0),
+    messages: working.filter((event) => event.type === "chat").length,
+    since: returned.at
+  }
 }
 
 export const sessionView = (session: SessionFacts, presence: Presence): SessionView => ({

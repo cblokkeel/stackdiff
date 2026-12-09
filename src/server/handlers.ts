@@ -23,7 +23,8 @@ const ChangeHandlers = HttpApiBuilder.group(
       send: ({ payload }) => state.send(payload),
       approve: ({ payload }) => state.approve(payload),
       plan: ({ payload }) => state.plan(payload),
-      sendToAgent: ({ params, payload }) => state.sendToAgent(params.comment, payload)
+      sendToAgent: ({ params, payload }) => state.sendToAgent(params.comment, payload),
+      chat: ({ payload }) => state.chat(payload)
     })
   })
 )
@@ -37,6 +38,7 @@ const SessionHandlers = HttpApiBuilder.group(
       open: ({ payload }) => state.openSession(payload),
       wait: ({ payload }) => Effect.map(state.wait(payload), (events) => ({ events })),
       reply: ({ params, payload }) => state.agentReply(params.comment, payload),
+      chat: ({ params, payload }) => state.answerChat(params.message, payload),
       status: () => state.status,
       close: ({ payload }) => state.close(payload)
     })

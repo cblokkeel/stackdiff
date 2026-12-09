@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
-import { ChunkId, CommentId, CommitSha, EventId, FilePath, ReplyId, SessionId } from "./ids"
+import { ChunkId, CommentId, CommitSha, EventId, FilePath, MessageId, ReplyId, SessionId } from "./ids"
 import {
   agentStatus,
   commentCounts,
@@ -45,6 +45,14 @@ const sent = (name: string, comments = 2): SessionEvent => ({
   comments: Array.from({ length: comments }, () => eventComment(comment, null))
 })
 const one = (name: string): SessionEvent => ({ type: "comment", id: id(name), session, comment: eventComment(comment, null) })
+const chat = (name: string, chunk: ChunkId | null = ChunkId.make("commit-draft")): SessionEvent => ({
+  type: "chat",
+  id: id(name),
+  session,
+  message: MessageId.make(name),
+  chunk,
+  body: "Why throw here?"
+})
 const approved = (name: string): SessionEvent => ({ type: "approved", id: id(name), session, head: CommitSha.make("c2e4f11") })
 const closed = (name: string): SessionEvent => ({ type: "closed", id: id(name), session })
 
@@ -62,10 +70,11 @@ describe("agentStatus (section 03, Agent session)", () => {
   const cases: ReadonlyArray<readonly [string, SessionFacts, Presence, AgentStatus]> = [
     ["opened, nobody listened yet", facts(), nobody, { _tag: "Offline", queued: 0 }],
     ["wait is running: waiting (S-36)", facts([sent("e1"), true]), listening, { _tag: "Waiting" }],
-    ["wait returned your comments, no new wait yet: working (S-37)", facts([sent("e1", 3), false]), returned("e1"), { _tag: "Working", comments: 3, since: 1_000 }],
-    ["working counts every comment that wait returned", facts([sent("e1", 2), false], [one("e2"), false]), returned("e2"), { _tag: "Working", comments: 3, since: 1_000 }],
-    ["working ignores sends made after wait returned", facts([one("e1"), false], [sent("e2"), false]), returned("e1"), { _tag: "Working", comments: 1, since: 1_000 }],
-    ["working says since when, so an agent that died while fixing shows its age", facts([sent("e1", 1), false]), returned("e1", 1_765_000_000_000), { _tag: "Working", comments: 1, since: 1_765_000_000_000 }],
+    ["wait returned your comments, no new wait yet: working (S-37)", facts([sent("e1", 3), false]), returned("e1"), { _tag: "Working", comments: 3, messages: 0, since: 1_000 }],
+    ["working counts every comment that wait returned", facts([sent("e1", 2), false], [one("e2"), false]), returned("e2"), { _tag: "Working", comments: 3, messages: 0, since: 1_000 }],
+    ["working ignores sends made after wait returned", facts([one("e1"), false], [sent("e2"), false]), returned("e1"), { _tag: "Working", comments: 1, messages: 0, since: 1_000 }],
+    ["working says since when, so an agent that died while fixing shows its age", facts([sent("e1", 1), false]), returned("e1", 1_765_000_000_000), { _tag: "Working", comments: 1, messages: 0, since: 1_765_000_000_000 }],
+    ["working counts chat messages apart from comments (S-10)", facts([one("e1"), false], [chat("e2"), false]), returned("e2"), { _tag: "Working", comments: 1, messages: 1, since: 1_000 }],
     ["what wait returned was acked already: offline, not working", facts([sent("e1"), true]), returned("e1"), { _tag: "Offline", queued: 0 }],
     ["wait runs again: waiting (S-39)", facts([sent("e1"), true]), listening, { _tag: "Waiting" }],
     ["no wait, nothing returned, two sends queued: offline (S-41)", facts([sent("e1"), true], [one("e2"), false], [sent("e3"), false]), nobody, { _tag: "Offline", queued: 2 }],
@@ -116,6 +125,13 @@ describe("events on the wire", () => {
         replies: []
       }]
     })
+  })
+
+  it("prints a chat message with its chunk, or null for the Overview, and its text", () => {
+    assert.deepStrictEqual([chat("m1"), chat("m2", null)].map((event) => JSON.parse(Schema.encodeSync(SessionEventJson)(event))), [
+      { type: "chat", id: "m1", session: "s_7f3a", message: "m1", chunk: "commit-draft", body: "Why throw here?" },
+      { type: "chat", id: "m2", session: "s_7f3a", message: "m2", chunk: null, body: "Why throw here?" }
+    ])
   })
 
   it("carries the thread's replies, so a reopened comment says what changed", () => {

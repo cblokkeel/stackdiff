@@ -22,6 +22,7 @@ const viewWith = (status: AgentStatus | null): ChangeView => ({
   review: { _tag: "Unreviewed" },
   comments: [],
   unsent: 0,
+  chat: [],
   session: status === null ? null : { id: SessionId.make("s_7f3a"), agent: "Claude Code", status },
   prs: [],
   verdict: { _tag: "Open" },
@@ -40,8 +41,10 @@ describe("AgentSession (section 03, Agent session)", () => {
 
   const cases: ReadonlyArray<readonly [AgentStatus, string, string]> = [
     [{ _tag: "Waiting" }, "waiting", "waiting"],
-    [{ _tag: "Working", comments: 3, since: 0 }, "working", `working · 3 comments · since ${clockTime(0)}`],
-    [{ _tag: "Working", comments: 1, since: 0 }, "working", `working · 1 comment · since ${clockTime(0)}`],
+    [{ _tag: "Working", comments: 3, messages: 0, since: 0 }, "working", `working · 3 comments · since ${clockTime(0)}`],
+    [{ _tag: "Working", comments: 1, messages: 0, since: 0 }, "working", `working · 1 comment · since ${clockTime(0)}`],
+    [{ _tag: "Working", comments: 0, messages: 1, since: 0 }, "working", `working · 1 chat message · since ${clockTime(0)}`],
+    [{ _tag: "Working", comments: 2, messages: 2, since: 0 }, "working", `working · 2 comments · 2 chat messages · since ${clockTime(0)}`],
     [{ _tag: "Offline", queued: 2 }, "offline", "offline · 2 queued"],
     [{ _tag: "Offline", queued: 0 }, "offline", "offline"],
     [{ _tag: "Ended" }, "ended", "session ended"]

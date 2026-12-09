@@ -9,6 +9,7 @@ import {
   CommitSha,
   ContentHash,
   EventId,
+  MessageId,
   PlanId,
   PrNumber,
   PushId,
@@ -53,6 +54,10 @@ export class CommentResolved extends Schema.TaggedError<CommentResolved>()("Comm
 export class ReviewLocked extends Schema.TaggedError<ReviewLocked>()("ReviewLocked", {
   reason: Schema.String
 }, { httpApiStatus: 409 }) {}
+
+export class MessageNotFound extends Schema.TaggedError<MessageNotFound>()("MessageNotFound", {
+  message: MessageId
+}, { httpApiStatus: 404 }) {}
 
 export class PrNotFound extends Schema.TaggedError<PrNotFound>()("PrNotFound", {
   number: PrNumber
@@ -101,6 +106,12 @@ export type WaitForEvents = typeof WaitForEvents.Type
 
 export const WriteAgentReply = Schema.Struct({ change: Change, id: ReplyId, body: Text, reply: AgentReply })
 export type WriteAgentReply = typeof WriteAgentReply.Type
+
+export const WriteChat = Schema.Struct({ change: ChangeAt, id: MessageId, on: Page, body: Text })
+export type WriteChat = typeof WriteChat.Type
+
+export const WriteChatAnswer = Schema.Struct({ change: Change, id: MessageId, body: Text })
+export type WriteChatAnswer = typeof WriteChatAnswer.Type
 
 export const WriteToAgent = Schema.Struct({ change: ChangeAt, id: EventId })
 export type WriteToAgent = typeof WriteToAgent.Type
@@ -167,7 +178,8 @@ class ChangeGroup extends HttpApiGroup.make("change")
       params: { comment: CommentId },
       payload: WriteToAgent,
       error: [ChangeMoved, CommentNotFound, SessionEnded]
-    })
+    }),
+    HttpApiEndpoint.post("chat", "/chat", { payload: WriteChat, error: [ChangeMoved, SessionEnded] })
   )
 {}
 
@@ -183,6 +195,11 @@ class SessionGroup extends HttpApiGroup.make("session")
       params: { comment: CommentId },
       payload: WriteAgentReply,
       error: [ChangeMoved, SessionEnded, CommentNotFound, CommentResolved]
+    }),
+    HttpApiEndpoint.post("chat", "/session/chat/:message/answers", {
+      params: { message: MessageId },
+      payload: WriteChatAnswer,
+      error: [ChangeMoved, SessionEnded, MessageNotFound]
     }),
     HttpApiEndpoint.get("status", "/session/status", { success: SessionStatus }),
     HttpApiEndpoint.post("close", "/session/close", { payload: CloseSession, error: ChangeMoved })

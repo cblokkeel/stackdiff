@@ -41,3 +41,6 @@ export type ShipId = typeof ShipId.Type
 
 export const PushId = Schema.String.pipe(Schema.brand("PushId"))
 export type PushId = typeof PushId.Type
+
+export const MessageId = Schema.String.pipe(Schema.brand("MessageId"))
+export type MessageId = typeof MessageId.Type

@@ -159,7 +159,7 @@ describe("the agent loop (section 11)", () => {
     expect(stackdiff("reply", "c-loop", "--commit", fix.slice(0, 7), "Uppercased it").exitCode).toBe(0)
     expect((await viewJson()).comments[0].replies.map((reply: { body: string }) => reply.body)).toEqual(["Uppercased it"])
     expect(statusJson()).toEqual({
-      session: { id: session, agent: "Claude Code", status: { _tag: "Working", comments: 1, since: expect.any(Number) } },
+      session: { id: session, agent: "Claude Code", status: { _tag: "Working", comments: 1, messages: 0, since: expect.any(Number) } },
       head: fix,
       comments: { open: 0, sent: 0, addressed: 1 }
     })
@@ -196,6 +196,39 @@ describe("the agent loop (section 11)", () => {
 
     const heard = await waiting
     expect([heard.exitCode, JSON.parse(heard.stdout)]).toEqual([0, { type: "approved", id: "a-restart", session, head }])
+  }, 60_000)
+})
+
+describe("chat (S-10)", () => {
+  it("wait prints a chat message, chat answers it into the chunk's chat, and an unknown message exits 6", async () => {
+    const opened = stackdiff("open", "--no-browser", "--plan", writePlan("chat.json", planOwning(["a.ts", "b.ts"])))
+    const session = opened.stdout.split(" ")[1]
+    const head = git("rev-parse", "HEAD").stdout.trim()
+    const waiting = waitInBackground("--timeout", "60s")
+    await untilWaiting()
+    await post("/chat", {
+      change: { branch: "feature", base: "main", head },
+      id: "m-chat",
+      on: { _tag: "Chunk", id: "greeting" },
+      body: "Why a const?"
+    })
+
+    const heard = await waiting
+    expect([heard.exitCode, JSON.parse(heard.stdout)]).toEqual([0, {
+      type: "chat",
+      id: "m-chat",
+      session,
+      message: "m-chat",
+      chunk: "greeting",
+      body: "Why a const?"
+    }])
+    const answered = stackdiff("chat", "m-chat", "It never changes")
+    expect([answered.exitCode, answered.stderr]).toEqual([0, ""])
+    expect(stackdiff("chat", "m-none", "Which one?").exitCode).toBe(6)
+    expect((await viewJson()).chat.map((entry: { author: { _tag: string }; body: string }) => [entry.author._tag, entry.body]))
+      .toEqual([["You", "Why a const?"], ["Agent", "It never changes"]])
+    expect(stackdiff("close").exitCode).toBe(0)
+    expect(stackdiff("chat", "m-chat", "Late").exitCode).toBe(4)
   }, 60_000)
 })
 

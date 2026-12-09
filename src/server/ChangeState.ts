@@ -7,6 +7,7 @@ import {
   type CloseSession,
   CommentNotFound,
   CommentResolved,
+  MessageNotFound,
   type OpenSession,
   PlanRefused,
   PrNotFound,
@@ -19,6 +20,8 @@ import {
   type WaitForEvents,
   type WriteAgentReply,
   type WriteApproval,
+  type WriteChat,
+  type WriteChatAnswer,
   type WriteComment,
   type WriteReply,
   type WriteMark,
@@ -43,7 +46,17 @@ import {
   type Side
 } from "../domain/comments"
 import { type Diff, type FileDiff, lineCounts, pathsOf } from "../domain/diff"
-import { type ChunkId, type CommentId, type CommitSha, type ContentHash, EventId, type PrNumber, PushId, SessionId } from "../domain/ids"
+import {
+  type ChunkId,
+  type CommentId,
+  type CommitSha,
+  type ContentHash,
+  EventId,
+  type MessageId,
+  type PrNumber,
+  PushId,
+  SessionId
+} from "../domain/ids"
 import { type Change, type ChangeAt, changedSinceReview, type DiffSettings, sameChange } from "../domain/review"
 import { atPlanHead, checkPlan, clipToChunk, type Plan, type PlanFact, traceBack } from "../domain/plan"
 import { perFileStack, planStack, type Stack, stackHash } from "../domain/stack"
@@ -133,6 +146,11 @@ export class ChangeState extends Context.Service<ChangeState, {
     comment: CommentId,
     write: WriteToAgent
   ) => Effect.Effect<void, ChangeMoved | CommentNotFound | SessionEnded>
+  readonly chat: (write: WriteChat) => Effect.Effect<void, ChangeMoved | SessionEnded>
+  readonly answerChat: (
+    message: MessageId,
+    write: WriteChatAnswer
+  ) => Effect.Effect<void, ChangeMoved | SessionEnded | MessageNotFound>
   readonly openSession: (write: OpenSession) => Effect.Effect<{ session: SessionId; chunks: number }, ChangeMoved>
   readonly wait: (write: WaitForEvents) => Effect.Effect<ReadonlyArray<SessionEvent>, ChangeMoved | SessionEnded>
   readonly agentReply: (
@@ -281,6 +299,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             plan: snapshot.plan,
             content: snapshot.content,
             facts: { ...facts, outdated: [...facts.outdated, ...goneNow] },
+            chat: yield* store.chatMessages(change),
             interdiffs,
             places: new Map([...lastPlaces(last), ...placed]),
             fixes: yield* fixesIn(snapshot, facts.replies),
@@ -625,6 +644,38 @@ export class ChangeState extends Context.Service<ChangeState, {
                 [handing(found.comment)]
               )
             )
+            yield* refresh
+          }),
+          chat: Effect.fn("ChangeState.chat")(function*(write) {
+            const session = yield* liveSession(yield* against(write.change))
+            const { id, on, body } = write
+            yield* store.chat(
+              write.change,
+              { _tag: "Asked", id, on, body, createdAt: yield* now },
+              yield* toAgent({
+                type: "chat",
+                id: EventId.make(id),
+                session: session.id,
+                message: id,
+                chunk: on._tag === "Chunk" ? on.id : null,
+                body
+              }, [])
+            )
+            yield* refresh
+          }),
+          answerChat: Effect.fn("ChangeState.answerChat")(function*(message, write) {
+            const current = yield* against(write.change)
+            const session = yield* liveSession(current)
+            const asked = current.view.chat.some((entry) => entry.id === message && entry.author._tag === "You")
+            if (!asked) return yield* new MessageNotFound({ message })
+            yield* store.chat(write.change, {
+              _tag: "Answered",
+              id: write.id,
+              question: message,
+              agent: session.agent,
+              body: write.body,
+              createdAt: yield* now
+            }, null)
             yield* refresh
           }),
           openSession: Effect.fn("ChangeState.openSession")(function*(write) {
