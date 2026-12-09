@@ -56,15 +56,19 @@ the change like every write and never reach GitHub or a PR (R07). Without a live
 says why; past messages stay. Chat from a chunk that left the stack shows on the Overview (chunk 01 without one),
 marked "from removed chunk".
 
-**6. PR management** — Open PR (S-20) counts and ticks the approved prefix of what is not shipped yet (01..k all
-approved, no gap: `approvedPrefix`) and ships the ticked chunks as a commit built with git plumbing from the
-merge base plus exactly their lines, so your branch, index and working tree never move; ticking pulls in what a
-chunk depends on (`shipSelection`), title and description are drafted from the summaries. Later PRs stack on the
-last one (S-22), Push sends one new commit when a shipped chunk changed (S-21), Restack merges the base into a PR
-whose lower PR merged and retargets it. Opened PRs and pushes are facts with the chunk hashes they carried; GitHub
-status is read with `gh` every minute while a page is open and kept in memory (S-23); the review turns read-only once every chunk is in
-a merged or closed PR (S-19, §13). One `StackTool` service hides Graphite, `gh stack` and git + `gh`, picked per
-repo or by `stackdiff stack-tool`. Code only, never review data (R12).
+**6. PR management** — Shipping makes a stack of PRs, one per chunk (S-20, S-22): Ship (`shipPlan`) takes the
+approved prefix (01..k all approved, no gap: `approvedPrefix`) minus what is already in an open or merged PR, and
+opens one draft PR per chunk on the PR of the chunk below, titled and described from the chunk. Each PR's commit
+is built with git plumbing from the merge base plus exactly the lines of its chunk and the ones below, so your
+branch, index and working tree never move; its branch is `<branch>-<chunk id>` (`chunkBranch`; ids, not numbers,
+since numbers change). Chunks approved later ship on top ("Ship 2 more"). Push sends one new commit when a shipped
+chunk changed (S-21), Restack merges the base into a PR whose lower PR merged and retargets it. Opened PRs (one
+chunk each) and pushes are facts with the chunk hashes they carried; a retried ship keeps the PRs that opened and
+opens the rest. GitHub status is read with `gh` every minute while a page is open and kept in memory (S-23); the
+review turns read-only once every chunk is in a merged or closed PR (S-19, §13). One `StackTool` service hides
+Graphite, `gh stack` and git + `gh`, picked per repo or by `stackdiff stack-tool`, and tells the dialog its name.
+Code only, never review data (R12). By user decision this replaces the first build, where Open PR ticked chunks
+(pulling in what they depend on) into one PR with a drafted title and description: the goal is a stack, not one PR.
 
 **Smaller items** — `bun run build` compiles one executable per platform with the web app embedded, a `v*` tag
 releases them, and `scripts/install.sh` installs one. `open` restarts a server whose version or code (a hash of the
@@ -94,19 +98,20 @@ Every planned feature is done; what is left is under Smaller items.
 ### PR management: one stack tool, picked per repo
 
 Users stack PRs with different tools. Stackdiff detects which one the repo uses and drives it
-through one `StackTool` service, so the Open PR dialog behaves the same whatever the backend.
+through one `StackTool` service, so the Ship stack dialog behaves the same whatever the backend. Stackdiff
+opens the stack level by level, bottom up, and stores each PR as it opens.
 
-| Backend | Used when | Opens a slice by |
+| Backend | Used when | Opens each level by |
 |---|---|---|
-| Graphite (`gt`) | `.git/.graphite_repo_config` exists | setting the slice branch, `gt track --parent <lower>`, `gt submit --branch` |
+| Graphite (`gt`) | `.git/.graphite_repo_config` exists | setting the chunk branch, `gt track --parent <lower>`, `gt submit --branch` |
 | `gh stack` | the extension is installed and `.git/gh-stack` exists | `git push`, `gh pr create --base <lower>`, `gh stack link` |
 | plain git + `gh` | neither of the above | `git push`, `gh pr create --base <lower>` |
 
-Every backend gets a commit stackdiff built itself (merge base + the ticked chunks), so none of them rebases or
-checks out your branch.
+Every backend gets commits stackdiff built itself (merge base + each chunk and the ones below), so none of them
+rebases or checks out your branch.
 
-`stackdiff stack-tool` overrides the detection. The backend is the service's secret: the dialog, the domain
-(`shipSelection`) and the review state never know which tool ran.
+`stackdiff stack-tool` overrides the detection. The backend is the service's secret: the dialog only shows its
+name, and the domain (`shipPlan`) and the review state never know which tool ran.
 
 ## Smaller items
 
@@ -128,7 +133,10 @@ checks out your branch.
 - Graphite: `gt track` takes the built branches (checked with gt 1.7.14), but `gt submit` wants each branch on its
   parent's tip, so it refuses once local `main` moves past the branch's merge base; the error shows in the dialog.
   `gh stack link` is checked against its README only; a failed link keeps the PR and is logged.
-- A retried Open PR rebuilds the same commit only when commits are not GPG-signed (a signature carries a time).
+- A retried ship rebuilds the same commit only when commits are not GPG-signed (a signature carries a time).
+- Shipping one PR per chunk dropped the facts of PRs that held several chunks or the whole branch (migration
+  `0010_prs_one_chunk`); those PRs stay on GitHub, and their chunks read as not shipped.
+- A chunk whose PR was closed ships again on `<branch>-<chunk id>-2`, since the closed PR's branch may still exist.
 - Comments can't be edited or deleted yet.
 - An agent that dies while working shows "working" until its next `wait`: the server only sees open requests.
 - Events name chunks by id (`commit-draft`), not by number, since numbers change.

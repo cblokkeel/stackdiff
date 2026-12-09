@@ -165,21 +165,23 @@ a PR (R07). Chat from a chunk that left the stack shows on the Overview (on chun
 
 ## Pull requests
 
-Once the first chunk not yet in a PR is approved, **Open PR · 3 chunks** shows in
-the top bar. It counts the approved run from that chunk on, with no gap: with 01
-and 05 approved and 02–04 not, it reads "Open PR · 1 chunk". Its dialog lists the
-chunks not yet in a PR, in rail order, with that run ticked. Ticking a chunk ticks the chunks it depends on (tagged "needed by 06",
-and Not approved if they are); unticking one unticks what depends on it. The
-title and description are drafted from the ticked chunks' summaries; edit them
-before you open the PR. Comments and approvals never go with it.
+stackdiff ships a stack: one draft PR per chunk, each on the PR of the chunk
+below it. Once 01 is approved, **Ship 3 chunks** shows in the top bar. It counts
+the approved run from 01 up, with no gap, minus chunks already in a PR: with
+01–03 and 05 approved it reads "Ship 3 chunks". Its dialog (**Ship stack · via
+git + gh**, or Graphite, or gh stack) lists those chunks with the PR each one
+sits on ("PR on main", "PR on 01", "PR on 02") and says what is left ("04–09 not
+approved yet: ship them later on top"). **Open 3 PRs** (Cmd+Enter) opens them.
+Comments and approvals never go with them.
 
-- **Part of the stack**: stackdiff builds a new commit, the merge base plus
-  exactly the ticked chunks' lines, in a temporary index (your branch, HEAD,
-  index and working tree are not touched), pushes it as `<branch>-1` and opens a
-  draft PR into the base. The rail marks those chunks "in #1290". Shipping more
-  later builds `<branch>-2` on top of `<branch>-1` and opens `#1291 → #1290`.
-- **Everything at once**, with nothing shipped yet: your branch is pushed as it
-  is and the PR comes from it.
+- **Each chunk is its own PR**: stackdiff builds a commit per chunk, the merge
+  base plus exactly the lines of that chunk and the ones below it, in a temporary
+  index (your branch, HEAD, index and working tree are not touched), pushes it
+  as `<branch>-<chunk id>` (`feature-write-batch`, `feature-file-src-a-ts`) and
+  opens a draft PR titled with the chunk title, its body the chunk summary (or
+  the file it changes, for per-file chunks). The rail marks each chunk "in #1290".
+- **More later**: approve more chunks and the button reads **Ship 2 more**; they
+  go on top of the last PR (`#1293 → #1292`).
 - **Push #1290** shows when a chunk in it changed since its last push: it pushes
   one new commit on top (never a force push).
 - **Restack #1291** shows when the PR under it merged: stackdiff merges the
@@ -192,7 +194,7 @@ next to the branch (several PRs fold into one chip that lists them).
 Once every chunk is in a merged or closed PR, Approve and Send comments are off
 and the review is read-only; comments and replies still work. When GitHub can't
 be reached, the review carries on and PR actions fail with the reason; pressing
-Open PR again finishes a PR whose branch went up but whose PR did not open.
+Open again keeps the PRs that opened and opens the rest, never one twice.
 
 PRs go through the repo's stack tool: Graphite (`gt`) when the repo has
 `.git/.graphite_repo_config`, `gh stack` when the extension is installed and the
