@@ -146,11 +146,11 @@ describe("Api handlers", () => {
       Effect.gen(function*() {
         const api = yield* client
         const before = (yield* latestView).settings
-        yield* api.change.setDiffSettings({ payload: { layout: "split", whitespace: "hide" } })
+        yield* api.change.setDiffSettings({ payload: { layout: "split", whitespace: "show" } })
 
         assert.deepStrictEqual([before, (yield* latestView).settings], [
-          { layout: "unified", whitespace: "show" },
-          { layout: "split", whitespace: "hide" }
+          { layout: "unified", whitespace: "hide" },
+          { layout: "split", whitespace: "show" }
         ])
       })
     ))

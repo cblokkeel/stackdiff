@@ -136,11 +136,11 @@ describe("Store", () => {
     Effect.gen(function*() {
       const store = yield* Store
       const before = yield* store.diffSettings
-      yield* store.setDiffSettings({ layout: "split", whitespace: "hide" })
+      yield* store.setDiffSettings({ layout: "split", whitespace: "show" })
 
       assert.deepStrictEqual([before, yield* store.diffSettings], [
         defaultDiffSettings,
-        { layout: "split", whitespace: "hide" }
+        { layout: "split", whitespace: "show" }
       ])
     }).pipe(Effect.provide(Store.layerMemory)))
 

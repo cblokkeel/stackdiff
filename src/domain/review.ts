@@ -21,7 +21,7 @@ export const DiffSettings = Schema.Struct({
 })
 export type DiffSettings = typeof DiffSettings.Type
 
-export const defaultDiffSettings: DiffSettings = { layout: "unified", whitespace: "show" }
+export const defaultDiffSettings: DiffSettings = { layout: "unified", whitespace: "hide" }
 
 export const Page = Schema.Union([
   Schema.TaggedStruct("Overview", {}),
