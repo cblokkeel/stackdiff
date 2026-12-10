@@ -168,16 +168,33 @@ a PR (R07). Chat from a chunk that left the stack shows on the Overview (on chun
 stackdiff ships a stack: one draft PR per chunk, each on the PR of the chunk
 below it. Once 01 is approved, **Ship 3 chunks** shows in the top bar. It counts
 the approved run from 01 up, with no gap, minus chunks already in a PR: with
-01–03 and 05 approved it reads "Ship 3 chunks". Its dialog (**Ship stack · via
-git + gh**, or Graphite, or gh stack) lists those chunks with the PR each one
-sits on ("PR on main", "PR on 01", "PR on 02") and says what is left ("04–09 not
-approved yet: ship them later on top"). **Open 3 PRs** (Cmd+Enter) opens them.
-Comments and approvals never go with them.
+01–03 and 05 approved it reads "Ship 3 chunks". Its dialog (**Ship stack**)
+starts with two settings, then lists those chunks with the branch each one gets
+and the PR it sits on ("PR on main", "PR on 01", "PR on 02"), and says what is
+left ("04–09 not approved yet: ship them later on top"). **Open 3 PRs**
+(Cmd+Enter) opens them and saves the settings for the repo; Cancel drops your
+edits. Comments and approvals never go with the PRs.
+
+- **Stack tool**: Auto (the default; it shows what it picks, e.g. "Auto · git +
+  gh"), Graphite, gh stack or git + gh. A tool that can't run says why and can't
+  be picked: "gt not installed", "run `gt init` in this repo first" (stackdiff
+  never runs `gt init` for you), "gh stack extension not installed", "gh not
+  installed".
+- **Branch name**: a template, `{branch}-{chunk}` by default. `{ticket}` is the
+  first `ABC-123` in the current branch name, `{chunk}` the chunk id, `{branch}`
+  the current branch, `{n}` the chunk number (`01`). On `LIN-482-frames`,
+  `{ticket}-{chunk}` names the PRs `LIN-482-write-batch`,
+  `LIN-482-commit-draft`… Each row shows its branch as you type. Open stays off,
+  with the reason under the field, when the template has an unknown field, makes
+  an invalid branch name, gives two PRs the same branch, names the current or
+  base branch, or uses `{ticket}` on a branch without one. PRs already open keep
+  their branch.
 
 - **Each chunk is its own PR**: stackdiff builds a commit per chunk, the merge
   base plus exactly the lines of that chunk and the ones below it, in a temporary
   index (your branch, HEAD, index and working tree are not touched), pushes it
-  as `<branch>-<chunk id>` (`feature-write-batch`, `feature-file-src-a-ts`) and
+  to the branch the template names (`feature-write-batch`, `feature-file-src-a-ts`
+  by default; a chunk whose PR was closed ships again on `…-2`) and
   opens a draft PR titled with the chunk title, its body the chunk summary (or
   the file it changes, for per-file chunks). The rail marks each chunk "in #1290".
 - **More later**: approve more chunks and the button reads **Ship 2 more**; they
@@ -196,11 +213,11 @@ and the review is read-only; comments and replies still work. When GitHub can't
 be reached, the review carries on and PR actions fail with the reason; pressing
 Open again keeps the PRs that opened and opens the rest, never one twice.
 
-PRs go through the repo's stack tool: Graphite (`gt`) when the repo has
+Auto picks Graphite (`gt`) when it is installed and the repo has
 `.git/.graphite_repo_config`, `gh stack` when the extension is installed and the
 repo has `.git/gh-stack`, else git + `gh`. `stackdiff stack-tool` prints the one
-in use; `stackdiff stack-tool graphite|gh-stack|git|detect` sets it for the repo.
-All three need `gh` signed in.
+in use; `stackdiff stack-tool auto|graphite|gh-stack|git` sets it for the repo,
+like the dialog's picker. All three need `gh` signed in.
 
 ## Options
 

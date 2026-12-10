@@ -60,13 +60,18 @@ marked "from removed chunk".
 approved prefix (01..k all approved, no gap: `approvedPrefix`) minus what is already in an open or merged PR, and
 opens one draft PR per chunk on the PR of the chunk below, titled and described from the chunk. Each PR's commit
 is built with git plumbing from the merge base plus exactly the lines of its chunk and the ones below, so your
-branch, index and working tree never move; its branch is `<branch>-<chunk id>` (`chunkBranch`; ids, not numbers,
-since numbers change). Chunks approved later ship on top ("Ship 2 more"). Push sends one new commit when a shipped
+branch, index and working tree never move; its branch comes from the repo's branch name template
+(`{branch}-{chunk}` by default; `{ticket}`, `{chunk}`, `{branch}`, `{n}`), parsed once into a `BranchTemplate` and
+rendered by `branchNames`, which refuses an invalid ref, two PRs on one branch, the current or base branch, or a
+missing ticket. Branch names are facts at ship time: open PRs keep theirs. Chunks approved later ship on top ("Ship 2 more"). Push sends one new commit when a shipped
 chunk changed (S-21), Restack merges the base into a PR whose lower PR merged and retargets it. Opened PRs (one
 chunk each) and pushes are facts with the chunk hashes they carried; a retried ship keeps the PRs that opened and
 opens the rest. GitHub status is read with `gh` every minute while a page is open and kept in memory (S-23); the
 review turns read-only once every chunk is in a merged or closed PR (S-19, §13). One `StackTool` service hides
-Graphite, `gh stack` and git + `gh`, picked per repo or by `stackdiff stack-tool`, and tells the dialog its name.
+Graphite, `gh stack` and git + `gh`, and tells the dialog which can run here and why not (`toolChoices`). The Ship
+stack dialog starts with the tool picker (Auto by default, showing what it picks) and the template, each row showing
+its branch as you type; Open saves both as one `ShipSettings` value, replaced whole (`stackdiff stack-tool` sets the
+tool too).
 Code only, never review data (R12). By user decision this replaces the first build, where Open PR ticked chunks
 (pulling in what they depend on) into one PR with a drafted title and description: the goal is a stack, not one PR.
 
@@ -103,15 +108,17 @@ opens the stack level by level, bottom up, and stores each PR as it opens.
 
 | Backend | Used when | Opens each level by |
 |---|---|---|
-| Graphite (`gt`) | `.git/.graphite_repo_config` exists | setting the chunk branch, `gt track --parent <lower>`, `gt submit --branch` |
+| Graphite (`gt`) | `gt` is installed and `.git/.graphite_repo_config` exists | setting the chunk branch, `gt track --parent <lower>`, `gt submit --branch` |
 | `gh stack` | the extension is installed and `.git/gh-stack` exists | `git push`, `gh pr create --base <lower>`, `gh stack link` |
 | plain git + `gh` | neither of the above | `git push`, `gh pr create --base <lower>` |
 
 Every backend gets commits stackdiff built itself (merge base + each chunk and the ones below), so none of them
 rebases or checks out your branch.
 
-`stackdiff stack-tool` overrides the detection. The backend is the service's secret: the dialog only shows its
-name, and the domain (`shipPlan`) and the review state never know which tool ran.
+The dialog's picker or `stackdiff stack-tool` overrides the detection. A tool that can't run can't be picked
+and says why; Graphite without `gt init` reads "run `gt init` in this repo first" (stackdiff never runs it). The
+backend is the service's secret: the dialog only sees names and reasons, and the domain (`shipPlan`) and the review
+state never know which tool ran.
 
 ## Smaller items
 
@@ -136,7 +143,8 @@ name, and the domain (`shipPlan`) and the review state never know which tool ran
 - A retried ship rebuilds the same commit only when commits are not GPG-signed (a signature carries a time).
 - Shipping one PR per chunk dropped the facts of PRs that held several chunks or the whole branch (migration
   `0010_prs_one_chunk`); those PRs stay on GitHub, and their chunks read as not shipped.
-- A chunk whose PR was closed ships again on `<branch>-<chunk id>-2`, since the closed PR's branch may still exist.
+- A chunk whose PR was closed ships again on its branch name plus `-2`, since the closed PR's branch may still exist.
+- `{ticket}` matches uppercase keys only (`LIN-482`, not `lin-482`).
 - Comments can't be edited or deleted yet.
 - An agent that dies while working shows "working" until its next `wait`: the server only sees open requests.
 - Events name chunks by id (`commit-draft`), not by number, since numbers change.
