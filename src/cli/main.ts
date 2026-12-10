@@ -9,13 +9,13 @@ import type { PlatformError } from "effect/PlatformError"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import packageJson from "../../package.json" with { type: "json" }
 import { Api, type ChangeMoved, SessionStatus } from "../api/Api"
-import type { AgentReply } from "../domain/comments"
+import type { ReplyKind } from "../domain/comments"
 import { hashText } from "../domain/hash"
 import { CommentId, EventId, MessageId, PlanId, ReplyId } from "../domain/ids"
 import { type Plan, PlanJson, PlanProblem } from "../domain/plan"
 import { SessionEventJson } from "../domain/session"
 import { StackToolSetting, toolFor } from "../domain/ship"
-import { Git, type GitError, type NoBaseBranch, type NotABranchCommit } from "../services/git/Git"
+import { Git, type GitError, type NoBaseBranch } from "../services/git/Git"
 import {
   ensureServer,
   ensureServerKeepingBase,
@@ -28,7 +28,6 @@ import { serve as serveForeground } from "../server/main"
 type Failure =
   | GitError
   | NoBaseBranch
-  | NotABranchCommit
   | ServerStartTimeout
   | ServeError
   | PlatformError
@@ -43,8 +42,6 @@ const describe = (error: Failure): string => {
       return `not a git repository (${error.directory})`
     case "NoBaseBranch":
       return "no base branch (origin/HEAD, main or master); pass --base <ref>"
-    case "NotABranchCommit":
-      return `${error.ref} is not a commit of this branch (since ${error.base})`
     case "GitCommandFailed":
       return `git ${error.args.join(" ")} failed: ${error.stderr}`
     case "ServerStartTimeout":
@@ -59,7 +56,7 @@ const describe = (error: Failure): string => {
     case "SchemaError":
       return `could not reach the review server: ${error.message}`
     case "ReplyKindsClash":
-      return "use --commit or --question, not both"
+      return "use --fixed or --question, not both"
   }
 }
 
@@ -214,34 +211,32 @@ const reply = Command.make(
     base: sessionBase,
     comment: Argument.String("comment").pipe(Argument.withDescription("The comment's id, from the event")),
     text: Argument.String("text").pipe(Argument.withDescription("Your reply")),
-    commit: Flag.String("commit").pipe(Flag.withDescription("The commit that fixes it: marks it Addressed"), Flag.optional),
+    fixed: Flag.Boolean("fixed").pipe(
+      Flag.withDescription("You changed the code for it: marks it Addressed"),
+      Flag.withDefault(false)
+    ),
     question: Flag.Boolean("question").pipe(
       Flag.withDescription("Ask the reviewer; their answer comes back through wait"),
       Flag.withDefault(false)
     )
   },
-  Effect.fnUntraced(function*({ base, comment, text, commit, question }) {
-    if (Option.isSome(commit) && question) {
+  Effect.fnUntraced(function*({ base, comment, text, fixed, question }) {
+    if (fixed && question) {
       return yield* new ReplyKindsClash()
     }
-    const git = yield* Git
     const { client, change } = yield* connect(base)
-    const kind: AgentReply = Option.isSome(commit)
-      ? { _tag: "Fix", commit: yield* git.branchCommit(commit.value, change.base) }
-      : question
-      ? { _tag: "Question" }
-      : { _tag: "Note" }
+    const kind: ReplyKind = fixed ? "fix" : question ? "question" : "note"
     const id = ReplyId.make(`r-${hashText(JSON.stringify([comment, kind, text])).slice(0, 16)}`)
     yield* client.session.reply({
       params: { comment: CommentId.make(comment) },
-      payload: { change, id, body: text, reply: kind }
+      payload: { change, id, body: text, kind }
     }).pipe(
       Effect.catchTag("SessionEnded", sessionEnded),
       Effect.catchTag(["CommentNotFound", "CommentResolved"], () =>
         stopWith("commentClosed", `no open comment ${comment} (unknown or resolved)`))
     )
   }, inWorktree, reportFailures)
-).pipe(Command.withDescription("Reply under a comment: --commit <sha> addressed it, --question asks (exit 5 unknown or resolved)"))
+).pipe(Command.withDescription("Reply under a comment: --fixed you changed the code for it, --question asks (exit 5 unknown or resolved)"))
 
 const chat = Command.make(
   "chat",

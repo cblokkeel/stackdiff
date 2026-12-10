@@ -203,6 +203,14 @@ const migrations = SqliteMigrator.layer({
         FROM settings WHERE name = 'stack-tool'
       `
       yield* sql`DELETE FROM settings WHERE name = 'stack-tool'`
+    }),
+    "0012_fixes_span_snapshots": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`ALTER TABLE handed ADD COLUMN head TEXT NOT NULL DEFAULT ''`
+      yield* sql`
+        UPDATE replies SET author = json_set(author, '$.reply.since', json_extract(author, '$.reply.commit'))
+        WHERE json_extract(author, '$.reply._tag') = 'Fix'
+      `
     })
   })
 })
@@ -231,8 +239,6 @@ const ReplyAuthorJson = Schema.fromJsonString(ReplyAuthor)
 
 const ReplyRow = Schema.Struct({ ...Reply.fields, author: ReplyAuthorJson })
 
-const HandedRow = Schema.Struct({ ...Handed.fields, toAgent: Schema.BooleanFromBit })
-
 const SessionRow = Schema.Struct({ id: SessionId, agent: Schema.String })
 
 const LoggedRow = Schema.Struct({ event: SessionEventJson, delivered: Schema.BooleanFromBit })
@@ -252,6 +258,7 @@ export interface Telling {
 export interface Handing {
   readonly comment: CommentId
   readonly after: number
+  readonly head: CommitSha
 }
 
 const PlanRow = Schema.Struct({ ...PlanFact.fields, plan: PlanJson })
@@ -324,12 +331,12 @@ export class Store extends Context.Service<Store, {
 
     const findHanded = SqlSchema.findAll({
       Request: ChangeRow,
-      Result: HandedRow,
+      Result: Handed,
       execute: ({ branch, base }) =>
         sql`
-          SELECT handed.comment, handed.after,
-            EXISTS (SELECT 1 FROM session_events WHERE session_events.id = handed.via) AS toAgent
+          SELECT handed.comment, handed.after, handed.head, session_events.created_at AS toAgentAt
           FROM handed JOIN comments ON comments.id = handed.comment
+            LEFT JOIN session_events ON session_events.id = handed.via
           WHERE comments.branch = ${branch} AND comments.base = ${base} ORDER BY handed.rowid
         `
     })
@@ -453,7 +460,7 @@ export class Store extends Context.Service<Store, {
       `.pipe(Effect.asVoid)
 
     const insertHanded = (via: string, handed: ReadonlyArray<Handing>) => {
-      const rows = handed.map((handing) => ({ comment: handing.comment, via, after: handing.after }))
+      const rows = handed.map((handing) => ({ comment: handing.comment, via, after: handing.after, head: handing.head }))
       if (!Arr.isArrayNonEmpty(rows)) return Effect.void
       return sql`INSERT INTO handed ${sql.insert(rows)} ON CONFLICT (comment, via) DO NOTHING`.pipe(Effect.asVoid)
     }

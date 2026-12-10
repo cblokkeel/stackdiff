@@ -31,10 +31,13 @@ export type Comment = typeof Comment.Type
 
 export const AgentReply = Schema.Union([
   Schema.TaggedStruct("Note", {}),
-  Schema.TaggedStruct("Fix", { commit: CommitSha }),
+  Schema.TaggedStruct("Fix", { since: CommitSha, commit: CommitSha }),
   Schema.TaggedStruct("Question", {})
 ])
 export type AgentReply = typeof AgentReply.Type
+
+export const ReplyKind = Schema.Literals(["note", "fix", "question"])
+export type ReplyKind = typeof ReplyKind.Type
 
 export const ReplyAuthor = Schema.Union([
   Schema.TaggedStruct("You", {}),
@@ -51,7 +54,7 @@ export const Reply = Schema.Struct({
 })
 export type Reply = typeof Reply.Type
 
-export const Handed = Schema.Struct({ comment: CommentId, after: Schema.Int, toAgent: Schema.Boolean })
+export const Handed = Schema.Struct({ comment: CommentId, after: Schema.Int, head: CommitSha, toAgentAt: Schema.NullOr(Schema.Int) })
 export type Handed = typeof Handed.Type
 
 const Live = Schema.NullOr(Place)
@@ -194,8 +197,22 @@ export const chunksChangedBy = (
   return chunks.filter((chunk) => changed.has(chunk.id)).map((chunk) => chunk.id)
 }
 
-export const fixCommitOf = (reply: Reply): CommitSha | null =>
-  reply.author._tag === "Agent" && reply.author.reply._tag === "Fix" ? reply.author.reply.commit : null
+type Fix = Extract<AgentReply, { readonly _tag: "Fix" }>
+
+export const fixOf = (reply: Reply): Fix | null =>
+  reply.author._tag === "Agent" && reply.author.reply._tag === "Fix" ? reply.author.reply : null
+
+export const fixedSince = (
+  comment: Pick<Comment, "id" | "commit">,
+  handed: ReadonlyArray<Handed>,
+  replies: ReadonlyArray<Reply>
+): CommitSha => {
+  const handing = handed.findLast((candidate) => candidate.comment === comment.id && candidate.toAgentAt !== null)
+  if (handing?.toAgentAt == null) return comment.commit
+  const sent = handing.toAgentAt
+  const fixesSince = replies.filter((reply) => reply.createdAt >= sent).map(fixOf).filter((fix) => fix !== null)
+  return fixesSince.at(-1)?.commit ?? handing.head
+}
 
 export interface Placement {
   readonly exact: Place | null
@@ -231,14 +248,14 @@ export interface Thread {
 type Move = { readonly _tag: "Handed" } | { readonly _tag: "Replied"; readonly author: ReplyAuthor }
 
 const lastMove = (thread: Thread): Move | undefined => {
-  const lastHanding = Math.max(-1, ...thread.handed.filter((handing) => handing.toAgent).map((handing) => handing.after))
+  const lastHanding = Math.max(-1, ...thread.handed.filter((handing) => handing.toAgentAt !== null).map((handing) => handing.after))
   if (lastHanding >= thread.replies.length) return { _tag: "Handed" }
   const last = thread.replies.at(-1)
   return last === undefined ? undefined : { _tag: "Replied", author: last.author }
 }
 
 const withAgent = (thread: Thread) =>
-  thread.handed.some((handing) => handing.toAgent) || thread.replies.some((reply) => reply.author._tag === "Agent")
+  thread.handed.some((handing) => handing.toAgentAt !== null) || thread.replies.some((reply) => reply.author._tag === "Agent")
 
 const conversationState = (move: Move | undefined, place: Place | null): CommentState => {
   if (move?._tag === "Handed") return { _tag: "Sent", place }

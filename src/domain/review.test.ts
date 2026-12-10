@@ -1,11 +1,12 @@
 import { assert, describe, it } from "@effect/vitest"
-import { ChunkId, CommitSha, ContentHash } from "./ids"
+import { ChunkId, CommentId, CommitSha, ContentHash, EventId, FilePath, PushId, ReplyId, SessionId, ShipId } from "./ids"
 import {
   allApproved,
   type Approval,
   changedSinceApproval,
   type ChunkReview,
   chunkReview,
+  commitsIn,
   type Counts,
   firstToApprove,
   nextToApprove,
@@ -111,4 +112,44 @@ describe("nextToApprove (S-08: after Approve)", () => {
       assert.strictEqual(nextToApprove(stack(...reviews), id(current)), expected)
     })
   }
+})
+
+describe("commitsIn (the commits facts point at, kept under refs/stackdiff)", () => {
+  it("lists approvals, comments, fixes, handings, pushes and the approved event", () => {
+    const sha = CommitSha.make
+    const comment = CommentId.make("c1")
+    const facts = {
+      approvals: [approvalOf("01", "a1")],
+      comments: [{
+        id: comment,
+        chunk: id("01"),
+        path: FilePath.make("a.ts"),
+        range: { side: "new" as const, start: 1, end: 1 },
+        commit: sha("written"),
+        lines: ["a"],
+        body: "…",
+        createdAt: 0
+      }],
+      replies: [{
+        id: ReplyId.make("r1"),
+        comment,
+        author: { _tag: "Agent" as const, name: "Claude Code", reply: { _tag: "Fix" as const, since: sha("sent"), commit: sha("fixed") } },
+        body: "…",
+        createdAt: 1
+      }],
+      resolved: [],
+      outdated: [],
+      handed: [{ comment, after: 0, head: sha("sent"), toAgentAt: 1 }],
+      session: {
+        id: SessionId.make("s1"),
+        agent: "Claude Code",
+        log: [{ event: { type: "approved" as const, id: EventId.make("e1"), session: SessionId.make("s1"), head: sha("approved") }, delivered: false }]
+      },
+      shipped: [],
+      pushes: [{ id: PushId.make("p1"), pr: ShipId.make("p1"), commit: sha("pushed"), onto: "main", on: sha("base"), built: sha("built"), hashes: [] }],
+      lastVisit: null
+    }
+
+    assert.deepStrictEqual(commitsIn(facts), [approvedAt, "written", "sent", "fixed", "sent", "pushed", "base", "built", "approved"].map((name) => sha(name)))
+  })
 })

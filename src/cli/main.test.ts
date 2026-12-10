@@ -115,13 +115,13 @@ const untilAgent = async (status: string) => {
 const untilWaiting = () => untilAgent("Waiting")
 
 describe("the agent loop (section 11)", () => {
-  it("open -> wait -> comments -> reply --commit -> approved -> session over; timeout, a killed wait and close in the next one", async () => {
+  it("open -> wait -> comments -> edit and reply --fixed -> approved -> session over; timeout, a killed wait and close in the next one", async () => {
     const opened = stackdiff("open", "--no-browser", "--plan", writePlan("loop.json", planOwning(["a.ts", "b.ts"])))
     const [sessionLine] = opened.stdout.split("\n")
     expect([opened.exitCode, sessionLine]).toEqual([0, expect.stringMatching(/^session s_\w+ · 1 chunk · opened in stackdiff$/)])
     const session = sessionLine!.split(" ")[1]
 
-    const head = git("rev-parse", "HEAD").stdout.trim()
+    const { head } = statusJson()
     const change = { branch: "feature", base: "main", head }
     const firstWait = waitInBackground("--timeout", "60s")
     await untilWaiting()
@@ -153,16 +153,15 @@ describe("the agent loop (section 11)", () => {
     }])
 
     writeFileSync(join(repo, "b.ts"), "export const hello = \"HELLO\"\n")
-    git("commit", "--quiet", "--all", "--message", "louder")
-    const fix = git("rev-parse", "HEAD").stdout.trim()
-    const replied = stackdiff("reply", "c-loop", "--commit", fix.slice(0, 7), "Uppercased it")
+    const replied = stackdiff("reply", "c-loop", "--fixed", "Uppercased it")
     expect([replied.exitCode, replied.stderr]).toEqual([0, ""])
     expect(stackdiff("reply", "c-none", "Which one?").exitCode).toBe(5)
-    expect(stackdiff("reply", "c-loop", "--commit", fix, "--question", "Both?").exitCode).toBe(1)
-    const fromBase = stackdiff("reply", "c-loop", "--commit", git("rev-parse", "main").stdout.trim(), "Done")
-    expect([fromBase.exitCode, fromBase.stderr]).toEqual([1, expect.stringContaining("is not a commit of this branch")])
-    expect(stackdiff("reply", "c-loop", "--commit", fix.slice(0, 7), "Uppercased it").exitCode).toBe(0)
-    expect((await viewJson()).comments[0].replies.map((reply: { body: string }) => reply.body)).toEqual(["Uppercased it"])
+    expect(stackdiff("reply", "c-loop", "--fixed", "--question", "Both?").exitCode).toBe(1)
+    expect(stackdiff("reply", "c-loop", "--fixed", "Uppercased it").exitCode).toBe(0)
+    const [comment] = (await viewJson()).comments
+    const fix = comment.replies[0].author.reply.commit
+    expect([comment.replies.map((reply: { body: string }) => reply.body), fix, git("status", "--porcelain", "b.ts").stdout])
+      .toEqual([["Uppercased it"], expect.not.stringMatching(head), " M b.ts\n"])
     expect(statusJson()).toEqual({
       session: { id: session, agent: "Claude Code", status: { _tag: "Working", comments: 1, messages: 0, since: expect.any(Number) } },
       head: fix,
@@ -201,7 +200,7 @@ describe("the agent loop (section 11)", () => {
     expect(stackdiff("stop").exitCode).toBe(0)
     await Bun.sleep(3_000)
     await untilWaiting()
-    const head = git("rev-parse", "HEAD").stdout.trim()
+    const { head } = statusJson()
     await approveEvery({ branch: "feature", base: "main", head })
 
     const heard = await waiting
@@ -213,7 +212,7 @@ describe("chat (S-10)", () => {
   it("wait prints a chat message, chat answers it into the chunk's chat, and an unknown message exits 6", async () => {
     const opened = stackdiff("open", "--no-browser", "--plan", writePlan("chat.json", planOwning(["a.ts", "b.ts"])))
     const session = opened.stdout.split(" ")[1]
-    const head = git("rev-parse", "HEAD").stdout.trim()
+    const { head } = statusJson()
     const waiting = waitInBackground("--timeout", "60s")
     await untilWaiting()
     await post("/chat", {

@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
-import { AgentReply, Anchor } from "../domain/comments"
+import { Anchor, ReplyKind } from "../domain/comments"
 import { FileDiff } from "../domain/diff"
 import {
   ChunkId,
@@ -99,7 +99,7 @@ const OpenedSession = Schema.Struct({ session: SessionId, chunks: Schema.Int })
 export const WaitForEvents = Schema.Struct({ change: Change, timeout: Schema.Int.check(Schema.isGreaterThan(0)) })
 export type WaitForEvents = typeof WaitForEvents.Type
 
-export const WriteAgentReply = Schema.Struct({ change: Change, id: ReplyId, body: Text, reply: AgentReply })
+export const WriteAgentReply = Schema.Struct({ change: Change, id: ReplyId, body: Text, kind: ReplyKind })
 export type WriteAgentReply = typeof WriteAgentReply.Type
 
 export const WriteChat = Schema.Struct({ change: ChangeAt, id: MessageId, on: Page, body: Text })

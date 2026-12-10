@@ -155,7 +155,8 @@ describe("Store", () => {
         const db = new Database(filename)
         db.run("DELETE FROM settings")
         db.run("INSERT INTO settings (name, value) VALUES ('stack-tool', ?)", [JSON.stringify(value)])
-        db.run("DELETE FROM effect_sql_migrations WHERE migration_id = 11")
+        db.run("DELETE FROM effect_sql_migrations WHERE migration_id >= 11")
+        db.run("ALTER TABLE handed DROP COLUMN head")
         db.close()
       }
       const shipSettings = Effect.flatMap(Store, (store) => store.shipSettings).pipe(
@@ -226,12 +227,12 @@ describe("Store", () => {
       const later = { ...nit, id: CommentId.make("c2") }
       yield* store.comment(feature, nit)
       yield* store.comment(feature, later)
-      yield* store.send(feature, send, [{ comment: nit.id, after: 0 }], null)
-      yield* store.send(feature, send, [{ comment: nit.id, after: 0 }, { comment: later.id, after: 0 }], null)
+      yield* store.send(feature, send, [{ comment: nit.id, after: 0, head: send.head }], null)
+      yield* store.send(feature, send, [{ comment: nit.id, after: 0, head: send.head }, { comment: later.id, after: 0, head: send.head }], null)
       const facts = yield* store.facts(feature)
 
       assert.deepStrictEqual([facts.handed, facts.session], [
-        [{ comment: nit.id, after: 0, toAgent: false }],
+        [{ comment: nit.id, after: 0, head: send.head, toAgentAt: null }],
         null
       ])
     }).pipe(Effect.provide(Store.layerMemory)))
@@ -262,9 +263,9 @@ describe("Store", () => {
         yield* store.comment(feature, nit)
         yield* store.openSession(feature, { id: session, agent: "Claude Code", createdAt: 1 })
         yield* store.openSession(feature, { id: session, agent: "Claude Code", createdAt: 1 })
-        yield* store.send(feature, send, [{ comment: nit.id, after: 0 }], told(sentEvent, [{ comment: nit.id, after: 0 }]))
+        yield* store.send(feature, send, [{ comment: nit.id, after: 0, head: send.head }], told(sentEvent, [{ comment: nit.id, after: 0, head: send.head }]))
         yield* store.reply(question, null)
-        yield* store.reply({ ...question, id: ReplyId.make("r2"), author: { _tag: "You" }, body: "3" }, told(answer, [{ comment: nit.id, after: 2 }]))
+        yield* store.reply({ ...question, id: ReplyId.make("r2"), author: { _tag: "You" }, body: "3" }, told(answer, [{ comment: nit.id, after: 2, head: send.head }]))
         yield* store.tell(told(closed))
         yield* store.tell(told(closed))
         yield* store.deliver([sentEvent.id])
@@ -281,7 +282,7 @@ describe("Store", () => {
               { event: closed, delivered: false }
             ]
           },
-          [{ comment: nit.id, after: 0, toAgent: true }, { comment: nit.id, after: 2, toAgent: true }],
+          [{ comment: nit.id, after: 0, head: send.head, toAgentAt: 3 }, { comment: nit.id, after: 2, head: send.head, toAgentAt: 3 }],
           question
         ])
       }).pipe(Effect.provide(Store.layerMemory)))

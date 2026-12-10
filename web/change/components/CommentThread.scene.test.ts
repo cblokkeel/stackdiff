@@ -108,7 +108,7 @@ describe("CommentThread in an agent session (S-38–S-40)", () => {
     author: {
       _tag: "Agent" as const,
       name: agent,
-      reply: reply === "Fix" ? { _tag: "Fix" as const, commit: fix } : { _tag: "Question" as const }
+      reply: reply === "Fix" ? { _tag: "Fix" as const, since: fix, commit: fix } : { _tag: "Question" as const }
     },
     body: "Added frameId as the first argument",
     createdAt: 0

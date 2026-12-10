@@ -139,7 +139,7 @@ describe("changeView", () => {
         ...noFacts,
         comments: [written("c1", commitChunk!.id), written("c2", commitChunk!.id), written("c3", commitChunk!.id)],
         resolved: [CommentId.make("c3")],
-        handed: [{ comment: CommentId.make("c1"), after: 0, toAgent: false }]
+        handed: [{ comment: CommentId.make("c1"), after: 0, head: CommitSha.make("bbb"), toAgentAt: null }]
       },
       places: new Map([
         [CommentId.make("c1"), { exact: placed(commitChunk!.id), near: placed(commitChunk!.id) }],
@@ -268,7 +268,7 @@ describe("fixedElsewhere (§10: Addressed in 04 · a1c9e2f)", () => {
     body: "",
     createdAt: 0
   })
-  const fixReply = reply({ _tag: "Agent", name: "Claude Code", reply: { _tag: "Fix", commit: fix } })
+  const fixReply = reply({ _tag: "Agent", name: "Claude Code", reply: { _tag: "Fix", since: CommitSha.make("sent"), commit: fix } })
   const noteReply = reply({ _tag: "Agent", name: "Claude Code", reply: { _tag: "Note" } })
   const site = { commit: fix, chunk: errors!.id, num: 4 }
 
@@ -283,7 +283,7 @@ describe("fixedElsewhere (§10: Addressed in 04 · a1c9e2f)", () => {
 
   for (const [name, replies, changed, expected] of cases) {
     it(name, () => {
-      assert.deepStrictEqual(fixedElsewhere(replies, retry!.id, new Map([[fix, changed]]), chunks), expected)
+      assert.deepStrictEqual(fixedElsewhere(replies, retry!.id, new Map([[fixReply.id, changed]]), chunks), expected)
     })
   }
 })

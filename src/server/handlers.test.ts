@@ -595,18 +595,16 @@ const sendAll = (id: string, head = written.head) =>
   Effect.flatMap(client, (api) =>
     api.change.send({ payload: { change: changeAt(head), id: SendId.make(id), summary: "One nit" } }))
 
-const agentReply = (id: string, reply: WriteAgentReply["reply"], comment = commentId) =>
+const agentReply = (id: string, kind: WriteAgentReply["kind"], comment = commentId) =>
   Effect.flatMap(client, (api) =>
     api.session.reply({
       params: { comment },
-      payload: { change: { branch: "feature", base: "main" }, id: ReplyId.make(id), body: "Added frameId", reply }
+      payload: { change: { branch: "feature", base: "main" }, id: ReplyId.make(id), body: "Added frameId", kind }
     }))
 
 const yourReply = (id: string, body: string) =>
   Effect.flatMap(client, (api) =>
     api.change.reply({ params: { comment: commentId }, payload: { change: changeAt(written.head), id: ReplyId.make(id), body } }))
-
-const fix = CommitSha.make("b7d1e00")
 
 describe("Agent sessions over the api (section 11)", () => {
   it.effect("opens one session per change: open again joins it, and nobody listens yet", () =>
@@ -742,7 +740,7 @@ describe("Agent sessions over the api (section 11)", () => {
         yield* writeNit()
         yield* sendAll("s1")
         yield* waitFor()
-        yield* agentReply("r1", { _tag: "Fix", commit: fix })
+        yield* agentReply("r1", "fix")
         const addressed = yield* latestView
         yield* yourReply("r2", "Still missing in the retry log")
         const reopened = yield* latestView
@@ -751,12 +749,30 @@ describe("Agent sessions over the api (section 11)", () => {
 
         assert.deepStrictEqual(
           [addressed.comments[0]?.state._tag, addressed.comments[0]?.replies[0]?.author, reopened.comments[0]?.state._tag, reopened.unsent],
-          ["Addressed", { _tag: "Agent", name: "Claude Code", reply: { _tag: "Fix", commit: fix } }, "Open", 1]
+          ["Addressed", { _tag: "Agent", name: "Claude Code", reply: { _tag: "Fix", since: written.head, commit: written.head } }, "Open", 1]
         )
         assert.deepStrictEqual(
           events.map((event) => event.type === "review_comments" ? event.comments.map((c) => [c.id, c.replies]) : []),
           [[[commentId, [{ from: "agent", body: "Added frameId" }, { from: "you", body: "Still missing in the retry log" }]]]]
         )
+      })
+    ))
+
+  it.effect("a fix points at the files when the agent replies, and covers what changed since the comment went out (§10)", () =>
+    withCommentRepo((repo) =>
+      Effect.gen(function*() {
+        yield* opened()
+        yield* writeNit()
+        yield* sendAll("s1")
+        yield* waitFor()
+        yield* Ref.set(repo, shifted)
+        yield* agentReply("r1", "fix")
+
+        assert.deepStrictEqual((yield* latestView).comments[0]?.replies[0]?.author, {
+          _tag: "Agent",
+          name: "Claude Code",
+          reply: { _tag: "Fix", since: written.head, commit: shifted.head }
+        })
       })
     ))
 
@@ -767,7 +783,7 @@ describe("Agent sessions over the api (section 11)", () => {
         yield* writeNit()
         yield* sendAll("s1")
         yield* waitFor()
-        yield* agentReply("r1", { _tag: "Question" })
+        yield* agentReply("r1", "question")
         const asked = (yield* latestView).comments[0]?.state._tag
         yield* yourReply("r2", "3, like the writer")
         const { events } = yield* waitFor()
@@ -785,11 +801,11 @@ describe("Agent sessions over the api (section 11)", () => {
       Effect.gen(function*() {
         const api = yield* client
         yield* writeNit()
-        const noSession = yield* Effect.flip(agentReply("r1", { _tag: "Note" }))
+        const noSession = yield* Effect.flip(agentReply("r1", "note"))
         yield* opened()
-        const unknown = yield* Effect.flip(agentReply("r2", { _tag: "Note" }, CommentId.make("c-none")))
+        const unknown = yield* Effect.flip(agentReply("r2", "note", CommentId.make("c-none")))
         yield* api.change.resolve({ params: { comment: commentId }, payload: { change: changeAt(written.head) } })
-        const resolved = yield* Effect.flip(agentReply("r3", { _tag: "Fix", commit: fix }))
+        const resolved = yield* Effect.flip(agentReply("r3", "fix"))
 
         assert.deepStrictEqual([noSession._tag, unknown._tag, resolved._tag, (yield* latestView).comments[0]?.replies], [
           "SessionEnded",

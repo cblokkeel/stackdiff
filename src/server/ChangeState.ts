@@ -33,10 +33,12 @@ import {
   type WriteVisit
 } from "../api/Api"
 import {
+  type AgentReply,
   chunksChangedBy,
   type Comment,
   type CommentView,
-  fixCommitOf,
+  fixedSince,
+  fixOf,
   linesIn,
   type Placement,
   placeComment,
@@ -252,22 +254,20 @@ export class ChangeState extends Context.Service<ChangeState, {
           }))
         })
 
-        const chunksFixedBy = Effect.fnUntraced(function*(seen: Seen, commit: CommitSha) {
+        const chunksFixedBy = Effect.fnUntraced(function*(seen: Seen, fix: { readonly since: CommitSha; readonly commit: CommitSha }) {
           const { position, stack } = seen
-          const [parent] = yield* git.parentsOf(commit)
-          if (parent === undefined) return []
-          const fix = yield* git.diff({ from: parent, to: commit, whitespace: "show" })
-          const sinceFix = commit === position.head
+          const changes = yield* git.diff({ from: fix.since, to: fix.commit, whitespace: "show" })
+          const sinceFix = fix.commit === position.head
             ? null
-            : yield* git.diff({ from: commit, to: position.head, whitespace: "show" })
-          return chunksChangedBy(fix, sinceFix, stack.chunks)
+            : yield* git.diff({ from: fix.commit, to: position.head, whitespace: "show" })
+          return chunksChangedBy(changes, sinceFix, stack.chunks)
         }, (effect) => Effect.orElseSucceed(effect, () => []))
 
-        const fixesIn = (seen: Seen, replies: ReadonlyArray<Reply>) => {
-          const commits = new Set(replies.map(fixCommitOf).filter((commit) => commit !== null))
-          return Effect.forEach(commits, (commit) => Effect.map(chunksFixedBy(seen, commit), (chunks) => [commit, chunks] as const))
-            .pipe(Effect.map((fixes) => new Map(fixes)))
-        }
+        const fixesIn = (seen: Seen, replies: ReadonlyArray<Reply>) =>
+          Effect.forEach(replies, (reply) => {
+            const fix = fixOf(reply)
+            return fix === null ? Effect.succeed([]) : Effect.map(chunksFixedBy(seen, fix), (chunks) => [[reply.id, chunks] as const])
+          }).pipe(Effect.map((fixes) => new Map(fixes.flat())))
 
         const lastPlaces = (view: ChangeView | null) =>
           (view?.comments ?? []).map((comment) => {
@@ -409,9 +409,10 @@ export class ChangeState extends Context.Service<ChangeState, {
           return session
         })
 
-        const handing = (comment: CommentView, newReplies = 0) => ({
+        const handing = (current: State, comment: CommentView, newReplies = 0): Handing => ({
           comment: comment.id,
-          after: comment.replies.length + newReplies
+          after: comment.replies.length + newReplies,
+          head: current.current.position.head
         })
 
         const toAgent = (event: SessionEvent, handed: ReadonlyArray<Handing>) =>
@@ -674,7 +675,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             const answer = session !== null && thread.state._tag === "Asked"
               ? yield* toAgent(
                 { type: "answer", id: EventId.make(write.id), session: session.id, comment, body: write.body },
-                [handing(thread, 1)]
+                [handing(current, thread, 1)]
               )
               : null
             yield* store.reply({ id: write.id, comment, author: { _tag: "You" }, body: write.body, createdAt: yield* now }, answer)
@@ -695,13 +696,13 @@ export class ChangeState extends Context.Service<ChangeState, {
               session: session.id,
               summary: write.summary,
               comments: unsent.map((comment) => forAgent(current, comment))
-            }, unsent.map((comment) => handing(comment)))
+            }, unsent.map((comment) => handing(current, comment)))
             yield* store.send(write.change, {
               id: write.id,
               head: write.change.head,
               content: seen.content,
               summary: write.summary
-            }, unsent.map((comment) => handing(comment)), telling)
+            }, unsent.map((comment) => handing(current, comment)), telling)
             yield* refresh
           }),
           plan: Effect.fn("ChangeState.plan")(function*(write) {
@@ -723,7 +724,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             yield* store.tell(
               yield* toAgent(
                 { type: "comment", id: write.id, session: session.id, comment: forAgent(found.current, found.comment) },
-                [handing(found.comment)]
+                [handing(found.current, found.comment)]
               )
             )
             yield* refresh
@@ -790,13 +791,20 @@ export class ChangeState extends Context.Service<ChangeState, {
             }))
           }),
           agentReply: Effect.fn("ChangeState.agentReply")(function*(comment, write) {
+            yield* sync
             const { current, comment: thread } = yield* onComment(comment, write.change)
             const session = yield* liveSession(current)
             if (thread.state._tag === "Resolved") return yield* new CommentResolved({ comment })
+            const facts = yield* store.facts(write.change)
+            const reply: AgentReply = write.kind === "fix"
+              ? { _tag: "Fix", since: fixedSince(thread, facts.handed, facts.replies), commit: current.current.position.head }
+              : write.kind === "question"
+              ? { _tag: "Question" }
+              : { _tag: "Note" }
             yield* store.reply({
               id: write.id,
               comment,
-              author: { _tag: "Agent", name: session.agent, reply: write.reply },
+              author: { _tag: "Agent", name: session.agent, reply },
               body: write.body,
               createdAt: yield* now
             }, null)

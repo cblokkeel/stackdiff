@@ -4,8 +4,8 @@ import { type FileDiff, lineCounts } from "./diff"
 import {
   commentState,
   CommentView,
-  fixCommitOf,
   type FixSite,
+  fixOf,
   needsSend,
   openCommentsIn,
   placeOf,
@@ -13,7 +13,7 @@ import {
   type Reply,
   shownIn
 } from "./comments"
-import { ChunkId, type CommentId, CommitSha, ContentHash, FilePath, type PrNumber } from "./ids"
+import { ChunkId, type CommentId, CommitSha, ContentHash, FilePath, type PrNumber, type ReplyId } from "./ids"
 import {
   allApproved,
   ChunkReview,
@@ -93,14 +93,14 @@ interface Numbered {
 export const fixedElsewhere = (
   replies: ReadonlyArray<Reply>,
   home: ChunkId,
-  fixes: ReadonlyMap<CommitSha, ReadonlyArray<ChunkId>>,
+  fixes: ReadonlyMap<ReplyId, ReadonlyArray<ChunkId>>,
   chunks: ReadonlyArray<Numbered>
 ): ReadonlyArray<FixSite> =>
   replies.flatMap((reply) => {
-    const commit = fixCommitOf(reply)
-    const changed = commit === null ? [] : fixes.get(commit) ?? []
+    const fix = fixOf(reply)
+    const changed = fixes.get(reply.id) ?? []
     const elsewhere = chunks.find((chunk) => chunk.id !== home && changed.includes(chunk.id))
-    return commit === null || elsewhere === undefined ? [] : [{ commit, chunk: elsewhere.id, num: elsewhere.num }]
+    return fix === null || elsewhere === undefined ? [] : [{ commit: fix.commit, chunk: elsewhere.id, num: elsewhere.num }]
   })
 
 export const changeView = (input: {
@@ -114,7 +114,7 @@ export const changeView = (input: {
   readonly chat: ReadonlyArray<ChatMessage>
   readonly interdiffs: ReadonlyMap<ChunkId, Counts | null>
   readonly places: ReadonlyMap<CommentId, Placement>
-  readonly fixes: ReadonlyMap<CommitSha, ReadonlyArray<ChunkId>>
+  readonly fixes: ReadonlyMap<ReplyId, ReadonlyArray<ChunkId>>
   readonly presence: Presence
   readonly github: ReadonlyMap<PrNumber, Fetched>
   readonly settings: DiffSettings

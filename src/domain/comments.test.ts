@@ -7,6 +7,8 @@ import {
   type Comment,
   commentState,
   type CommentState,
+  fixedSince,
+  type Handed,
   LineRange,
   linesIn,
   needsSend,
@@ -179,6 +181,7 @@ describe("commentState (section 03, S-37–S-40, R15)", () => {
   const comment = CommentId.make("c1")
   const place: Place = { chunk: ChunkId.make("file:a.ts"), path, range: { side: "new", start: 1, end: 2 } }
   const fix = CommitSha.make("b7d1e00")
+  const sent = CommitSha.make("5e0d000")
   const replaced = { place: null, near: { ...place, range: { side: "new" as const, start: 2, end: 2 } }, outdated: true }
   const you: Reply["author"] = { _tag: "You" }
   const agent = (reply: AgentReply): Reply["author"] => ({ _tag: "Agent", name: "Claude Code", reply })
@@ -199,7 +202,7 @@ describe("commentState (section 03, S-37–S-40, R15)", () => {
     outdated: false,
     resolved: false,
     replies: authors.map(reply),
-    handed: handed.map(([after, toAgent]) => ({ comment, after, toAgent })),
+    handed: handed.map(([after, toAgent]) => ({ comment, after, head: sent, toAgentAt: toAgent ? after : null })),
     ...facts
   })
   const cases: ReadonlyArray<readonly [string, Thread, CommentState, boolean]> = [
@@ -213,16 +216,16 @@ describe("commentState (section 03, S-37–S-40, R15)", () => {
     ["handed to the agent (S-37)", thread([], [[0, true]]), { _tag: "Sent", place }, false],
     ["handed, then its lines changed: stays Sent, at the lines that replaced them", thread([], [[0, true]], replaced), { _tag: "Sent", place: replaced.near }, false],
     ["handed, then its file went: stays Sent, without a line", thread([], [[0, true]], { place: null, near: null, outdated: true }), { _tag: "Sent", place: null }, false],
-    ["agent replied with a fix commit (S-39)", thread([agent({ _tag: "Fix", commit: fix })], [[0, true]]), { _tag: "Addressed", place, commit: fix }, false],
-    ["addressed by a fix that replaced its lines: sits at the fix (stNQwzWqEa)", thread([agent({ _tag: "Fix", commit: fix })], [[0, true]], replaced), { _tag: "Addressed", place: replaced.near, commit: fix }, false],
+    ["agent replied with a fix commit (S-39)", thread([agent({ _tag: "Fix", since: sent, commit: fix })], [[0, true]]), { _tag: "Addressed", place, commit: fix }, false],
+    ["addressed by a fix that replaced its lines: sits at the fix (stNQwzWqEa)", thread([agent({ _tag: "Fix", since: sent, commit: fix })], [[0, true]], replaced), { _tag: "Addressed", place: replaced.near, commit: fix }, false],
     ["agent asked (S-40)", thread([agent({ _tag: "Question" })], [[0, true]]), { _tag: "Asked", place }, false],
     ["agent replied without a commit: stays Open with its reasoning (S-40)", thread([agent({ _tag: "Note" })], [[0, true]]), { _tag: "Open", place }, false],
-    ["you reply on an Addressed thread: Open, goes with the next send", thread([agent({ _tag: "Fix", commit: fix }), you], [[0, true]]), { _tag: "Open", place }, true],
-    ["reopened after the fix replaced its lines: Open at the fix", thread([agent({ _tag: "Fix", commit: fix }), you], [[0, true]], replaced), { _tag: "Open", place: replaced.near }, true],
+    ["you reply on an Addressed thread: Open, goes with the next send", thread([agent({ _tag: "Fix", since: sent, commit: fix }), you], [[0, true]]), { _tag: "Open", place }, true],
+    ["reopened after the fix replaced its lines: Open at the fix", thread([agent({ _tag: "Fix", since: sent, commit: fix }), you], [[0, true]], replaced), { _tag: "Open", place: replaced.near }, true],
     ["you answered the agent's question: the answer went out at once", thread([agent({ _tag: "Question" }), you], [[0, true], [2, true]]), { _tag: "Sent", place }, false],
     ["you reply on a Sent thread: Open, goes with the next send (R06)", thread([you], [[0, true]]), { _tag: "Open", place }, true],
-    ["reopened then sent again", thread([agent({ _tag: "Fix", commit: fix }), you], [[0, true], [2, true]]), { _tag: "Sent", place }, false],
-    ["the agent cannot resolve (R15): only your resolve does", thread([agent({ _tag: "Fix", commit: fix })], [[0, true]], { resolved: true }), { _tag: "Resolved", place }, false]
+    ["reopened then sent again", thread([agent({ _tag: "Fix", since: sent, commit: fix }), you], [[0, true], [2, true]]), { _tag: "Sent", place }, false],
+    ["the agent cannot resolve (R15): only your resolve does", thread([agent({ _tag: "Fix", since: sent, commit: fix })], [[0, true]], { resolved: true }), { _tag: "Resolved", place }, false]
   ]
 
   for (const [name, facts, expected, unsent] of cases) {
@@ -246,4 +249,39 @@ describe("LineRange", () => {
 it("keeps an added file's lines on the new side", () => {
   const added = Added.make({ path, hunks: [hunk(0, 1, ["+a", "+b"])] })
   assert.deepStrictEqual(linesIn([added], at("new", 1, 2)), ["a", "b"])
+})
+
+describe("fixedSince (§10: a fix covers what changed since the comment went to the agent)", () => {
+  const comment = { id: CommentId.make("c1"), commit: CommitSha.make("written") }
+  const other = CommentId.make("c2")
+  const handing = (to: CommentId, head: string, toAgentAt: number | null): Handed => ({
+    comment: to,
+    after: 0,
+    head: CommitSha.make(head),
+    toAgentAt
+  })
+  const agentReply = (reply: AgentReply, createdAt: number): Reply => ({
+    id: ReplyId.make(`r${createdAt}`),
+    comment: other,
+    author: { _tag: "Agent", name: "Claude Code", reply },
+    body: "…",
+    createdAt
+  })
+  const fixAt = (commit: string, createdAt: number) =>
+    agentReply({ _tag: "Fix", since: CommitSha.make("earlier"), commit: CommitSha.make(commit) }, createdAt)
+  const cases: ReadonlyArray<readonly [string, ReadonlyArray<Handed>, ReadonlyArray<Reply>, string]> = [
+    ["never handed to the agent: since it was written", [], [], "written"],
+    ["only sent without a session: since it was written", [handing(comment.id, "sent", null)], [], "written"],
+    ["handed: since the snapshot it was handed at", [handing(comment.id, "sent", 10)], [], "sent"],
+    ["handed twice: since the last handing", [handing(comment.id, "sent", 10), handing(comment.id, "again", 20)], [], "again"],
+    ["another comment's fix after the handing: since that fix", [handing(comment.id, "sent", 10)], [fixAt("fix-1", 15)], "fix-1"],
+    ["several fixes after the handing: since the last one", [handing(comment.id, "sent", 10)], [fixAt("fix-1", 15), fixAt("fix-2", 16)], "fix-2"],
+    ["a fix before the handing does not count", [handing(comment.id, "sent", 10)], [fixAt("fix-0", 5)], "sent"],
+    ["notes and questions do not count", [handing(comment.id, "sent", 10)], [agentReply({ _tag: "Note" }, 15)], "sent"],
+    ["another comment's handing does not count", [handing(other, "other", 30), handing(comment.id, "sent", 10)], [], "sent"]
+  ]
+
+  for (const [name, handed, replies, expected] of cases) {
+    it(name, () => assert.strictEqual(fixedSince(comment, handed, replies), expected))
+  }
 })
