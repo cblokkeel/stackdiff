@@ -284,14 +284,16 @@ describe("unshipped", () => {
 
 describe("parseTemplate (the branch name template is parsed once)", () => {
   const cases: ReadonlyArray<readonly [string, string, string | null]> = [
-    ["the default", "{branch}-{chunk}", null],
-    ["every field", "{ticket}/{n}-{chunk}-{branch}", null],
-    ["plain text", "release", null],
+    ["the default", "{chunk}", null],
+    ["every field, with the ticket typed in", "LIN-482/{n}-{chunk}", null],
+    ["only the number", "stack/{n}", null],
+    ["plain text names one branch for every PR", "release", "Use {chunk} or {n}, so each PR gets its own branch"],
     ["empty", "", "Write a branch name template"],
     ["only spaces", "  ", "Write a branch name template"],
-    ["an unknown field", "{ticket}-{title}", "{title} is not a field: use {ticket}, {chunk}, {branch} or {n}"],
-    ["an empty field", "{}-{chunk}", "{} is not a field: use {ticket}, {chunk}, {branch} or {n}"],
-    ["an unclosed brace", "{ticket-{chunk}", "Close every { with a }"],
+    ["a field that is gone", "{branch}-{chunk}", "{branch} is not a field: use {chunk} or {n}"],
+    ["an unknown field", "{chunk}-{title}", "{title} is not a field: use {chunk} or {n}"],
+    ["an empty field", "{}-{chunk}", "{} is not a field: use {chunk} or {n}"],
+    ["an unclosed brace", "{n-{chunk}", "Close every { with a }"],
     ["a stray closing brace", "{chunk}}", "Close every { with a }"]
   ]
   for (const [name, text, problem] of cases) {
@@ -340,22 +342,18 @@ describe("branchNames (one branch per chunk, from the template)", () => {
     return Result.isSuccess(names) ? names.success : names.failure
   }
   const cases: ReadonlyArray<readonly [string, ReadonlyArray<string> | string, ReadonlyArray<string> | string]> = [
-    ["the default: branch and chunk id", named("{branch}-{chunk}"), ["LIN-482-frames-write-batch", "LIN-482-frames-commit-draft"]],
-    ["the ticket from the branch name", named("{ticket}-{chunk}"), ["LIN-482-write-batch", "LIN-482-commit-draft"]],
-    ["the first ticket wins", named("{ticket}-{n}", "fix/ABC-12-and-DEF-34"), ["ABC-12-01", "ABC-12-02"]],
+    ["the default: the chunk id", named("{chunk}"), ["write-batch", "commit-draft"]],
+    ["the ticket typed in front", named("LIN-482-{chunk}"), ["LIN-482-write-batch", "LIN-482-commit-draft"]],
     ["chunk numbers, two digits", named("stack/{n}"), ["stack/01", "stack/02"]],
-    ["a per-file chunk id becomes a slug", named("{branch}-{chunk}", "feature", [], [{ id: id("file:src/Frame Writer.ts"), num: 1 }]), [
-      "feature-file-src-frame-writer-ts"
+    ["a per-file chunk id becomes a slug", named("{chunk}", "feature", [], [{ id: id("file:src/Frame Writer.ts"), num: 1 }]), [
+      "file-src-frame-writer-ts"
     ]],
-    ["no ticket in the branch", named("{ticket}-{chunk}", "frames"), "No ticket like LIN-482 in frames for {ticket}"],
-    ["a lowercase ticket is not a ticket", named("{ticket}-{chunk}", "lin-482-frames"), "No ticket like LIN-482 in lin-482-frames for {ticket}"],
-    ["no ticket needed when the template does not use it", named("{chunk}", "frames"), ["write-batch", "commit-draft"]],
-    ["nothing to ship names nothing, even without a ticket", named("{ticket}", "frames", [], []), []],
+    ["nothing to ship names nothing", named("{chunk}", "frames", [], []), []],
     ["an invalid ref", named("{chunk}..{n}"), "write-batch..01 is not a valid branch name"],
-    ["a space", named("{ticket} {chunk}"), "LIN-482 write-batch is not a valid branch name"],
-    ["two rows, one name", named("{ticket}"), "Two PRs would both use LIN-482"],
-    ["the branch you are on", named("{branch}", "LIN-482-frames", [], [chunks[0]!]), "LIN-482-frames is the branch you are on"],
-    ["the base branch", named("main", "LIN-482-frames", [], [chunks[0]!]), "main is the base branch"],
+    ["a space", named("LIN-482 {chunk}"), "LIN-482 write-batch is not a valid branch name"],
+    ["two chunk ids, one slug", named("{chunk}", "frames", [], [{ id: id("a.b"), num: 1 }, { id: id("a-b"), num: 2 }]), "Two PRs would both use a-b"],
+    ["the branch you are on", named("{chunk}", "write-batch", [], [chunks[0]!]), "write-batch is the branch you are on"],
+    ["the base branch", named("{chunk}", "LIN-482-frames", [], [{ id: id("main"), num: 1 }]), "main is the base branch"],
     ["the name is taken by a closed PR: the next free one", named("{chunk}", "frames", ["write-batch"]), [
       "write-batch-2",
       "commit-draft"
@@ -377,7 +375,7 @@ describe("shipPlan (what ships next, and the PR each chunk's PR sits on)", () =>
   const planned = (approvedNums: ReadonlyArray<number>, prs: ReadonlyArray<PrView> = []) => {
     const input = { branch: "feature", baseRef: "origin/main", chunks: chunks(...approvedNums), prs }
     const plan = shipPlan(input)
-    const branches = branchNames(BranchTemplate.make("{branch}-{chunk}"), { ...input, chunks: plan.shipping })
+    const branches = branchNames(BranchTemplate.make("feature-{chunk}"), { ...input, chunks: plan.shipping })
     return {
       shipping: plan.shipping.map((chunk) => chunk.num),
       branches: Result.getOrThrow(branches).map(String),

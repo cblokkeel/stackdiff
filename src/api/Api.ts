@@ -20,7 +20,7 @@ import {
 import { Plan, PlanProblem } from "../domain/plan"
 import { Change, ChangeAt, DiffSettings, Page } from "../domain/review"
 import { SessionEvent, SessionView } from "../domain/session"
-import { PrActionFailed, ShipSettings, ToolChoices } from "../domain/ship"
+import { PrActionFailed, ShipSettings, StackToolSetting, ToolChoices } from "../domain/ship"
 import { ChangeView } from "../domain/view"
 
 export class ChunkNotFound extends Schema.TaggedError<ChunkNotFound>()("ChunkNotFound", {
@@ -212,7 +212,7 @@ class PrGroup extends HttpApiGroup.make("prs")
     HttpApiEndpoint.post("retarget", "/prs/:number/retarget", { ...OnPr, error: [ChangeMoved, PrNotFound, PrActionFailed] }),
     HttpApiEndpoint.post("refresh", "/prs/refresh", {}),
     HttpApiEndpoint.get("shipSettings", "/settings/ship", { success: ShipSettingsView }),
-    HttpApiEndpoint.put("setShipSettings", "/settings/ship", { payload: ShipSettings, success: ShipSettingsView })
+    HttpApiEndpoint.put("setStackTool", "/settings/stack-tool", { payload: Schema.Struct({ tool: StackToolSetting }), success: ShipSettingsView })
   )
 {}
 

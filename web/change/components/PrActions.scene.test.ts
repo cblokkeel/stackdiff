@@ -103,7 +103,7 @@ describe("PrActions (S-20 to S-22)", () => {
         .expect(Locator.className("dlg-meta")).toHaveText("feature → main")
         .expect(rows).toHaveCount(3)
         .expect(Locator.className("op-rows")).toHaveText(
-          /^01Queue frames in a WriteBatchfeature-write-batchPR on main\+3−102.*PR on 01.*03Retry a failed commitfeature-retry-commitPR on 02\+3−1$/
+          /^01Queue frames in a WriteBatchwrite-batchPR on main\+3−102.*PR on 01.*03Retry a failed commitretry-commitPR on 02\+3−1$/
         )
         .expect(Locator.className("op-later")).toHaveText("04–05 not approved yet: ship them later on top")
         .expect(Locator.className("dlg-note")).toHaveText("Comments, chat and approvals stay on this machine.")
@@ -198,9 +198,9 @@ describe("PrActions (S-20 to S-22)", () => {
       const template = HtmlLocator.role("textbox", { name: /Branch name/ })
       s.loaded("change", { ...viewOf(chunks(1, 2, 3)), branch: "LIN-482-frames" }).loaded("saved", viaGraphite)
         .click(openButton(/^Ship 3 chunks$/))
-        .expect(template).toHaveValue("{branch}-{chunk}")
-        .expect(Locator.className("op-rows")).toHaveText(/LIN-482-frames-write-batch.*LIN-482-frames-commit-draft/)
-        .type(template, "{ticket}-{chunk}")
+        .expect(template).toHaveValue("{chunk}")
+        .expect(Locator.className("op-rows")).toHaveText(/write-batch.*commit-draft/)
+        .type(template, "LIN-482-{chunk}")
         .expect(Locator.className("op-rows")).toHaveText(
           /LIN-482-write-batch.*LIN-482-commit-draft.*LIN-482-retry-commit/
         )
@@ -210,7 +210,7 @@ describe("PrActions (S-20 to S-22)", () => {
           change: { branch: "LIN-482-frames", base: "origin/main", head },
           id: shipId,
           chunks: [ChunkId.make("write-batch"), ChunkId.make("commit-draft"), ChunkId.make("retry-commit")],
-          settings: { tool: "git", branchTemplate: BranchTemplate.make("{ticket}-{chunk}") }
+          settings: { tool: "git", branchTemplate: BranchTemplate.make("LIN-482-{chunk}") }
         }))
         .resolve(OpenPullRequest, PrActionsMessage.Opened())
         .resolve(NewShipId, PrActionsMessage.MadeShipId({ id: ShipId.make("ship-2") }))
@@ -224,18 +224,18 @@ describe("PrActions (S-20 to S-22)", () => {
       const openPrs = Locator.inside(dialog, openButton(/^Open 2 PRs/))
       s.loaded("change", viewOf(chunks(1, 2))).loaded("saved", viaGraphite)
         .click(openButton(/^Ship 2 chunks$/))
-        .type(template, "{ticket}-{chunk}")
-        .expect(Locator.className("fld-error")).toHaveText("No ticket like LIN-482 in feature for {ticket}")
-        .expect(openPrs).toHaveAttribute("title", "No ticket like LIN-482 in feature for {ticket}")
+        .type(template, "LIN-482")
+        .expect(Locator.className("fld-error")).toHaveText("Use {chunk} or {n}, so each PR gets its own branch")
+        .expect(openPrs).toHaveAttribute("title", "Use {chunk} or {n}, so each PR gets its own branch")
         .expect(Locator.className("sr-branch")).toHaveCount(0)
-        .type(template, "{branch}")
-        .expect(Locator.className("fld-error")).toHaveText("Two PRs would both use feature")
+        .type(template, "{branch}-{chunk}")
+        .expect(Locator.className("fld-error")).toHaveText("{branch} is not a field: use {chunk} or {n}")
         .type(template, "{chunk}..x")
         .expect(Locator.className("fld-error")).toHaveText("write-batch..x is not a valid branch name")
         .type(template, "{title}")
-        .expect(Locator.className("fld-error")).toHaveText("{title} is not a field: use {ticket}, {chunk}, {branch} or {n}")
+        .expect(Locator.className("fld-error")).toHaveText("{title} is not a field: use {chunk} or {n}")
         .click(openPrs)
-        .expect(openPrs).toHaveAttribute("title", "{title} is not a field: use {ticket}, {chunk}, {branch} or {n}")
+        .expect(openPrs).toHaveAttribute("title", "{title} is not a field: use {chunk} or {n}")
     }))
 
   it.effect("shows what Auto picks, and why a tool can't run: it can't be picked", () =>

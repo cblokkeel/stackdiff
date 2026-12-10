@@ -136,14 +136,25 @@ describe("Store", () => {
       ])
     }).pipe(Effect.provide(Store.layerMemory)))
 
-  it.effect("starts with Auto and {branch}-{chunk}, and replaces the ship settings whole", () =>
+  it.effect("starts with Auto and {chunk}, keeps the template per review and offers the last one to a new review", () =>
     Effect.gen(function*() {
       const store = yield* Store
-      const before = yield* store.shipSettings
-      const chosen = { tool: "graphite", branchTemplate: BranchTemplate.make("{ticket}-{chunk}") } as const
-      yield* store.setShipSettings(chosen)
+      const before = yield* store.shipSettings(feature)
+      const chosen = { tool: "graphite", branchTemplate: BranchTemplate.make("LIN-482-{chunk}") } as const
+      yield* store.setShipSettings(feature, chosen)
+      const later = { tool: "graphite", branchTemplate: BranchTemplate.make("LIN-9-{chunk}") } as const
+      yield* store.setShipSettings(other, later)
+      yield* store.setStackTool("git")
 
-      assert.deepStrictEqual([before, yield* store.shipSettings], [defaultShipSettings, chosen])
+      assert.deepStrictEqual(
+        [before, yield* store.shipSettings(feature), yield* store.shipSettings(other), yield* store.shipSettings({ branch: "new", base: "main" })],
+        [
+          defaultShipSettings,
+          { tool: "git", branchTemplate: chosen.branchTemplate },
+          { tool: "git", branchTemplate: later.branchTemplate },
+          { tool: "git", branchTemplate: later.branchTemplate }
+        ]
+      )
     }).pipe(Effect.provide(Store.layerMemory)))
 
   it.effect("reads a stack tool saved before ship settings existed: detect becomes auto", () =>
@@ -157,9 +168,10 @@ describe("Store", () => {
         db.run("INSERT INTO settings (name, value) VALUES ('stack-tool', ?)", [JSON.stringify(value)])
         db.run("DELETE FROM effect_sql_migrations WHERE migration_id >= 11")
         db.run("ALTER TABLE handed DROP COLUMN head")
+        db.run("DROP TABLE ship_templates")
         db.close()
       }
-      const shipSettings = Effect.flatMap(Store, (store) => store.shipSettings).pipe(
+      const shipSettings = Effect.flatMap(Store, (store) => store.shipSettings(feature)).pipe(
         Effect.provide(Store.layerAt(filename))
       )
 

@@ -8,7 +8,7 @@ import { type ChunkId, CommentId, type CommitSha, type EventId, SessionId } from
 import { PlanFact, PlanJson } from "../../domain/plan"
 import { Approval, type Change, defaultDiffSettings, DiffSettings, Page, type ReviewFacts, type Send } from "../../domain/review"
 import { type SessionEvent, SessionEventJson } from "../../domain/session"
-import { ChunkAt, defaultShipSettings, Pushed, ShipSettings, Shipped } from "../../domain/ship"
+import { BranchTemplate, ChunkAt, defaultShipSettings, Pushed, ShipSettings, Shipped, type StackToolSetting } from "../../domain/ship"
 import { Git } from "../git/Git"
 
 const migrations = SqliteMigrator.layer({
@@ -211,6 +211,25 @@ const migrations = SqliteMigrator.layer({
         UPDATE replies SET author = json_set(author, '$.reply.since', json_extract(author, '$.reply.commit'))
         WHERE json_extract(author, '$.reply._tag') = 'Fix'
       `
+    }),
+    "0013_branch_template_per_review": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`
+        CREATE TABLE ship_templates (
+          branch TEXT NOT NULL,
+          base TEXT NOT NULL,
+          template TEXT NOT NULL,
+          PRIMARY KEY (branch, base)
+        )
+      `
+      yield* sql`
+        UPDATE settings SET value = json_set(value, '$.branchTemplate', '{chunk}')
+        WHERE name = 'ship' AND (
+          json_extract(value, '$.branchTemplate') LIKE '%{branch}%'
+          OR json_extract(value, '$.branchTemplate') LIKE '%{ticket}%'
+          OR (json_extract(value, '$.branchTemplate') NOT LIKE '%{chunk}%' AND json_extract(value, '$.branchTemplate') NOT LIKE '%{n}%')
+        )
+      `
     })
   })
 })
@@ -294,8 +313,10 @@ export class Store extends Context.Service<Store, {
   readonly visit: (change: Change, page: Page) => Effect.Effect<void>
   readonly ship: (change: Change, shipped: Shipped, pushed: Pushed, at: number) => Effect.Effect<void>
   readonly pushed: (pushed: Pushed, at: number) => Effect.Effect<void>
-  readonly shipSettings: Effect.Effect<ShipSettings>
-  readonly setShipSettings: (settings: ShipSettings) => Effect.Effect<void>
+  readonly stackTool: Effect.Effect<StackToolSetting>
+  readonly setStackTool: (tool: StackToolSetting) => Effect.Effect<void>
+  readonly shipSettings: (change: Change) => Effect.Effect<ShipSettings>
+  readonly setShipSettings: (change: Change, settings: ShipSettings) => Effect.Effect<void>
 }>()("stackdiff/services/Store") {
   private static readonly make = Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
@@ -452,6 +473,20 @@ export class Store extends Context.Service<Store, {
       Result: Schema.Struct({ value: ShipSettingsJson }),
       execute: () => sql`SELECT value FROM settings WHERE name = 'ship'`
     })
+
+    const findTemplate = SqlSchema.findOneOption({
+      Request: ChangeRow,
+      Result: Schema.Struct({ template: BranchTemplate }),
+      execute: ({ branch, base }) => sql`SELECT template FROM ship_templates WHERE branch = ${branch} AND base = ${base}`
+    })
+
+    const repoShipSettings = findShipSettings(undefined).pipe(
+      Effect.map(Option.match({ onNone: () => defaultShipSettings, onSome: (row) => row.value })),
+      Effect.orDie
+    )
+
+    const saveShipSettings = (settings: ShipSettings) =>
+      Schema.encodeEffect(ShipSettingsJson)(settings).pipe(Effect.flatMap((value) => saveSetting("ship", value)))
 
     const saveSetting = (name: string, value: string) =>
       sql`
@@ -646,15 +681,21 @@ export class Store extends Context.Service<Store, {
           yield* insertPush(pushed, at)
         }).pipe(sql.withTransaction, Effect.orDie),
       pushed: (pushed, at) => insertPush(pushed, at).pipe(Effect.orDie),
-      shipSettings: findShipSettings(undefined).pipe(
-        Effect.map(Option.match({ onNone: () => defaultShipSettings, onSome: (row) => row.value })),
-        Effect.orDie
-      ),
-      setShipSettings: (settings) =>
-        Schema.encodeEffect(ShipSettingsJson)(settings).pipe(
-          Effect.flatMap((value) => saveSetting("ship", value)),
-          Effect.orDie
-        )
+      stackTool: Effect.map(repoShipSettings, (settings) => settings.tool),
+      setStackTool: (tool) =>
+        repoShipSettings.pipe(Effect.flatMap((settings) => saveShipSettings({ ...settings, tool })), Effect.orDie),
+      shipSettings: (change) =>
+        Effect.all({ repo: repoShipSettings, review: findTemplate(changeRow(change)).pipe(Effect.orDie) }).pipe(
+          Effect.map(({ repo, review }) => Option.match(review, { onNone: () => repo, onSome: ({ template }) => ({ ...repo, branchTemplate: template }) }))
+        ),
+      setShipSettings: (change, settings) =>
+        Effect.gen(function*() {
+          yield* saveShipSettings(settings)
+          yield* sql`
+            INSERT INTO ship_templates ${sql.insert({ ...changeRow(change), template: settings.branchTemplate })}
+            ON CONFLICT (branch, base) DO UPDATE SET template = excluded.template
+          `
+        }).pipe(sql.withTransaction, Effect.orDie)
     })
   })
 

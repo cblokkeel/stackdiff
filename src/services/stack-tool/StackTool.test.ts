@@ -301,7 +301,7 @@ describe("StackTool with Graphite", () => {
     Effect.gen(function*() {
       reset()
       writeFileSync(join(repo, ".git", ".graphite_repo_config"), "{\"trunk\":\"main\"}")
-      yield* (yield* Store).setShipSettings({ ...defaultShipSettings, tool: "git" })
+      yield* (yield* Store).setStackTool("git")
       yield* (yield* StackTool).open({ ...pr, branch: branch("feature-s"), commit: headCommit() })
 
       assert.deepStrictEqual([...new Set(calls().map((call) => call[0]))], ["gh"])

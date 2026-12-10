@@ -215,7 +215,7 @@ const Dialog = (h: Html.H<PrActionsMessage>, view: ChangeView, model: Model, sav
         ToolPicker(h, draft, saved),
         Field(h, {
           label: "Branch name",
-          hint: "{ticket} {chunk} {branch} {n}",
+          hint: "{chunk} {n}",
           value: draft.text,
           error: Result.isFailure(draft.names) ? draft.names.failure : null,
           onInput: (text) => PrActionsMessage.EditedTemplate({ text })

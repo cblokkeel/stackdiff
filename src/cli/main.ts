@@ -285,10 +285,9 @@ const stackTool = Command.make(
   },
   Effect.fnUntraced(function*({ setting }) {
     const { client } = yield* connect(Option.none())
-    const current = yield* client.prs.shipSettings()
     const view = Option.isSome(setting)
-      ? yield* client.prs.setShipSettings({ payload: { ...current.settings, tool: setting.value } })
-      : current
+      ? yield* client.prs.setStackTool({ payload: { tool: setting.value } })
+      : yield* client.prs.shipSettings()
     const { tool, readiness } = toolFor(view.settings.tool, view)
     const blocked = readiness._tag === "Blocked" ? `, ${readiness.reason}` : ""
     yield* Console.log(`${tool} (${view.settings.tool === "auto" ? "auto" : "set"}${blocked})`)

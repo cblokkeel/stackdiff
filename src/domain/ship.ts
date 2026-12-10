@@ -202,18 +202,17 @@ export const numberRanges = (nums: ReadonlyArray<number>) => {
     .join(", ")
 }
 
-const ticketIn = (branch: string) => /[A-Z][A-Z0-9]+-\d+/.exec(branch)?.[0] ?? null
-
 const slug = (chunk: ChunkId) => chunk.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
 
-const field = /\{(ticket|chunk|branch|n)\}/g
+const field = /\{(chunk|n)\}/g
 
 const templateProblem = (text: string) => {
   if (text.trim() === "") return "Write a branch name template"
   const rest = text.replace(field, "")
   const unknown = /\{([^{}]*)\}/.exec(rest)
-  if (unknown !== null) return `{${unknown[1]}} is not a field: use {ticket}, {chunk}, {branch} or {n}`
-  return /[{}]/.test(rest) ? "Close every { with a }" : undefined
+  if (unknown !== null) return `{${unknown[1]}} is not a field: use {chunk} or {n}`
+  if (/[{}]/.test(rest)) return "Close every { with a }"
+  return rest === text ? "Use {chunk} or {n}, so each PR gets its own branch" : undefined
 }
 
 export const BranchTemplate = Schema.String.check(Schema.makeFilter((text: string) => templateProblem(text) ?? true)).pipe(
@@ -252,10 +251,8 @@ export const branchNames = (template: BranchTemplate, input: {
   if (input.chunks.length === 0) return Result.succeed([])
   const trunk = trunkOf(input.baseRef)
   const taken = input.prs.map((pr) => pr.head)
-  const ticket = ticketIn(input.branch)
-  if (ticket === null && template.includes("{ticket}")) return Result.fail(`No ticket like LIN-482 in ${input.branch} for {ticket}`)
   const rendered = input.chunks.map((chunk) => {
-    const values = { ticket: ticket ?? "", chunk: slug(chunk.id), branch: input.branch, n: twoDigits(chunk.num) }
+    const values = { chunk: slug(chunk.id), n: twoDigits(chunk.num) }
     return template.replace(field, (_, name: keyof typeof values) => values[name])
   })
   const invalid = rendered.find((name) => !isBranchName(name))
@@ -389,7 +386,7 @@ export type StackToolSetting = typeof StackToolSetting.Type
 export const ShipSettings = Schema.Struct({ tool: StackToolSetting, branchTemplate: BranchTemplate })
 export type ShipSettings = typeof ShipSettings.Type
 
-export const defaultShipSettings: ShipSettings = { tool: "auto", branchTemplate: BranchTemplate.make("{branch}-{chunk}") }
+export const defaultShipSettings: ShipSettings = { tool: "auto", branchTemplate: BranchTemplate.make("{chunk}") }
 
 export const Readiness = Schema.Union([
   Schema.TaggedStruct("Ready", {}),

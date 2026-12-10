@@ -130,7 +130,7 @@ export class StackTool extends Context.Service<StackTool, {
       })
 
       const tool = Effect.gen(function*() {
-        const { tool } = yield* store.shipSettings
+        const tool = yield* store.stackTool
         return tool === "auto" ? (yield* choices).auto : tool
       })
 

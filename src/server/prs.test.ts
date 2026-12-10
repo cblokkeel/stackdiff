@@ -129,7 +129,9 @@ const approveFirst = Effect.fnUntraced(function*(head: CommitSha, count: number)
   return view.chunks.map((chunk) => chunk.id)
 })
 
-const open = (id: string, chunks: ReadonlyArray<ChunkId>, head = first.head, settings: ShipSettings = defaultShipSettings) =>
+const featureSettings: ShipSettings = { tool: "auto", branchTemplate: BranchTemplate.make("feature-{chunk}") }
+
+const open = (id: string, chunks: ReadonlyArray<ChunkId>, head = first.head, settings = featureSettings) =>
   Effect.flatMap(client, (api) =>
     api.prs.open({
       payload: {
@@ -406,31 +408,30 @@ describe("PR handlers (S-20 to S-23)", () => {
     withRepo((_, github) =>
       Effect.gen(function*() {
         const [a] = yield* approveFirst(first.head, 1)
-        const noTicket = yield* Effect.flip(
-          open("sh-1", [a!], first.head, { tool: "auto", branchTemplate: BranchTemplate.make("{ticket}-{chunk}") })
+        const invalid = yield* Effect.flip(
+          open("sh-1", [a!], first.head, { tool: "auto", branchTemplate: BranchTemplate.make("{chunk}..x") })
         )
         const noGt = yield* Effect.flip(open("sh-2", [a!], first.head, { ...defaultShipSettings, tool: "graphite" }))
 
-        assert.deepStrictEqual([noTicket, noGt, (yield* Ref.get(github.calls)).open], [
-          new ShipBlocked({ reason: "No ticket like LIN-482 in feature for {ticket}" }),
+        assert.deepStrictEqual([invalid, noGt, (yield* Ref.get(github.calls)).open], [
+          new ShipBlocked({ reason: "file-a-ts..x is not a valid branch name" }),
           new ShipBlocked({ reason: "gt not installed" }),
           []
         ])
       })
     ))
 
-  it.effect("replaces the ship settings whole and says what each tool needs", () =>
+  it.effect("sets the stack tool and says what each tool needs", () =>
     withRepo(() =>
       Effect.gen(function*() {
         const api = yield* client
         const before = yield* api.prs.shipSettings()
-        const chosen = { tool: "gh-stack", branchTemplate: BranchTemplate.make("{ticket}-{chunk}") } as const
-        const after = yield* api.prs.setShipSettings({ payload: chosen })
+        const after = yield* api.prs.setStackTool({ payload: { tool: "gh-stack" } })
         const choices = toolChoices({ gt: false, graphiteRepo: false, gh: true, ghStack: false, ghStackRepo: false })
 
         assert.deepStrictEqual([before, after], [
           { settings: defaultShipSettings, ...choices },
-          { settings: chosen, ...choices }
+          { settings: { ...defaultShipSettings, tool: "gh-stack" }, ...choices }
         ])
       })
     ))

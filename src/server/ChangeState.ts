@@ -97,6 +97,7 @@ import {
   shipBlocked,
   type ShipSettings,
   shipPlan,
+  type StackToolSetting,
   type Shipped,
   toolFor,
   trunkOf
@@ -181,7 +182,7 @@ export class ChangeState extends Context.Service<ChangeState, {
   readonly retargetPr: (number: PrNumber, write: WritePush) => Effect.Effect<void, ChangeMoved | PrNotFound | PrActionFailed>
   readonly refreshPrs: Effect.Effect<void>
   readonly shipSettings: Effect.Effect<ShipSettingsView>
-  readonly setShipSettings: (settings: ShipSettings) => Effect.Effect<ShipSettingsView>
+  readonly setStackTool: (tool: StackToolSetting) => Effect.Effect<ShipSettingsView>
 }>()("stackdiff/server/ChangeState") {
   static readonly layer = (options: { readonly baseRef: string }) =>
     Layer.effect(
@@ -622,7 +623,10 @@ export class ChangeState extends Context.Service<ChangeState, {
         })
 
         const shipSettingsView = Effect.map(
-          Effect.all({ settings: store.shipSettings, choices: stackTool.choices }),
+          Effect.all({
+            settings: Effect.flatMap(SubscriptionRef.get(state), (current) => store.shipSettings(changeOf(current.current))),
+            choices: stackTool.choices
+          }),
           ({ settings, choices }) => ({ settings, ...choices })
         )
 
@@ -817,7 +821,7 @@ export class ChangeState extends Context.Service<ChangeState, {
                 shipped.filter((pr) => pr.id === idOf(chunk)).map((pr) => ({ number: pr.number, url: pr.url }))
               )
             const before = yield* atHead(write.change)
-            yield* store.setShipSettings(write.settings)
+            yield* store.setShipSettings(write.change, write.settings)
             const left = write.chunks.filter((chunk) => !before.facts.shipped.some((shipped) => shipped.id === idOf(chunk)))
             if (left.length === 0) return opened(before.facts.shipped)
             const { readiness } = toolFor(write.settings.tool, yield* stackTool.choices)
@@ -893,7 +897,7 @@ export class ChangeState extends Context.Service<ChangeState, {
           }, onePrActionAtATime.withPermit),
           refreshPrs,
           shipSettings: shipSettingsView,
-          setShipSettings: (settings) => store.setShipSettings(settings).pipe(Effect.andThen(shipSettingsView)),
+          setStackTool: (tool) => store.setStackTool(tool).pipe(Effect.andThen(shipSettingsView)),
           status: Effect.map(SubscriptionRef.get(state), ({ view }) => ({
             session: view.session,
             head: view.head,
