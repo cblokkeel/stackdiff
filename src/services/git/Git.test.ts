@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Exit } from "effect"
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll } from "vitest"
@@ -22,6 +22,7 @@ const git = (directory: string, ...args: Array<string>) => {
     cwd: directory
   })
   if (result.exitCode !== 0) throw new Error(result.stderr.toString())
+  return result.stdout.toString().trim()
 }
 
 const repoWithFeatureBranch = (mainBranch = "main") => {
@@ -203,6 +204,93 @@ describe("Git", () => {
 
       assert.deepStrictEqual([mainRoot, linkedRoot], [realpathSync(directory), realpathSync(linked)])
       assert.deepStrictEqual([mainCommonDir, linkedCommonDir], [commonDir, commonDir])
+    })
+  })
+
+  describe("snapshot", () => {
+    const uncommittedWork = () => {
+      const directory = repoWithFeatureBranch()
+      writeFileSync(join(directory, ".gitignore"), "build/\n")
+      git(directory, "add", ".gitignore")
+      git(directory, "commit", "-q", "-m", "ignore build")
+      writeFileSync(join(directory, "commit.ts"), "const a = 1\nconst b = 4\n")
+      git(directory, "add", "commit.ts")
+      writeFileSync(join(directory, "batch.ts"), "export type WriteBatch = { size: number }\n")
+      mkdirSync(join(directory, "src"))
+      writeFileSync(join(directory, "src", "fresh.ts"), "export const fresh = true\n")
+      mkdirSync(join(directory, "build"))
+      writeFileSync(join(directory, "build", "out.js"), "ignored\n")
+      return directory
+    }
+
+    it.effect("holds staged, unstaged and untracked files but not ignored ones, and leaves your index alone", () => {
+      const directory = uncommittedWork()
+      const index = readFileSync(join(directory, ".git", "index"))
+      const status = git(directory, "status", "--porcelain")
+      return Effect.gen(function*() {
+        const git = yield* Git
+        const { commit, untracked } = yield* git.snapshot
+        const diff = yield* git.diff({ from: yield* git.head, to: commit, whitespace: "show" })
+
+        assert.deepStrictEqual(diff.files.map((file) => [file._tag, file.path]), [
+          ["Modified", "batch.ts"],
+          ["Modified", "commit.ts"],
+          ["Added", "src/fresh.ts"]
+        ])
+        assert.deepStrictEqual(untracked, [FilePath.make("src/fresh.ts")])
+        assert.deepStrictEqual(yield* git.parentsOf(commit), [yield* git.head])
+        assert.isTrue(readFileSync(join(directory, ".git", "index")).equals(index))
+      }).pipe(
+        Effect.provide(Git.layerAt(directory)),
+        Effect.ensuring(Effect.sync(() => assert.strictEqual(git(directory, "status", "--porcelain"), status)))
+      )
+    })
+
+    it.effect("is HEAD itself when nothing is uncommitted", () => {
+      const directory = repoWithFeatureBranch()
+      return Effect.gen(function*() {
+        const git = yield* Git
+
+        assert.deepStrictEqual(yield* git.snapshot, { commit: yield* git.head, untracked: [] })
+      }).pipe(Effect.provide(Git.layerAt(directory)))
+    })
+
+    it.effect("writes no new commit while the files stay the same, and a new one when they change", () => {
+      const directory = uncommittedWork()
+      const objects = () => git(directory, "count-objects")
+      return Effect.gen(function*() {
+        const git = yield* Git
+        const first = yield* git.snapshot
+        const written = objects()
+        const again = yield* git.snapshot
+        const unchanged = objects()
+        writeFileSync(join(directory, "src", "fresh.ts"), "export const fresh = false\n")
+        const edited = yield* git.snapshot
+
+        assert.strictEqual(again.commit, first.commit)
+        assert.strictEqual(unchanged, written)
+        assert.notStrictEqual(edited.commit, first.commit)
+      }).pipe(Effect.provide(Git.layerAt(directory)))
+    })
+
+    it.effect("gives the same commit to a server started later", () => {
+      const directory = uncommittedWork()
+      const snapshot = Effect.flatMap(Git, (git) => git.snapshot).pipe(Effect.provide(Git.layerAt(directory)))
+      return Effect.gen(function*() {
+        assert.strictEqual((yield* snapshot).commit, (yield* snapshot).commit)
+      })
+    })
+
+    it.effect("keeps commits reachable from refs/stackdiff/kept", () => {
+      const directory = uncommittedWork()
+      return Effect.gen(function*() {
+        const service = yield* Git
+        const { commit } = yield* service.snapshot
+        yield* service.keep([commit, commit])
+        yield* service.keep([commit])
+
+        assert.strictEqual(git(directory, "for-each-ref", "--format=%(objectname)", "refs/stackdiff"), commit)
+      }).pipe(Effect.provide(Git.layerAt(directory)))
     })
   })
 })

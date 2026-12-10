@@ -1,5 +1,6 @@
 import { BunServices } from "@effect/platform-bun"
-import { Context, Effect, FileSystem, Layer, Ref, Schema, Stream } from "effect"
+import { Context, Effect, FileSystem, Layer, Option, Ref, Schema, Semaphore, Stream } from "effect"
+import { dirname } from "node:path"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { type Diff, pathsOf } from "../../domain/diff"
 import { CommitSha, FilePath } from "../../domain/ids"
@@ -63,12 +64,24 @@ interface DiffRange {
   readonly paths?: ReadonlyArray<FilePath>
 }
 
+export interface WorktreeSnapshot {
+  readonly commit: CommitSha
+  readonly untracked: ReadonlyArray<FilePath>
+}
+
+interface LastSnapshot {
+  readonly head: string
+  readonly indexes: string
+  readonly snapshot: WorktreeSnapshot
+}
+
 export interface TestRepo {
   readonly head: CommitSha
   readonly mergeBase: CommitSha
   readonly branch: string | null
   readonly diff: Diff
   readonly diffsSince?: ReadonlyMap<CommitSha, Diff>
+  readonly untracked?: ReadonlyArray<FilePath>
 }
 
 interface GitOptions {
@@ -78,6 +91,8 @@ interface GitOptions {
 
 export class Git extends Context.Service<Git, {
   readonly head: Effect.Effect<CommitSha, GitError>
+  readonly snapshot: Effect.Effect<WorktreeSnapshot, GitError>
+  readonly keep: (commits: ReadonlyArray<CommitSha>) => Effect.Effect<void, GitError>
   readonly branch: Effect.Effect<string | null, GitError>
   readonly defaultBase: Effect.Effect<string, GitError | NoBaseBranch>
   readonly mergeBase: (ref: string) => Effect.Effect<CommitSha, GitError>
@@ -163,6 +178,11 @@ export class Git extends Context.Service<Git, {
         const line = (args: ReadonlyArray<string>, options: GitOptions = {}) =>
           run(args, options).pipe(Effect.map((out) => out.trim()))
 
+        const datedLike = (commits: ReadonlyArray<string>) =>
+          line(["log", "-1", "--format=%cd", "--date=raw", ...commits]).pipe(
+            Effect.map((date) => ({ GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }))
+          )
+
         const refExists = (ref: string) =>
           run(["rev-parse", "--verify", "--quiet", ref]).pipe(
             Effect.as(true),
@@ -186,6 +206,60 @@ export class Git extends Context.Service<Git, {
         const diffs = remembered<Diff>(200)
         const parents = remembered<ReadonlyArray<CommitSha>>(200)
 
+        const snapshotIndexes = yield* Effect.cached(Effect.gen(function*() {
+          const [yours = "", ours = ""] = (yield* run([
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "index",
+            "--git-path",
+            "stackdiff/snapshot.index"
+          ])).trim().split("\n")
+          yield* fs.makeDirectory(dirname(ours), { recursive: true }).pipe(Effect.orDie)
+          return { yours, ours }
+        }))
+
+        const stampOf = (path: string) =>
+          fs.stat(path).pipe(
+            Effect.map((info) => `${Option.getOrUndefined(info.mtime)?.getTime()}:${Option.getOrUndefined(info.ino)}:${info.size}`),
+            Effect.orElseSucceed(() => "missing")
+          )
+
+        const lastSnapshot = yield* Ref.make<LastSnapshot | null>(null)
+        const oneSnapshotAtATime = yield* Semaphore.make(1)
+        const snapshotAuthor = {
+          GIT_AUTHOR_NAME: "stackdiff",
+          GIT_AUTHOR_EMAIL: "stackdiff@localhost",
+          GIT_COMMITTER_NAME: "stackdiff",
+          GIT_COMMITTER_EMAIL: "stackdiff@localhost"
+        }
+
+        const snapshot = Effect.gen(function*() {
+          const { yours, ours } = yield* snapshotIndexes
+          const [head = "", headTree = ""] = (yield* run(["rev-parse", "HEAD", "HEAD^{tree}"])).trim().split("\n")
+          const last = yield* Ref.get(lastSnapshot)
+          const yoursNow = yield* stampOf(yours)
+          if (!last?.indexes.startsWith(`${yoursNow} `)) {
+            yield* (yoursNow === "missing" ? fs.remove(ours, { force: true }) : fs.copyFile(yours, ours)).pipe(Effect.orDie)
+          }
+          const env = { GIT_INDEX_FILE: ours }
+          yield* run(["add", "--all"], { env })
+          const indexes = `${yoursNow} ${yield* stampOf(ours)}`
+          if (last !== null && last.head === head && last.indexes === indexes) return last.snapshot
+          const tree = (yield* run(["write-tree"], { env })).trim()
+          const untracked = (yield* run(["ls-files", "--others", "--exclude-standard", "--full-name", "-z", ":/"]))
+            .split("\0").filter((path) => path !== "").map((path) => FilePath.make(path))
+          const commit = tree === headTree ? CommitSha.make(head) : yield* sha(
+            ["commit-tree", "--no-gpg-sign", tree, "-p", head, "-m", "stackdiff snapshot"],
+            { env: { ...snapshotAuthor, ...yield* datedLike([head]) } }
+          )
+          const taken = { commit, untracked }
+          yield* Ref.set(lastSnapshot, { head, indexes, snapshot: taken })
+          return taken
+        }).pipe(oneSnapshotAtATime.withPermit)
+
+        const kept = new Set<string>()
+
         const localDefaultBase = Effect.gen(function*() {
           for (const branch of ["main", "master"]) {
             if (yield* refExists(`refs/heads/${branch}`)) return branch
@@ -195,6 +269,15 @@ export class Git extends Context.Service<Git, {
 
         return Git.of({
           head: sha(["rev-parse", "--verify", "HEAD"]),
+          snapshot,
+          keep: Effect.fnUntraced(function*(commits) {
+            const fresh = [...new Set(commits)].filter((commit) => isObjectId(commit) && !kept.has(commit))
+            if (fresh.length === 0) return
+            yield* run(["update-ref", "--stdin"], {
+              input: fresh.map((commit) => `update refs/stackdiff/kept/${commit} ${commit}\n`).join("")
+            })
+            fresh.forEach((commit) => kept.add(commit))
+          }),
           branch: run(["branch", "--show-current"]).pipe(Effect.map((out) => out.trim() || null)),
           defaultBase: run(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).pipe(
             Effect.map((out) => out.trim()),
@@ -236,10 +319,9 @@ export class Git extends Context.Service<Git, {
           writeBlob: (text) => line(["hash-object", "-w", "--stdin"], { input: text }),
           writeTree,
           commitTree: Effect.fnUntraced(function*(commit) {
-            const newestParent = yield* line(["log", "-1", "--format=%cd", "--date=raw", ...commit.parents])
             return yield* sha(["commit-tree", commit.tree, ...commit.parents.flatMap((parent) => ["-p", parent]), "-F", "-"], {
               input: commit.message,
-              env: { GIT_AUTHOR_DATE: newestParent, GIT_COMMITTER_DATE: newestParent }
+              env: yield* datedLike(commit.parents)
             })
           }),
           mergeTree: Effect.fnUntraced(function*(merge) {
@@ -278,6 +360,8 @@ export class Git extends Context.Service<Git, {
   static readonly layerTest = (repo: Ref.Ref<TestRepo>) =>
     Layer.succeed(Git)({
       head: Ref.get(repo).pipe(Effect.map((current) => current.head)),
+      snapshot: Ref.get(repo).pipe(Effect.map((current) => ({ commit: current.head, untracked: current.untracked ?? [] }))),
+      keep: () => Effect.void,
       branch: Ref.get(repo).pipe(Effect.map((current) => current.branch)),
       defaultBase: Effect.succeed("main"),
       mergeBase: () => Ref.get(repo).pipe(Effect.map((current) => current.mergeBase)),
