@@ -25,6 +25,7 @@ const viewWith = (prs: ReadonlyArray<PrView>): ChangeView => ({
   branch: "feature",
   base: { ref: "main", sha: CommitSha.make("base") },
   head,
+  untracked: [],
   chunker: { _tag: "PerFile" },
   overview: null,
   chunks: [],

@@ -41,6 +41,7 @@ const viewWith = (comments: ChangeView["comments"]): ChangeView => ({
   branch: "feature",
   base: { ref: "main", sha: CommitSha.make("base") },
   head: CommitSha.make("a1c9e2f"),
+  untracked: [],
   chunker: { _tag: "PerFile" },
   overview: null,
   chunks: [],

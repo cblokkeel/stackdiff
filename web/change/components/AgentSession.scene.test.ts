@@ -14,6 +14,7 @@ const viewWith = (status: AgentStatus | null): ChangeView => ({
   branch: "feature",
   base: { ref: "main", sha: CommitSha.make("base") },
   head,
+  untracked: [],
   chunker: { _tag: "Plan", agent: "Claude Code" },
   overview: null,
   chunks: [],

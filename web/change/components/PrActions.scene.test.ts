@@ -47,6 +47,7 @@ const viewOf = (list: ReadonlyArray<ChunkSummary>, prs: ReadonlyArray<PrView> = 
   branch: "feature",
   base: { ref: "origin/main", sha: CommitSha.make("base") },
   head,
+  untracked: [],
   chunker: { _tag: "Plan", agent: "Claude Code" },
   overview: null,
   chunks: list,

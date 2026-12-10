@@ -31,6 +31,7 @@ const viewWith = (status: AgentStatus | null, chat: ReadonlyArray<ChatEntry> = [
   branch: "feature",
   base: { ref: "main", sha: CommitSha.make("base") },
   head,
+  untracked: [],
   chunker: { _tag: "Plan", agent: "Claude Code" },
   overview: null,
   chunks: [chunk(1, "batch"), chunk(2, "retry"), chunk(4, "commit-draft")],

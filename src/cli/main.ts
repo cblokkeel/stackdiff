@@ -118,7 +118,7 @@ const clientFor = (server: ServerInfo) =>
 
 const changeOf = Effect.fnUntraced(function*(server: ServerInfo) {
   const git = yield* Git
-  return { branch: yield* git.branch, base: server.base, head: yield* git.head }
+  return { branch: yield* git.branch, base: server.base }
 })
 
 const openSession = Effect.fnUntraced(function*(server: ServerInfo, plan: Plan) {

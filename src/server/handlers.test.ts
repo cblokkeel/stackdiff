@@ -538,12 +538,12 @@ describe("Chunk plans (S-34, S-35, R03)", () => {
       })
     ))
 
-  it.effect("says the change moved when the plan was checked against another head", () =>
+  it.effect("says the change moved when the plan was written on another branch", () =>
     withRepo(() =>
       Effect.gen(function*() {
         const api = yield* client
         const error = yield* Effect.flip(api.change.plan({
-          payload: { change: changeAt(CommitSha.make("elsewhere")), id: PlanId.make("p1"), plan: goodPlan }
+          payload: { change: changeAt(first.head, "elsewhere"), id: PlanId.make("p1"), plan: goodPlan }
         }))
 
         assert.strictEqual(error._tag, "ChangeMoved")

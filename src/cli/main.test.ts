@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -19,7 +19,8 @@ const git = (...args: ReadonlyArray<string>) =>
 const stackdiff = (...args: ReadonlyArray<string>) => run(process.execPath, [cli, ...args])
 
 const writePlan = (name: string, plan: unknown) => {
-  const file = join(repo, name)
+  mkdirSync(join(repo, ".stackdiff"), { recursive: true })
+  const file = join(repo, ".stackdiff", name)
   writeFileSync(file, typeof plan === "string" ? plan : JSON.stringify(plan))
   return file
 }

@@ -25,6 +25,7 @@ const view: ChangeView = {
   branch: "feature",
   base: { ref: "main", sha: CommitSha.make("base") },
   head: a1c9,
+  untracked: [],
   chunker: { _tag: "PerFile" },
   overview: null,
   chunks: [chunk(1), chunk(2)],

@@ -51,6 +51,7 @@ import {
   type CommitSha,
   type ContentHash,
   EventId,
+  type FilePath,
   type MessageId,
   type PrNumber,
   PushId,
@@ -62,11 +63,12 @@ import {
   type Change,
   type ChangeAt,
   changedSinceApproval,
+  commitsIn,
   type DiffSettings,
   type ReviewFacts,
   sameChange
 } from "../domain/review"
-import { atPlanHead, checkPlan, clipToChunk, type Plan, type PlanFact, traceBack } from "../domain/plan"
+import { atPlanHead, checkPlan, clipToChunk, type PlanFact, traceBack } from "../domain/plan"
 import { perFileStack, planStack, type Stack, stackHash } from "../domain/stack"
 import {
   commentCounts,
@@ -107,12 +109,13 @@ interface Position {
   readonly head: CommitSha
   readonly base: CommitSha
   readonly branch: string | null
+  readonly untracked: ReadonlyArray<FilePath>
 }
 
-interface Snapshot {
+interface Seen {
   readonly position: Position
   readonly diff: Diff
-  readonly plan: Plan | null
+  readonly plan: PlanFact | null
   readonly stack: Stack
   readonly content: ContentHash
 }
@@ -120,8 +123,8 @@ interface Snapshot {
 interface State {
   readonly view: ChangeView
   readonly session: SessionFacts | null
-  readonly current: Snapshot
-  readonly previous: Snapshot | null
+  readonly current: Seen
+  readonly previous: Seen | null
 }
 
 interface Listeners {
@@ -131,7 +134,8 @@ interface Listeners {
 
 const nobody: Listeners = { listening: 0, returned: null }
 
-const samePosition = (a: Position, b: Position) => a.head === b.head && a.base === b.base && a.branch === b.branch
+const samePosition = (a: Position, b: Position) =>
+  a.head === b.head && a.base === b.base && a.branch === b.branch && a.untracked.join("\0") === b.untracked.join("\0")
 
 const versionOf = (position: Position, side: Side) => side === "new" ? position.head : position.base
 
@@ -188,10 +192,10 @@ export class ChangeState extends Context.Service<ChangeState, {
         const github = yield* Ref.make<ReadonlyMap<PrNumber, Fetched>>(new Map())
 
         const readPosition = Effect.all({
-          head: git.head,
+          snapshot: git.snapshot,
           base: git.mergeBase(baseRef),
           branch: git.branch
-        })
+        }).pipe(Effect.map(({ snapshot, base, branch }): Position => ({ head: snapshot.commit, base, branch, untracked: snapshot.untracked })))
 
         const changeAtPosition = (position: Position): Change => ({ branch: position.branch, base: baseRef })
 
@@ -209,7 +213,7 @@ export class ChangeState extends Context.Service<ChangeState, {
           if (Option.isNone(fact)) return { plan: null, stack: perFileStack(diff) }
           const { plan } = fact.value
           return yield* traceToPlan(position, fact.value).pipe(
-            Effect.map((trace) => ({ plan, stack: planStack(plan, diff, trace) })),
+            Effect.map((trace) => ({ plan: fact.value, stack: planStack(plan, diff, trace) })),
             Effect.catch((error) =>
               Effect.logWarning("stackdiff could not trace the plan's head, showing one chunk per file", error).pipe(
                 Effect.as({ plan: null, stack: perFileStack(diff) })
@@ -218,16 +222,16 @@ export class ChangeState extends Context.Service<ChangeState, {
           )
         })
 
-        const snapshotAt = Effect.fnUntraced(function*(position: Position) {
+        const see = Effect.fnUntraced(function*(position: Position) {
           const diff = yield* git.diff({ from: position.base, to: position.head, whitespace: "show" })
           const { plan, stack } = yield* chunked(position, diff)
           return { position, diff, plan, stack, content: stackHash(stack.chunks) }
         })
 
-        const changeOf = (snapshot: Snapshot): Change => changeAtPosition(snapshot.position)
+        const changeOf = (seen: Seen): Change => changeAtPosition(seen.position)
 
-        const placeComments = Effect.fnUntraced(function*(snapshot: Snapshot, comments: ReadonlyArray<Comment>) {
-          const { position, stack } = snapshot
+        const placeComments = Effect.fnUntraced(function*(seen: Seen, comments: ReadonlyArray<Comment>) {
+          const { position, stack } = seen
           const targetOf = (comment: Comment) => versionOf(position, comment.range.side)
           const moveKey = (comment: Comment) => `${comment.commit}..${targetOf(comment)}`
           const moving = comments.filter((comment) => comment.commit !== targetOf(comment))
@@ -248,8 +252,8 @@ export class ChangeState extends Context.Service<ChangeState, {
           }))
         })
 
-        const chunksFixedBy = Effect.fnUntraced(function*(snapshot: Snapshot, commit: CommitSha) {
-          const { position, stack } = snapshot
+        const chunksFixedBy = Effect.fnUntraced(function*(seen: Seen, commit: CommitSha) {
+          const { position, stack } = seen
           const [parent] = yield* git.parentsOf(commit)
           if (parent === undefined) return []
           const fix = yield* git.diff({ from: parent, to: commit, whitespace: "show" })
@@ -259,9 +263,9 @@ export class ChangeState extends Context.Service<ChangeState, {
           return chunksChangedBy(fix, sinceFix, stack.chunks)
         }, (effect) => Effect.orElseSucceed(effect, () => []))
 
-        const fixesIn = (snapshot: Snapshot, replies: ReadonlyArray<Reply>) => {
+        const fixesIn = (seen: Seen, replies: ReadonlyArray<Reply>) => {
           const commits = new Set(replies.map(fixCommitOf).filter((commit) => commit !== null))
-          return Effect.forEach(commits, (commit) => Effect.map(chunksFixedBy(snapshot, commit), (chunks) => [commit, chunks] as const))
+          return Effect.forEach(commits, (commit) => Effect.map(chunksFixedBy(seen, commit), (chunks) => [commit, chunks] as const))
             .pipe(Effect.map((fixes) => new Map(fixes)))
         }
 
@@ -283,10 +287,13 @@ export class ChangeState extends Context.Service<ChangeState, {
             Effect.andThen(showPresence(session))
           )
 
-        const deriveView = Effect.fnUntraced(function*(snapshot: Snapshot, last: ChangeView | null) {
-          const { position, stack } = snapshot
-          const change = changeOf(snapshot)
+        const deriveView = Effect.fnUntraced(function*(seen: Seen, last: ChangeView | null) {
+          const { position, stack } = seen
+          const change = changeOf(seen)
           const facts = yield* store.facts(change)
+          yield* git.keep([...commitsIn(facts), ...(seen.plan === null ? [] : [seen.plan.head, seen.plan.base])]).pipe(
+            Effect.catch((error) => Effect.logWarning("stackdiff could not keep the review's commits", error))
+          )
           const interdiffs = new Map(
             yield* Effect.forEach(changedSinceApproval(stack.chunks, facts.approvals), ({ chunk, since }) =>
               git.diff({ from: since, to: position.head, whitespace: "show", paths: pathsOf(chunk.files) }).pipe(
@@ -294,7 +301,7 @@ export class ChangeState extends Context.Service<ChangeState, {
                 Effect.orElseSucceed(() => [chunk.id, null] as const)
               ))
           )
-          const placed = yield* placeComments(snapshot, facts.comments)
+          const placed = yield* placeComments(seen, facts.comments)
           const goneNow = facts.comments
             .filter((comment) => placed.get(comment.id)?.exact === null && !facts.outdated.includes(comment.id))
             .map((comment) => comment.id)
@@ -304,13 +311,14 @@ export class ChangeState extends Context.Service<ChangeState, {
             branch: position.branch,
             base: { ref: baseRef, sha: position.base },
             head: position.head,
+            untracked: position.untracked,
             stack,
-            plan: snapshot.plan,
+            plan: seen.plan?.plan ?? null,
             facts: { ...facts, outdated: [...facts.outdated, ...goneNow] },
             chat: yield* store.chatMessages(change),
             interdiffs,
             places: new Map([...lastPlaces(last), ...placed]),
-            fixes: yield* fixesIn(snapshot, facts.replies),
+            fixes: yield* fixesIn(seen, facts.replies),
             presence: session === null ? { listening: false, returned: null } : yield* presenceOf(session.id),
             github: yield* Ref.get(github),
             settings: yield* store.diffSettings
@@ -318,7 +326,7 @@ export class ChangeState extends Context.Service<ChangeState, {
           return { view, session }
         })
 
-        const first = yield* snapshotAt(yield* readPosition)
+        const first = yield* see(yield* readPosition)
         const state = yield* SubscriptionRef.make<State>({
           ...yield* deriveView(first, null),
           current: first,
@@ -345,7 +353,7 @@ export class ChangeState extends Context.Service<ChangeState, {
 
         const moveTo = Effect.fnUntraced(function*(position: Position) {
           const current = yield* SubscriptionRef.get(state)
-          const next = yield* snapshotAt(position)
+          const next = yield* see(position)
           yield* SubscriptionRef.set(state, { ...yield* deriveView(next, current.view), current: next, previous: current.current })
         })
 
@@ -362,12 +370,12 @@ export class ChangeState extends Context.Service<ChangeState, {
 
         yield* sync.pipe(Effect.repeat(Schedule.spaced("1 second")), Effect.forkScoped)
 
-        const snapshots = (current: State) => [current.current, current.previous].filter((snapshot) => snapshot !== null)
+        const shown = (current: State) => [current.current, current.previous].filter((seen) => seen !== null)
 
         const findChunk = (current: State, hash: ContentHash, head: CommitSha) =>
-          snapshots(current)
-            .filter((snapshot) => snapshot.position.head === head)
-            .flatMap((snapshot) => snapshot.stack.chunks.filter((chunk) => chunk.hash === hash).map((chunk) => ({ snapshot, chunk })))[0]
+          shown(current)
+            .filter((seen) => seen.position.head === head)
+            .flatMap((seen) => seen.stack.chunks.filter((chunk) => chunk.hash === hash).map((chunk) => ({ seen, chunk })))[0]
 
         const against = Effect.fnUntraced(function*(change: Change) {
           const current = yield* SubscriptionRef.get(state)
@@ -378,7 +386,7 @@ export class ChangeState extends Context.Service<ChangeState, {
 
         const seenAt = Effect.fnUntraced(function*(change: ChangeAt) {
           const current = yield* against(change)
-          const seen = snapshots(current).find((snapshot) => snapshot.position.head === change.head)
+          const seen = shown(current).find((candidate) => candidate.position.head === change.head)
           if (seen === undefined) return yield* new ChangeMoved({ current: changeOf(current.current) })
           return { current, seen }
         })
@@ -409,9 +417,9 @@ export class ChangeState extends Context.Service<ChangeState, {
         const toAgent = (event: SessionEvent, handed: ReadonlyArray<Handing>) =>
           Effect.map(now, (createdAt) => ({ event, handed, createdAt }))
 
-        const codeOf = (snapshot: Snapshot, comment: CommentView) => {
+        const codeOf = (seen: Seen, comment: CommentView) => {
           const place = placeOf(comment.state)
-          const chunk = snapshot.stack.chunks.find((candidate) => candidate.id === place?.chunk)
+          const chunk = seen.stack.chunks.find((candidate) => candidate.id === place?.chunk)
           return place === null || chunk === undefined ? null : linesIn(chunk.files, place)
         }
 
@@ -622,15 +630,15 @@ export class ChangeState extends Context.Service<ChangeState, {
           chunkFiles: Effect.fn("ChangeState.chunkFiles")(function*(hash, query) {
             const found = findChunk(yield* SubscriptionRef.get(state), hash, query.head)
             if (found === undefined) return yield* new ChunkNotFound({ hash, head: query.head })
-            const { snapshot, chunk } = found
+            const { seen, chunk } = found
             if (query.whitespace === "show" && query.since === undefined) return chunk.files
             const diff = yield* git.diff({
-              from: query.since ?? snapshot.position.base,
-              to: snapshot.position.head,
+              from: query.since ?? seen.position.base,
+              to: seen.position.head,
               whitespace: query.whitespace,
               paths: pathsOf(chunk.files)
             }).pipe(Effect.orDie)
-            return clipToChunk(snapshot.stack, chunk, diff.files)
+            return clipToChunk(seen.stack, chunk, diff.files)
           }),
           approve: Effect.fn("ChangeState.approve")(function*({ change, chunk, hash }) {
             const current = yield* against(change)
@@ -700,7 +708,6 @@ export class ChangeState extends Context.Service<ChangeState, {
             yield* followGit.pipe(Effect.orDie)
             const { current } = yield* against(write.change)
             const { head, base } = current.position
-            if (write.change.head !== head) return yield* new ChangeMoved({ current: changeOf(current) })
             const problems = checkPlan(write.plan, current.diff)
             if (problems.length > 0) return yield* new PlanRefused({ problems })
             yield* store.savePlan(write.change, { id: write.id, head, base, plan: write.plan })

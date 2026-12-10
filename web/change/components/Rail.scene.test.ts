@@ -28,6 +28,7 @@ const view: ChangeView = {
   branch: "feature",
   base: { ref: "main", sha: CommitSha.make("base") },
   head: CommitSha.make("head"),
+  untracked: [],
   chunker: { _tag: "PerFile" },
   overview: null,
   chunks: [first, second, third],
@@ -54,6 +55,7 @@ const onOverview = { at: { _tag: "Overview" } } as const
 
 const planned: ChangeView = {
   ...view,
+  untracked: [],
   chunker: { _tag: "Plan", agent: "Claude Code" },
   overview: { headline: "How it fits", paragraph: "", wiring: { nodes: [], edges: [] }, handoffs: [] },
   chunks: [{ ...first, review: { _tag: "Approved" } }, second, third]

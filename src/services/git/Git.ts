@@ -225,6 +225,7 @@ export class Git extends Context.Service<Git, {
             Effect.orElseSucceed(() => "missing")
           )
 
+        const wholeTreeButPlans = [":/", ":(top,exclude).stackdiff"]
         const lastSnapshot = yield* Ref.make<LastSnapshot | null>(null)
         const oneSnapshotAtATime = yield* Semaphore.make(1)
         const snapshotAuthor = {
@@ -243,11 +244,11 @@ export class Git extends Context.Service<Git, {
             yield* (yoursNow === "missing" ? fs.remove(ours, { force: true }) : fs.copyFile(yours, ours)).pipe(Effect.orDie)
           }
           const env = { GIT_INDEX_FILE: ours }
-          yield* run(["add", "--all"], { env })
+          yield* run(["add", "--all", "--", ...wholeTreeButPlans], { env })
           const indexes = `${yoursNow} ${yield* stampOf(ours)}`
           if (last !== null && last.head === head && last.indexes === indexes) return last.snapshot
           const tree = (yield* run(["write-tree"], { env })).trim()
-          const untracked = (yield* run(["ls-files", "--others", "--exclude-standard", "--full-name", "-z", ":/"]))
+          const untracked = (yield* run(["ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ...wholeTreeButPlans]))
             .split("\0").filter((path) => path !== "").map((path) => FilePath.make(path))
           const commit = tree === headTree ? CommitSha.make(head) : yield* sha(
             ["commit-tree", "--no-gpg-sign", tree, "-p", head, "-m", "stackdiff snapshot"],

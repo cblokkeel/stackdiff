@@ -88,10 +88,10 @@ export type WriteVisit = typeof WriteVisit.Type
 export const WriteUnapproval = Schema.Struct({ change: ChangeAt, chunk: ChunkId })
 export type WriteUnapproval = typeof WriteUnapproval.Type
 
-export const WritePlan = Schema.Struct({ change: ChangeAt, id: PlanId, plan: Plan })
+export const WritePlan = Schema.Struct({ change: Change, id: PlanId, plan: Plan })
 export type WritePlan = typeof WritePlan.Type
 
-export const OpenSession = Schema.Struct({ change: ChangeAt, agent: Text })
+export const OpenSession = Schema.Struct({ change: Change, agent: Text })
 export type OpenSession = typeof OpenSession.Type
 
 const OpenedSession = Schema.Struct({ session: SessionId, chunks: Schema.Int })
@@ -111,7 +111,7 @@ export type WriteChatAnswer = typeof WriteChatAnswer.Type
 export const WriteToAgent = Schema.Struct({ change: ChangeAt, id: EventId })
 export type WriteToAgent = typeof WriteToAgent.Type
 
-export const CloseSession = Schema.Struct({ change: ChangeAt, id: EventId, by: Schema.Literals(["agent", "reviewer"]) })
+export const CloseSession = Schema.Struct({ change: Change, id: EventId, by: Schema.Literals(["agent", "reviewer"]) })
 export type CloseSession = typeof CloseSession.Type
 
 export const WriteShip = Schema.Struct({

@@ -67,6 +67,22 @@ describe("ChangeState", () => {
       ])
     }))
 
+  it.effect("publishes a new view when a file stops being untracked, though the snapshot stays the same", () =>
+    Effect.gen(function*() {
+      const repo = yield* Ref.make<TestRepo>({ ...before, untracked: [FilePath.make("b.ts")] })
+
+      const views = yield* Effect.gen(function*() {
+        const state = yield* ChangeState
+        return yield* state.views.pipe(
+          Stream.tap((view) => view.untracked.length > 0 ? commit(repo, before) : Effect.void),
+          Stream.take(2),
+          Stream.runCollect
+        )
+      }).pipe(Effect.provide(live(repo)))
+
+      assert.deepStrictEqual(views.map((view) => [view.head, view.untracked]), [[before.head, [FilePath.make("b.ts")]], [before.head, []]])
+    }))
+
   it.effect("flips an approved chunk to changed with its interdiff, and keeps the others approved (S-26)", () =>
     Effect.gen(function*() {
       const repo = yield* Ref.make(before)

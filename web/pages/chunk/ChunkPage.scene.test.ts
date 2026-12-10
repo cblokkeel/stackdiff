@@ -28,6 +28,7 @@ const viewOf = (...chunks: ReadonlyArray<ChunkSummary>): ChangeView => ({
   branch: "feature",
   base: { ref: "main", sha: CommitSha.make("base") },
   head: CommitSha.make("head"),
+  untracked: [],
   chunker: { _tag: "PerFile" },
   overview: null,
   chunks,

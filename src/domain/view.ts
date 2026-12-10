@@ -61,6 +61,7 @@ export const ChangeView = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   base: Schema.Struct({ ref: Schema.String, sha: CommitSha }),
   head: CommitSha,
+  untracked: Schema.Array(FilePath),
   chunker: Chunker,
   overview: Schema.NullOr(Overview),
   chunks: Schema.Array(ChunkSummary),
@@ -106,6 +107,7 @@ export const changeView = (input: {
   readonly branch: string | null
   readonly base: { readonly ref: string; readonly sha: CommitSha }
   readonly head: CommitSha
+  readonly untracked: ReadonlyArray<FilePath>
   readonly stack: Stack
   readonly plan: Plan | null
   readonly facts: ReviewFacts
@@ -164,6 +166,7 @@ export const changeView = (input: {
     branch: input.branch,
     base: input.base,
     head: input.head,
+    untracked: input.untracked,
     chunker: input.plan === null ? { _tag: "PerFile" } : { _tag: "Plan", agent: input.plan.agent ?? "agent" },
     overview: input.plan?.overview ?? null,
     chunks,

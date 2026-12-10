@@ -220,10 +220,12 @@ describe("Git", () => {
       writeFileSync(join(directory, "src", "fresh.ts"), "export const fresh = true\n")
       mkdirSync(join(directory, "build"))
       writeFileSync(join(directory, "build", "out.js"), "ignored\n")
+      mkdirSync(join(directory, ".stackdiff"))
+      writeFileSync(join(directory, ".stackdiff", "plan.json"), "{}\n")
       return directory
     }
 
-    it.effect("holds staged, unstaged and untracked files but not ignored ones, and leaves your index alone", () => {
+    it.effect("holds staged, unstaged and untracked files but not ignored ones or plans, and leaves your index alone", () => {
       const directory = uncommittedWork()
       const index = readFileSync(join(directory, ".git", "index"))
       const status = git(directory, "status", "--porcelain")

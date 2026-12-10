@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Comment, Handed, Reply } from "./comments"
+import { Comment, fixCommitOf, Handed, Reply } from "./comments"
 import { ChunkId, CommentId, CommitSha, ContentHash, SendId } from "./ids"
 import { SessionFacts } from "./session"
 import { Pushed, Shipped } from "./ship"
@@ -108,3 +108,11 @@ export const ReviewFacts = Schema.Struct({
   lastVisit: Schema.NullOr(Page)
 })
 export type ReviewFacts = typeof ReviewFacts.Type
+
+export const commitsIn = (facts: ReviewFacts): ReadonlyArray<CommitSha> => [
+  ...facts.approvals.map((approval) => approval.head),
+  ...facts.comments.map((comment) => comment.commit),
+  ...facts.replies.map(fixCommitOf).filter((commit) => commit !== null),
+  ...facts.pushes.flatMap((push) => [push.commit, push.on, push.built]),
+  ...(facts.session?.log ?? []).flatMap(({ event }) => event.type === "approved" ? [event.head] : [])
+]

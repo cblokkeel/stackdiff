@@ -46,6 +46,7 @@ const input = {
   branch: "feature",
   base: { ref: "main", sha: CommitSha.make("aaa") },
   head: CommitSha.make("bbb"),
+  untracked: [],
   stack: perFileStack({ files: [commit, batch] }),
   plan: null,
   facts: noFacts,
