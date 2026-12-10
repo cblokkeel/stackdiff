@@ -353,6 +353,7 @@ describe("branchNames (one branch per chunk, from the template)", () => {
     ["a space", named("LIN-482 {chunk}"), "LIN-482 write-batch is not a valid branch name"],
     ["two chunk ids, one slug", named("{chunk}", "frames", [], [{ id: id("a.b"), num: 1 }, { id: id("a-b"), num: 2 }]), "Two PRs would both use a-b"],
     ["the branch you are on", named("{chunk}", "write-batch", [], [chunks[0]!]), "write-batch is the branch you are on"],
+    ["on the branch of a closed PR: the next free name", named("{chunk}", "write-batch", ["write-batch"], [chunks[0]!]), ["write-batch-2"]],
     ["the base branch", named("{chunk}", "LIN-482-frames", [], [{ id: id("main"), num: 1 }]), "main is the base branch"],
     ["the name is taken by a closed PR: the next free one", named("{chunk}", "frames", ["write-batch"]), [
       "write-batch-2",

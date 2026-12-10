@@ -53,6 +53,11 @@
 .op-foot:empty {
   display: none;
 }
+.op-move {
+  margin: 0;
+  font: var(--text-xs) / 16px var(--font-sans);
+  color: var(--color-ink-muted);
+}
 .op-later {
   display: flex;
   align-items: center;

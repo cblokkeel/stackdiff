@@ -118,13 +118,13 @@ const latestView = Effect.gen(function*() {
   return yield* (yield* api.change.view()).pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
 })
 
-const change = (head: CommitSha) => ({ branch: "feature", base: "origin/main", head })
+const change = (head: CommitSha) => Effect.map(latestView, (view) => ({ branch: view.branch, base: "origin/main", head }))
 
 const approveFirst = Effect.fnUntraced(function*(head: CommitSha, count: number) {
   const api = yield* client
   const view = yield* latestView
   for (const chunk of view.chunks.slice(0, count)) {
-    yield* api.change.approve({ payload: { change: change(head), chunk: chunk.id, hash: chunk.hash } })
+    yield* api.change.approve({ payload: { change: yield* change(head), chunk: chunk.id, hash: chunk.hash } })
   }
   return view.chunks.map((chunk) => chunk.id)
 })
@@ -132,15 +132,17 @@ const approveFirst = Effect.fnUntraced(function*(head: CommitSha, count: number)
 const featureSettings: ShipSettings = { tool: "auto", branchTemplate: BranchTemplate.make("feature-{chunk}") }
 
 const open = (id: string, chunks: ReadonlyArray<ChunkId>, head = first.head, settings = featureSettings) =>
-  Effect.flatMap(client, (api) =>
-    api.prs.open({
+  Effect.gen(function*() {
+    const api = yield* client
+    return yield* api.prs.open({
       payload: {
-        change: change(head),
+        change: yield* change(head),
         id: ShipId.make(id),
         chunks: chunks as [ChunkId, ...Array<ChunkId>],
         settings
       }
-    }))
+    })
+  })
 
 describe("PR handlers (S-20 to S-23)", () => {
   it.effect("opens one stacked PR per approved chunk, each titled and described from its chunk", () =>
@@ -263,7 +265,7 @@ describe("PR handlers (S-20 to S-23)", () => {
         yield* Ref.set(repo, second)
         yield* TestClock.adjust("1 second")
         const behind = (yield* latestView).prs[0]?.next
-        const write = { change: change(second.head), id: PushId.make("push-1") }
+        const write = { change: yield* change(second.head), id: PushId.make("push-1") }
         yield* api.prs.push({ params: { number: PrNumber.make(1290) }, payload: write })
         yield* api.prs.push({ params: { number: PrNumber.make(1290) }, payload: write })
 
@@ -287,7 +289,7 @@ describe("PR handlers (S-20 to S-23)", () => {
         const next = (yield* latestView).prs.map((pr) => pr.next)
         yield* api.prs.retarget({
           params: { number: PrNumber.make(1291) },
-          payload: { change: change(first.head), id: PushId.make("restack-1") }
+          payload: { change: yield* change(first.head), id: PushId.make("restack-1") }
         })
 
         assert.deepStrictEqual([next, (yield* Ref.get(github.calls)).retarget, (yield* latestView).prs[1]?.next], [
@@ -350,7 +352,7 @@ describe("PR handlers (S-20 to S-23)", () => {
         )
         yield* api.prs.refresh()
         const [a] = (yield* latestView).chunks
-        const unapprove = yield* Effect.flip(api.change.unapprove({ payload: { change: change(first.head), chunk: a!.id } }))
+        const unapprove = yield* Effect.flip(api.change.unapprove({ payload: { change: yield* change(first.head), chunk: a!.id } }))
 
         assert.deepStrictEqual([(yield* latestView).verdict, unapprove._tag], [
           { _tag: "Locked", reason: "3 PRs merged" },

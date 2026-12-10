@@ -28,7 +28,7 @@ export class MergeConflict extends Schema.TaggedError<MergeConflict>()("MergeCon
 export type GitError = NotAGitRepository | GitCommandFailed
 
 const TreeSha = Schema.String.pipe(Schema.brand("TreeSha"))
-type TreeSha = typeof TreeSha.Type
+export type TreeSha = typeof TreeSha.Type
 
 interface TreeEntry {
   readonly mode: string
@@ -46,7 +46,7 @@ interface NewCommit {
   readonly message: string
 }
 
-interface BranchMove {
+export interface BranchMove {
   readonly branch: string
   readonly commit: CommitSha
   readonly lease: CommitSha | null
@@ -106,6 +106,8 @@ export class Git extends Context.Service<Git, {
   readonly fetch: (branch: string) => Effect.Effect<CommitSha, GitError>
   readonly push: (move: BranchMove) => Effect.Effect<void, GitError>
   readonly setBranch: (move: BranchMove) => Effect.Effect<void, GitError>
+  readonly treeOf: (commit: CommitSha) => Effect.Effect<TreeSha, GitError>
+  readonly moveHead: (branch: string) => Effect.Effect<void, GitError>
 }>()("stackdiff/services/Git") {
   static readonly layerAt = (directory: string) =>
     Layer.effect(
@@ -338,7 +340,13 @@ export class Git extends Context.Service<Git, {
               Effect.catchTag("GitCommandFailed", () => Effect.succeed(""))
             )
             if (tip !== move.commit) yield* run(["update-ref", ref, move.commit, move.lease ?? ""])
-          })
+          }),
+          treeOf: (commit) => line(["rev-parse", "--verify", `${commit}^{tree}`]).pipe(Effect.map((tree) => TreeSha.make(tree))),
+          moveHead: (branch) =>
+            run(["read-tree", "-m", `refs/heads/${branch}`]).pipe(
+              Effect.andThen(run(["symbolic-ref", "HEAD", `refs/heads/${branch}`])),
+              Effect.asVoid
+            )
         })
       })
     ).pipe(Layer.provide(BunServices.layer))
@@ -377,6 +385,8 @@ export class Git extends Context.Service<Git, {
       parentsOf: () => Effect.succeed([]),
       fetch: (branch) => Effect.succeed(CommitSha.make(`tip-of-${branch}`)),
       push: () => Effect.void,
-      setBranch: () => Effect.void
+      setBranch: () => Effect.void,
+      treeOf: () => Effect.succeed(TreeSha.make("tree")),
+      moveHead: (branch) => Ref.update(repo, (current) => ({ ...current, branch }))
     })
 }

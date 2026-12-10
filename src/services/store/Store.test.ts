@@ -169,6 +169,7 @@ describe("Store", () => {
         db.run("DELETE FROM effect_sql_migrations WHERE migration_id >= 11")
         db.run("ALTER TABLE handed DROP COLUMN head")
         db.run("DROP TABLE ship_templates")
+        db.run("DROP TABLE review_moves")
         db.close()
       }
       const shipSettings = Effect.flatMap(Store, (store) => store.shipSettings(feature)).pipe(
@@ -183,6 +184,23 @@ describe("Store", () => {
 
       assert.deepStrictEqual([fromDetect, fromGhStack], [defaultShipSettings, { ...defaultShipSettings, tool: "gh-stack" }])
     }).pipe(Effect.scoped))
+
+  it.effect("follows a review to the branch HEAD moved to: reads and writes land on the first change", () =>
+    Effect.gen(function*() {
+      const store = yield* Store
+      const top = { branch: "LIN-482-commit-draft", base: "main" }
+      const higher = { branch: "LIN-482-retry", base: "main" }
+      const mark = approvalAt(batch, "a1")
+      yield* store.approve(feature, mark, null)
+      yield* store.follow(feature, top)
+      yield* store.comment(top, nit)
+      yield* store.follow(top, higher)
+      const [onFeature, onTop, onHigher] = [yield* store.facts(feature), yield* store.facts(top), yield* store.facts(higher)]
+
+      assert.deepStrictEqual([onTop, onHigher], [onFeature, onFeature])
+      assert.deepStrictEqual([onFeature.approvals, onFeature.comments.map((comment) => comment.id)], [[mark], [nit.id]])
+      assert.deepStrictEqual((yield* store.facts(other)).approvals, [])
+    }).pipe(Effect.provide(Store.layerMemory)))
 
   it.effect("keeps the last page visited per change, replaced whole", () =>
     Effect.gen(function*() {

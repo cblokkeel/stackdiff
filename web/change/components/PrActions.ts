@@ -238,6 +238,9 @@ const Dialog = (h: Html.H<PrActionsMessage>, view: ChangeView, model: Model, sav
         })
       ),
       h.div.class("op-foot").children(
+        names.length > 0 && h.p.class("op-move").children(
+          `Then you are on ${names.at(-1)}: your files stay as they are, staged changes get unstaged.`
+        ),
         later.length > 0 && h.p.class("op-later").children(
           h.span.class("op-later-icon").attr("aria-hidden", "true"),
           `${numberRanges(later.map((chunk) => chunk.num))} not approved yet: ship them later on top`

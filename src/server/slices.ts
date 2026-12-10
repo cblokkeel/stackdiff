@@ -14,6 +14,9 @@ interface Slice {
   readonly chunks: ReadonlyArray<ChunkId>
   readonly base: CommitSha
   readonly head: CommitSha
+}
+
+interface SliceCommit extends Slice {
   readonly parents: ReadonlyArray<CommitSha>
   readonly message: string
 }
@@ -40,11 +43,15 @@ const changesFor = Effect.fnUntraced(function*(file: SliceFile, slice: Slice) {
   }
 })
 
-export const buildSlice = Effect.fnUntraced(function*(slice: Slice) {
+export const sliceTree = Effect.fnUntraced(function*(slice: Slice) {
   const git = yield* Git
   const changes = yield* Effect.forEach(sliceFiles(slice.stack.chunks, slice.chunks), (file) => changesFor(file, slice))
-  const tree = yield* git.writeTree(slice.base, changes.flat())
-  return yield* git.commitTree({ tree, parents: slice.parents, message: slice.message })
+  return yield* git.writeTree(slice.base, changes.flat())
+})
+
+export const buildSlice = Effect.fnUntraced(function*(slice: SliceCommit) {
+  const git = yield* Git
+  return yield* git.commitTree({ tree: yield* sliceTree(slice), parents: slice.parents, message: slice.message })
 })
 
 interface Landed {

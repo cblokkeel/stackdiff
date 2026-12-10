@@ -259,12 +259,13 @@ export const branchNames = (template: BranchTemplate, input: {
   if (invalid !== undefined) return Result.fail(`${invalid} is not a valid branch name`)
   const twice = rendered.find((name, index) => rendered.indexOf(name) !== index)
   if (twice !== undefined) return Result.fail(`Two PRs would both use ${twice}`)
-  if (rendered.includes(input.branch)) return Result.fail(`${input.branch} is the branch you are on`)
-  if (rendered.includes(trunk)) return Result.fail(`${trunk} is the base branch`)
-  return Result.succeed(rendered.reduce<ReadonlyArray<BranchName>>(
-    (named, name) => [...named, BranchName.make(freeName(name, [...taken, ...named]))],
+  const named = rendered.reduce<ReadonlyArray<BranchName>>(
+    (free, name) => [...free, BranchName.make(freeName(name, [...taken, ...free]))],
     []
-  ))
+  )
+  if (named.includes(BranchName.make(input.branch))) return Result.fail(`${input.branch} is the branch you are on`)
+  if (named.includes(BranchName.make(trunk))) return Result.fail(`${trunk} is the base branch`)
+  return Result.succeed(named)
 }
 
 export interface Onto {

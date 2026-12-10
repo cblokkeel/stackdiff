@@ -230,6 +230,18 @@ const migrations = SqliteMigrator.layer({
           OR (json_extract(value, '$.branchTemplate') NOT LIKE '%{chunk}%' AND json_extract(value, '$.branchTemplate') NOT LIKE '%{n}%')
         )
       `
+    }),
+    "0014_review_moves": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`
+        CREATE TABLE review_moves (
+          branch TEXT NOT NULL,
+          base TEXT NOT NULL,
+          review_branch TEXT NOT NULL,
+          review_base TEXT NOT NULL,
+          PRIMARY KEY (branch, base)
+        )
+      `
     })
   })
 })
@@ -317,6 +329,7 @@ export class Store extends Context.Service<Store, {
   readonly setStackTool: (tool: StackToolSetting) => Effect.Effect<void>
   readonly shipSettings: (change: Change) => Effect.Effect<ShipSettings>
   readonly setShipSettings: (change: Change, settings: ShipSettings) => Effect.Effect<void>
+  readonly follow: (from: Change, to: Change) => Effect.Effect<void>
 }>()("stackdiff/services/Store") {
   private static readonly make = Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
@@ -474,6 +487,19 @@ export class Store extends Context.Service<Store, {
       execute: () => sql`SELECT value FROM settings WHERE name = 'ship'`
     })
 
+    const findMove = SqlSchema.findOneOption({
+      Request: ChangeRow,
+      Result: Schema.Struct({ branch: Schema.String, base: Schema.String }),
+      execute: ({ branch, base }) =>
+        sql`SELECT review_branch AS branch, review_base AS base FROM review_moves WHERE branch = ${branch} AND base = ${base}`
+    })
+
+    const keyOf = (change: Change) =>
+      findMove(changeRow(change)).pipe(
+        Effect.map(Option.getOrElse(() => changeRow(change))),
+        Effect.orDie
+      )
+
     const findTemplate = SqlSchema.findOneOption({
       Request: ChangeRow,
       Result: Schema.Struct({ template: BranchTemplate }),
@@ -517,42 +543,41 @@ export class Store extends Context.Service<Store, {
     })
 
     return Store.of({
-      facts: (change) => {
-        const row = changeRow(change)
-        return Effect.all({
-          approvals: findApprovals(row),
-          comments: findComments(row),
-          replies: findReplies(row),
-          resolved: ids("resolutions", row),
-          outdated: ids("outdated", row),
-          handed: findHanded(row),
-          session: sessionOf(row),
-          shipped: findShipped(row),
-          pushes: findPushes(row),
-          lastVisit: findVisit(row).pipe(Effect.map(Option.match({ onNone: () => null, onSome: (visit) => visit.page })))
-        }).pipe(Effect.orDie)
-      },
+      facts: (change) =>
+        Effect.flatMap(keyOf(change), (row) =>
+          Effect.all({
+            approvals: findApprovals(row),
+            comments: findComments(row),
+            replies: findReplies(row),
+            resolved: ids("resolutions", row),
+            outdated: ids("outdated", row),
+            handed: findHanded(row),
+            session: sessionOf(row),
+            shipped: findShipped(row),
+            pushes: findPushes(row),
+            lastVisit: findVisit(row).pipe(Effect.map(Option.match({ onNone: () => null, onSome: (visit) => visit.page })))
+          }).pipe(Effect.orDie)),
       approve: (change, approval, telling) =>
         Effect.gen(function*() {
           yield* sql`
-            INSERT INTO marks ${sql.insert({ ...changeRow(change), ...approval })}
+            INSERT INTO marks ${sql.insert({ ...yield* keyOf(change), ...approval })}
             ON CONFLICT (branch, base, chunk) DO UPDATE SET hash = excluded.hash, head = excluded.head
           `
           if (telling !== null) yield* insertTelling(telling)
         }).pipe(sql.withTransaction, Effect.orDie),
-      unapprove: (change, chunk) => {
-        const { branch, base } = changeRow(change)
-        return sql`DELETE FROM marks WHERE branch = ${branch} AND base = ${base} AND chunk = ${chunk}`.pipe(
-          Effect.asVoid,
-          Effect.orDie
-        )
-      },
+      unapprove: (change, chunk) =>
+        Effect.flatMap(keyOf(change), ({ branch, base }) =>
+          sql`DELETE FROM marks WHERE branch = ${branch} AND base = ${base} AND chunk = ${chunk}`.pipe(
+            Effect.asVoid,
+            Effect.orDie
+          )),
       comment: (change, comment) =>
-        sql`
+        Effect.flatMap(keyOf(change), (row) =>
+          sql`
           INSERT INTO comments ${
           sql.insert({
             id: comment.id,
-            ...changeRow(change),
+            ...row,
             chunk: comment.chunk,
             path: comment.path,
             side: comment.range.side,
@@ -565,7 +590,7 @@ export class Store extends Context.Service<Store, {
           })
         }
           ON CONFLICT (id) DO NOTHING
-        `.pipe(Effect.asVoid, Effect.orDie),
+        `.pipe(Effect.asVoid, Effect.orDie)),
       reply: (reply, answer) =>
         Effect.gen(function*() {
           const author = yield* Schema.encodeEffect(ReplyAuthorJson)(reply.author)
@@ -578,12 +603,12 @@ export class Store extends Context.Service<Store, {
           if (answer !== null) yield* insertTelling(answer)
         }).pipe(sql.withTransaction, Effect.orDie),
       chatMessages: (change) =>
-        findChat(changeRow(change)).pipe(Effect.map((rows) => rows.map((row) => row.message)), Effect.orDie),
+        keyOf(change).pipe(Effect.flatMap(findChat), Effect.map((rows) => rows.map((row) => row.message)), Effect.orDie),
       chat: (change, message, telling) =>
         Effect.gen(function*() {
           yield* sql`
             INSERT INTO chat_messages ${
-            sql.insert({ id: message.id, ...changeRow(change), message: yield* Schema.encodeEffect(ChatMessageJson)(message) })
+            sql.insert({ id: message.id, ...yield* keyOf(change), message: yield* Schema.encodeEffect(ChatMessageJson)(message) })
           }
             ON CONFLICT (id) DO NOTHING
           `
@@ -607,7 +632,7 @@ export class Store extends Context.Service<Store, {
       send: (change, send, handed, telling) =>
         Effect.gen(function*() {
           const inserted = yield* sql`
-            INSERT INTO review_events ${sql.insert({ ...send, ...changeRow(change), kind: "Send" })}
+            INSERT INTO review_events ${sql.insert({ ...send, ...yield* keyOf(change), kind: "Send" })}
             ON CONFLICT (id) DO NOTHING RETURNING id
           `
           if (inserted.length === 0) return
@@ -615,12 +640,11 @@ export class Store extends Context.Service<Store, {
           if (telling !== null) yield* insertTelling(telling)
         }).pipe(sql.withTransaction, Effect.orDie),
       openSession: (change, session) =>
-        sql`
-          INSERT INTO sessions ${
-          sql.insert({ id: session.id, ...changeRow(change), agent: session.agent, created_at: session.createdAt })
-        }
-          ON CONFLICT (id) DO NOTHING
-        `.pipe(Effect.asVoid, Effect.orDie),
+        Effect.flatMap(keyOf(change), (row) =>
+          sql`
+            INSERT INTO sessions ${sql.insert({ id: session.id, ...row, agent: session.agent, created_at: session.createdAt })}
+            ON CONFLICT (id) DO NOTHING
+          `.pipe(Effect.asVoid, Effect.orDie)),
       tell: (telling) => insertTelling(telling).pipe(sql.withTransaction, Effect.orDie),
       deliver: (events) => {
         const rows = events.map((event) => ({ event }))
@@ -630,12 +654,12 @@ export class Store extends Context.Service<Store, {
           Effect.orDie
         )
       },
-      plan: (change) => findPlan(changeRow(change)).pipe(Effect.orDie),
+      plan: (change) => keyOf(change).pipe(Effect.flatMap(findPlan), Effect.orDie),
       savePlan: (change, fact) =>
-        Schema.encodeEffect(PlanJson)(fact.plan).pipe(
-          Effect.flatMap((plan) =>
+        Effect.all([keyOf(change), Schema.encodeEffect(PlanJson)(fact.plan)]).pipe(
+          Effect.flatMap(([row, plan]) =>
             sql`
-              INSERT INTO plans ${sql.insert({ id: fact.id, ...changeRow(change), head: fact.head, base_sha: fact.base, plan })}
+              INSERT INTO plans ${sql.insert({ id: fact.id, ...row, head: fact.head, base_sha: fact.base, plan })}
               ON CONFLICT (id) DO NOTHING
             `
           ),
@@ -652,10 +676,10 @@ export class Store extends Context.Service<Store, {
           Effect.orDie
         ),
       visit: (change, page) =>
-        Schema.encodeEffect(PageJson)(page).pipe(
-          Effect.flatMap((json) =>
+        Effect.all([keyOf(change), Schema.encodeEffect(PageJson)(page)]).pipe(
+          Effect.flatMap(([row, json]) =>
             sql`
-              INSERT INTO visits ${sql.insert({ ...changeRow(change), page: json })}
+              INSERT INTO visits ${sql.insert({ ...row, page: json })}
               ON CONFLICT (branch, base) DO UPDATE SET page = excluded.page
             `
           ),
@@ -668,7 +692,7 @@ export class Store extends Context.Service<Store, {
             INSERT INTO prs ${
             sql.insert({
               id: shipped.id,
-              ...changeRow(change),
+              ...yield* keyOf(change),
               number: shipped.number,
               url: shipped.url,
               head: shipped.head,
@@ -685,17 +709,25 @@ export class Store extends Context.Service<Store, {
       setStackTool: (tool) =>
         repoShipSettings.pipe(Effect.flatMap((settings) => saveShipSettings({ ...settings, tool })), Effect.orDie),
       shipSettings: (change) =>
-        Effect.all({ repo: repoShipSettings, review: findTemplate(changeRow(change)).pipe(Effect.orDie) }).pipe(
+        Effect.all({ repo: repoShipSettings, review: keyOf(change).pipe(Effect.flatMap(findTemplate), Effect.orDie) }).pipe(
           Effect.map(({ repo, review }) => Option.match(review, { onNone: () => repo, onSome: ({ template }) => ({ ...repo, branchTemplate: template }) }))
         ),
       setShipSettings: (change, settings) =>
         Effect.gen(function*() {
           yield* saveShipSettings(settings)
           yield* sql`
-            INSERT INTO ship_templates ${sql.insert({ ...changeRow(change), template: settings.branchTemplate })}
+            INSERT INTO ship_templates ${sql.insert({ ...yield* keyOf(change), template: settings.branchTemplate })}
             ON CONFLICT (branch, base) DO UPDATE SET template = excluded.template
           `
-        }).pipe(sql.withTransaction, Effect.orDie)
+        }).pipe(sql.withTransaction, Effect.orDie),
+      follow: (from, to) =>
+        Effect.gen(function*() {
+          const review = yield* keyOf(from)
+          yield* sql`
+            INSERT INTO review_moves ${sql.insert({ ...changeRow(to), review_branch: review.branch, review_base: review.base })}
+            ON CONFLICT (branch, base) DO UPDATE SET review_branch = excluded.review_branch, review_base = excluded.review_base
+          `
+        }).pipe(Effect.orDie)
     })
   })
 

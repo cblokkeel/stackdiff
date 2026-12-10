@@ -204,6 +204,9 @@ describe("PrActions (S-20 to S-22)", () => {
         .expect(Locator.className("op-rows")).toHaveText(
           /LIN-482-write-batch.*LIN-482-commit-draft.*LIN-482-retry-commit/
         )
+        .expect(Locator.className("op-move")).toHaveText(
+          "Then you are on LIN-482-retry-commit: your files stay as they are, staged changes get unstaged."
+        )
         .click(HtmlLocator.role("button", { name: /^git \+ gh$/ }))
         .click(Locator.inside(dialog, openButton(/^Open 3 PRs/)))
         .expectExact(OpenPullRequest.make({
