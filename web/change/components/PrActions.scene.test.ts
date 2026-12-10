@@ -4,7 +4,8 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
 import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, ShipId } from "../../../src/domain/ids"
 import type { ChunkReview } from "../../../src/domain/review"
-import type { NextStep, PrStatus, PrView } from "../../../src/domain/ship"
+import type { ShipSettingsView } from "../../../src/api/Api"
+import { BranchTemplate, defaultShipSettings, type NextStep, type PrStatus, type PrView, toolChoices } from "../../../src/domain/ship"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
 import {
   NewPushId,
@@ -84,20 +85,24 @@ const mounted = Effect.map(HtmlScene.make(PrActionsNoDeps, {}), (s) =>
 const openButton = (name: RegExp) => HtmlLocator.role("button", { name })
 const dialog = HtmlLocator.role("dialog")
 const rows = Locator.className("sr")
-const viaGraphite = { setting: "detect", tool: "graphite" } as const
+const savedWith = (settings = defaultShipSettings): ShipSettingsView => ({
+  settings,
+  ...toolChoices({ gt: true, graphiteRepo: true, gh: true, ghStack: false, ghStackRepo: false })
+})
+const viaGraphite = savedWith()
 
 describe("PrActions (S-20 to S-22)", () => {
   it.effect("ships the approved chunks from 01 with no gap, one PR each, each on the one below, via the stack tool", () =>
     Effect.gen(function*() {
       const s = yield* mounted
-      s.loaded("change", viewOf(chunks(1, 2, 3, 5))).loaded("tool", viaGraphite)
+      s.loaded("change", viewOf(chunks(1, 2, 3, 5))).loaded("saved", viaGraphite)
         .expect(openButton(/^Ship 3 chunks$/)).toExist()
         .click(openButton(/^Ship 3 chunks$/))
-        .expect(HtmlLocator.role("heading", { name: "Ship stack · via Graphite" })).toExist()
+        .expect(HtmlLocator.role("heading", { name: "Ship stack" })).toExist()
         .expect(Locator.className("dlg-meta")).toHaveText("feature → main")
         .expect(rows).toHaveCount(3)
         .expect(Locator.className("op-rows")).toHaveText(
-          /^01Queue frames in a WriteBatchPR on main\+3−102.*PR on 01.*03Retry a failed commitPR on 02\+3−1$/
+          /^01Queue frames in a WriteBatchfeature-write-batchPR on main\+3−102.*PR on 01.*03Retry a failed commitfeature-retry-commitPR on 02\+3−1$/
         )
         .expect(Locator.className("op-later")).toHaveText("04–05 not approved yet: ship them later on top")
         .expect(Locator.className("dlg-note")).toHaveText("Comments, chat and approvals stay on this machine.")
@@ -105,19 +110,21 @@ describe("PrActions (S-20 to S-22)", () => {
         .expectExact(OpenPullRequest.make({
           change: { branch: "feature", base: "origin/main", head },
           id: shipId,
-          chunks: [ChunkId.make("write-batch"), ChunkId.make("commit-draft"), ChunkId.make("retry-commit")]
+          chunks: [ChunkId.make("write-batch"), ChunkId.make("commit-draft"), ChunkId.make("retry-commit")],
+          settings: defaultShipSettings
         }))
         .resolve(OpenPullRequest, PrActionsMessage.Opened())
         .resolve(NewShipId, PrActionsMessage.MadeShipId({ id: ShipId.make("ship-2") }))
         .expect(dialog).toHaveCount(0)
     }))
 
-  it.effect("S-22: chunks approved later ship on top of the last PR", () =>
+  it.effect("S-22: chunks approved later ship on top of the last PR; Open waits for the ship settings", () =>
     Effect.gen(function*() {
       const s = yield* mounted
-      s.loaded("change", viewOf(chunks(1, 2, 3), [shipped(1290, { _tag: "Draft" })])).keepPending("tool")
+      s.loaded("change", viewOf(chunks(1, 2, 3), [shipped(1290, { _tag: "Draft" })])).keepPending("saved")
         .click(openButton(/^Ship 2 more$/))
         .expect(HtmlLocator.role("heading", { name: "Ship stack" })).toExist()
+        .expect(Locator.inside(dialog, openButton(/^Open 2 PRs/))).toHaveAttribute("title", "Reading the ship settings…")
         .expect(rows).toHaveCount(2)
         .expect(Locator.className("op-rows")).toHaveText(/^02.*PR on 01.*03.*PR on 02/)
         .expect(Locator.className("op-later")).toHaveText("04–05 not approved yet: ship them later on top")
@@ -126,13 +133,14 @@ describe("PrActions (S-20 to S-22)", () => {
   it.effect("says why when GitHub can't be reached, and keeps the dialog open", () =>
     Effect.gen(function*() {
       const s = yield* mounted
-      s.loaded("change", viewOf(chunks(1))).loaded("tool", viaGraphite)
+      s.loaded("change", viewOf(chunks(1))).loaded("saved", viaGraphite)
         .click(openButton(/^Ship 1 chunk$/))
         .click(Locator.inside(dialog, openButton(/^Open 1 PR/)))
         .expectExact(OpenPullRequest.make({
           change: { branch: "feature", base: "origin/main", head },
           id: shipId,
-          chunks: [ChunkId.make("write-batch")]
+          chunks: [ChunkId.make("write-batch")],
+          settings: defaultShipSettings
         }))
         .resolve(OpenPullRequest, PrActionsMessage.Failed({ reason: "error connecting to api.github.com" }))
         .expect(HtmlLocator.role("alert")).toHaveText("Couldn't open the PRs: error connecting to api.github.com")
@@ -142,7 +150,7 @@ describe("PrActions (S-20 to S-22)", () => {
   it.effect("is off with the reason until 01 is approved", () =>
     Effect.gen(function*() {
       const s = yield* mounted
-      s.loaded("change", viewOf(chunks(2, 3))).loaded("tool", viaGraphite)
+      s.loaded("change", viewOf(chunks(2, 3))).loaded("saved", viaGraphite)
         .expect(openButton(/^Ship$/)).toHaveAttribute("title", "Approve 01 first")
         .click(openButton(/^Ship$/))
         .expect(dialog).toHaveCount(0)
@@ -151,7 +159,7 @@ describe("PrActions (S-20 to S-22)", () => {
   it.effect("S-21: a shipped chunk changed: the PR button pushes the new commits instead", () =>
     Effect.gen(function*() {
       const s = yield* mounted
-      s.loaded("change", viewOf(chunks(1, 2), [shipped(1290, { _tag: "Draft" }, { _tag: "Push" })])).keepPending("tool")
+      s.loaded("change", viewOf(chunks(1, 2), [shipped(1290, { _tag: "Draft" }, { _tag: "Push" })])).keepPending("saved")
         .expect(openButton(/^Ship/)).toHaveCount(0)
         .click(openButton(/^Push #1290$/))
         .expectExact(UpdatePullRequest.make({
@@ -170,7 +178,7 @@ describe("PrActions (S-20 to S-22)", () => {
       s.loaded("change", viewOf(chunks(1, 2), [
         shipped(1290, { _tag: "Merged" }),
         shipped(1291, { _tag: "Draft" }, { _tag: "Retarget", onto: "main" })
-      ])).keepPending("tool")
+      ])).keepPending("saved")
         .expect(Locator.className("op-next")).toHaveAttribute("title", "Restack #1291 onto main")
         .click(openButton(/^Restack #1291$/))
         .expectExact(UpdatePullRequest.make({
@@ -181,5 +189,82 @@ describe("PrActions (S-20 to S-22)", () => {
         }))
         .resolve(UpdatePullRequest, PrActionsMessage.Failed({ reason: "Restack conflicts in src/frames/writer.ts" }))
         .expect(HtmlLocator.role("alert")).toHaveText("Restack conflicts in src/frames/writer.ts")
+    }))
+
+  it.effect("names each row's branch from the template as you type, and ships with the settings shown", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      const template = HtmlLocator.role("textbox", { name: /Branch name/ })
+      s.loaded("change", { ...viewOf(chunks(1, 2, 3)), branch: "LIN-482-frames" }).loaded("saved", viaGraphite)
+        .click(openButton(/^Ship 3 chunks$/))
+        .expect(template).toHaveValue("{branch}-{chunk}")
+        .expect(Locator.className("op-rows")).toHaveText(/LIN-482-frames-write-batch.*LIN-482-frames-commit-draft/)
+        .type(template, "{ticket}-{chunk}")
+        .expect(Locator.className("op-rows")).toHaveText(
+          /LIN-482-write-batch.*LIN-482-commit-draft.*LIN-482-retry-commit/
+        )
+        .click(HtmlLocator.role("button", { name: /^git \+ gh$/ }))
+        .click(Locator.inside(dialog, openButton(/^Open 3 PRs/)))
+        .expectExact(OpenPullRequest.make({
+          change: { branch: "LIN-482-frames", base: "origin/main", head },
+          id: shipId,
+          chunks: [ChunkId.make("write-batch"), ChunkId.make("commit-draft"), ChunkId.make("retry-commit")],
+          settings: { tool: "git", branchTemplate: BranchTemplate.make("{ticket}-{chunk}") }
+        }))
+        .resolve(OpenPullRequest, PrActionsMessage.Opened())
+        .resolve(NewShipId, PrActionsMessage.MadeShipId({ id: ShipId.make("ship-2") }))
+        .expect(dialog).toHaveCount(0)
+    }))
+
+  it.effect("refuses a template that names no valid, distinct branches: inline error, Open off", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      const template = HtmlLocator.role("textbox", { name: /Branch name/ })
+      const openPrs = Locator.inside(dialog, openButton(/^Open 2 PRs/))
+      s.loaded("change", viewOf(chunks(1, 2))).loaded("saved", viaGraphite)
+        .click(openButton(/^Ship 2 chunks$/))
+        .type(template, "{ticket}-{chunk}")
+        .expect(Locator.className("fld-error")).toHaveText("No ticket like LIN-482 in feature for {ticket}")
+        .expect(openPrs).toHaveAttribute("title", "No ticket like LIN-482 in feature for {ticket}")
+        .expect(Locator.className("sr-branch")).toHaveCount(0)
+        .type(template, "{branch}")
+        .expect(Locator.className("fld-error")).toHaveText("Two PRs would both use feature")
+        .type(template, "{chunk}..x")
+        .expect(Locator.className("fld-error")).toHaveText("write-batch..x is not a valid branch name")
+        .type(template, "{title}")
+        .expect(Locator.className("fld-error")).toHaveText("{title} is not a field: use {ticket}, {chunk}, {branch} or {n}")
+        .click(openPrs)
+        .expect(openPrs).toHaveAttribute("title", "{title} is not a field: use {ticket}, {chunk}, {branch} or {n}")
+    }))
+
+  it.effect("shows what Auto picks, and why a tool can't run: it can't be picked", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      const noInit = {
+        settings: defaultShipSettings,
+        ...toolChoices({ gt: true, graphiteRepo: false, gh: true, ghStack: false, ghStackRepo: false })
+      }
+      s.loaded("change", viewOf(chunks(1))).loaded("saved", noInit)
+        .click(openButton(/^Ship 1 chunk$/))
+        .expect(HtmlLocator.role("button", { name: "Auto · git + gh" })).toHaveAttribute("aria-pressed", "true")
+        .expect(HtmlLocator.role("button", { name: "Graphite" })).toHaveAttribute("title", "run `gt init` in this repo first")
+        .expect(Locator.className("op-blocked")).toHaveText(
+          "Graphite: run `gt init` in this repo firstgh stack: gh stack extension not installed"
+        )
+        .click(HtmlLocator.role("button", { name: "Graphite" }))
+        .expect(HtmlLocator.role("button", { name: "Graphite" })).toHaveAttribute("aria-pressed", "false")
+        .expect(HtmlLocator.role("button", { name: "Auto · git + gh" })).toHaveAttribute("aria-pressed", "true")
+    }))
+
+  it.effect("a saved tool that can no longer run keeps Open off with the reason", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      const gone = {
+        settings: { ...defaultShipSettings, tool: "graphite" as const },
+        ...toolChoices({ gt: false, graphiteRepo: true, gh: true, ghStack: false, ghStackRepo: false })
+      }
+      s.loaded("change", viewOf(chunks(1))).loaded("saved", gone)
+        .click(openButton(/^Ship 1 chunk$/))
+        .expect(Locator.inside(dialog, openButton(/^Open 1 PR/))).toHaveAttribute("title", "gt not installed")
     }))
 })

@@ -1,16 +1,19 @@
 import { assert, describe, it } from "@effect/vitest"
+import { Result } from "effect"
 import type { FileDiff, Hunk } from "./diff"
 import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, ShipId } from "./ids"
 import type { ChunkReview } from "./review"
 import {
   approvedPrefix,
   applyHunks,
-  chunkBranch,
+  BranchTemplate,
+  branchNames,
   type Fetched,
   type GitHubPr,
   type NextStep,
   numberRanges,
-  pickTool,
+  isBranchName,
+  parseTemplate,
   prStatus,
   type PrStatus,
   prText,
@@ -22,6 +25,8 @@ import {
   shipPlan,
   sliceFiles,
   type StackToolSetting,
+  toolChoices,
+  toolFor,
   type ToolSignals,
   unshipped,
   verdict
@@ -277,15 +282,92 @@ describe("unshipped", () => {
   }
 })
 
-describe("chunkBranch (one branch per chunk, named by its id since numbers change)", () => {
-  const cases: ReadonlyArray<readonly [string, string, ReadonlyArray<string>, string]> = [
-    ["a plan chunk", "write-batch", [], "feature-write-batch"],
-    ["a per-file chunk", "file:src/Frame Writer.ts", [], "feature-file-src-frame-writer-ts"],
-    ["the name is taken by a closed PR: the next free one", "write-batch", ["feature-write-batch"], "feature-write-batch-2"],
-    ["taken twice", "write-batch", ["feature-write-batch", "feature-write-batch-2"], "feature-write-batch-3"]
+describe("parseTemplate (the branch name template is parsed once)", () => {
+  const cases: ReadonlyArray<readonly [string, string, string | null]> = [
+    ["the default", "{branch}-{chunk}", null],
+    ["every field", "{ticket}/{n}-{chunk}-{branch}", null],
+    ["plain text", "release", null],
+    ["empty", "", "Write a branch name template"],
+    ["only spaces", "  ", "Write a branch name template"],
+    ["an unknown field", "{ticket}-{title}", "{title} is not a field: use {ticket}, {chunk}, {branch} or {n}"],
+    ["an empty field", "{}-{chunk}", "{} is not a field: use {ticket}, {chunk}, {branch} or {n}"],
+    ["an unclosed brace", "{ticket-{chunk}", "Close every { with a }"],
+    ["a stray closing brace", "{chunk}}", "Close every { with a }"]
   ]
-  for (const [name, chunk, taken, expected] of cases) {
-    it(name, () => assert.strictEqual(chunkBranch("feature", id(chunk), taken), expected))
+  for (const [name, text, problem] of cases) {
+    it(name, () => {
+      const parsed = parseTemplate(text)
+      assert.deepStrictEqual(Result.isSuccess(parsed) ? null : parsed.failure, problem)
+    })
+  }
+})
+
+describe("isBranchName (what git check-ref-format accepts as a branch)", () => {
+  const cases: ReadonlyArray<readonly [string, boolean]> = [
+    ["LIN-482-write-batch", true],
+    ["colin/LIN-482/01-write-batch", true],
+    ["", false],
+    ["@", false],
+    ["-write-batch", false],
+    ["write batch", false],
+    ["write..batch", false],
+    ["write-batch.", false],
+    ["write-batch.lock", false],
+    ["feature/.hidden", false],
+    ["feature//batch", false],
+    ["feature/", false],
+    ["/feature", false],
+    ["ask?", false],
+    ["star*", false],
+    ["caret^", false],
+    ["colon:", false],
+    ["tilde~", false],
+    ["bracket[", false],
+    ["back\\slash", false],
+    ["at@{1}", false],
+    ["tab\tname", false]
+  ]
+  for (const [name, expected] of cases) {
+    it(`${JSON.stringify(name)} ${expected ? "is" : "is not"} a branch`, () => assert.strictEqual(isBranchName(name), expected))
+  }
+})
+
+describe("branchNames (one branch per chunk, from the template)", () => {
+  const chunks = [{ id: id("write-batch"), num: 1 }, { id: id("commit-draft"), num: 2 }]
+  const named = (template: string, branch = "LIN-482-frames", taken: ReadonlyArray<string> = [], shipping = chunks) => {
+    const prs = taken.map((head) => ({ head }))
+    const names = branchNames(BranchTemplate.make(template), { branch, baseRef: "origin/main", prs, chunks: shipping })
+    return Result.isSuccess(names) ? names.success : names.failure
+  }
+  const cases: ReadonlyArray<readonly [string, ReadonlyArray<string> | string, ReadonlyArray<string> | string]> = [
+    ["the default: branch and chunk id", named("{branch}-{chunk}"), ["LIN-482-frames-write-batch", "LIN-482-frames-commit-draft"]],
+    ["the ticket from the branch name", named("{ticket}-{chunk}"), ["LIN-482-write-batch", "LIN-482-commit-draft"]],
+    ["the first ticket wins", named("{ticket}-{n}", "fix/ABC-12-and-DEF-34"), ["ABC-12-01", "ABC-12-02"]],
+    ["chunk numbers, two digits", named("stack/{n}"), ["stack/01", "stack/02"]],
+    ["a per-file chunk id becomes a slug", named("{branch}-{chunk}", "feature", [], [{ id: id("file:src/Frame Writer.ts"), num: 1 }]), [
+      "feature-file-src-frame-writer-ts"
+    ]],
+    ["no ticket in the branch", named("{ticket}-{chunk}", "frames"), "No ticket like LIN-482 in frames for {ticket}"],
+    ["a lowercase ticket is not a ticket", named("{ticket}-{chunk}", "lin-482-frames"), "No ticket like LIN-482 in lin-482-frames for {ticket}"],
+    ["no ticket needed when the template does not use it", named("{chunk}", "frames"), ["write-batch", "commit-draft"]],
+    ["nothing to ship names nothing, even without a ticket", named("{ticket}", "frames", [], []), []],
+    ["an invalid ref", named("{chunk}..{n}"), "write-batch..01 is not a valid branch name"],
+    ["a space", named("{ticket} {chunk}"), "LIN-482 write-batch is not a valid branch name"],
+    ["two rows, one name", named("{ticket}"), "Two PRs would both use LIN-482"],
+    ["the branch you are on", named("{branch}", "LIN-482-frames", [], [chunks[0]!]), "LIN-482-frames is the branch you are on"],
+    ["the base branch", named("main", "LIN-482-frames", [], [chunks[0]!]), "main is the base branch"],
+    ["the name is taken by a closed PR: the next free one", named("{chunk}", "frames", ["write-batch"]), [
+      "write-batch-2",
+      "commit-draft"
+    ]],
+    ["taken twice", named("{chunk}", "frames", ["write-batch", "write-batch-2"]), ["write-batch-3", "commit-draft"]],
+    ["a suffix never lands on a name the next row uses", named("{chunk}", "frames", ["a"], [
+      { id: id("a"), num: 1 },
+      { id: id("a-2"), num: 2 }
+    ]), ["a-2", "a-2-2"]]
+  ]
+  for (const [name, actual, expected] of cases) {
+    it(name, () => assert.deepStrictEqual(actual, expected))
   }
 })
 
@@ -293,32 +375,36 @@ describe("shipPlan (what ships next, and the PR each chunk's PR sits on)", () =>
   const chunks = (...approvedNums: ReadonlyArray<number>) =>
     planChunks.map((chunk) => ({ ...chunk, review: approvedNums.includes(chunk.num) ? approved : unreviewed }))
   const planned = (approvedNums: ReadonlyArray<number>, prs: ReadonlyArray<PrView> = []) => {
-    const { levels, later } = shipPlan({ branch: "feature", baseRef: "origin/main", chunks: chunks(...approvedNums), prs })
+    const input = { branch: "feature", baseRef: "origin/main", chunks: chunks(...approvedNums), prs }
+    const plan = shipPlan(input)
+    const branches = branchNames(BranchTemplate.make("{branch}-{chunk}"), { ...input, chunks: plan.shipping })
     return {
-      levels: levels.map((level) => [level.chunk.num, level.branch, level.onto.branch, level.onto.num]),
-      later: later.map((chunk) => chunk.num)
+      shipping: plan.shipping.map((chunk) => chunk.num),
+      branches: Result.getOrThrow(branches).map(String),
+      bottom: [plan.bottom.branch, plan.bottom.num],
+      later: plan.later.map((chunk) => chunk.num)
     }
   }
   const draft: PrStatus = { _tag: "Draft" }
   const pr = (n: number, chunk: string, status: PrStatus | null) => ({ ...prView(n, chunk, status), head: `feature-${chunk}` })
   const cases: ReadonlyArray<readonly [string, ReturnType<typeof planned>, ReturnType<typeof planned>]> = [
-    ["01-03 and 05 approved: 01-03 ship, each on the one below, 01 on main", planned([1, 2, 3, 5]), {
-      levels: [
-        [1, "feature-write-batch", "main", null],
-        [2, "feature-commit-draft", "feature-write-batch", 1],
-        [3, "feature-retry-commit", "feature-commit-draft", 2]
-      ],
+    ["01-03 and 05 approved: 01-03 ship, 01 on main", planned([1, 2, 3, 5]), {
+      shipping: [1, 2, 3],
+      branches: ["feature-write-batch", "feature-commit-draft", "feature-retry-commit"],
+      bottom: ["main", null],
       later: [4, 5]
     }],
-    ["01 not approved: nothing ships", planned([2, 3]), { levels: [], later: [1, 2, 3, 4, 5] }],
+    ["01 not approved: nothing ships", planned([2, 3]), { shipping: [], branches: [], bottom: ["main", null], later: [1, 2, 3, 4, 5] }],
     ["every chunk approved", planned([1, 2, 3, 4, 5]), {
-      levels: [
-        [1, "feature-write-batch", "main", null],
-        [2, "feature-commit-draft", "feature-write-batch", 1],
-        [3, "feature-retry-commit", "feature-commit-draft", 2],
-        [4, "feature-writer-commits", "feature-retry-commit", 3],
-        [5, "feature-drop-legacy", "feature-writer-commits", 4]
+      shipping: [1, 2, 3, 4, 5],
+      branches: [
+        "feature-write-batch",
+        "feature-commit-draft",
+        "feature-retry-commit",
+        "feature-writer-commits",
+        "feature-drop-legacy"
       ],
+      bottom: ["main", null],
       later: []
     }],
     ["01-03 shipped, 04 approved: 04-05 on top of 03's PR", planned([1, 2, 3, 4, 5], [
@@ -326,22 +412,27 @@ describe("shipPlan (what ships next, and the PR each chunk's PR sits on)", () =>
       pr(2, "commit-draft", draft),
       pr(3, "retry-commit", draft)
     ]), {
-      levels: [
-        [4, "feature-writer-commits", "feature-retry-commit", 3],
-        [5, "feature-drop-legacy", "feature-writer-commits", 4]
-      ],
+      shipping: [4, 5],
+      branches: ["feature-writer-commits", "feature-drop-legacy"],
+      bottom: ["feature-retry-commit", 3],
       later: []
     }],
     ["the PR below merged: on main", planned([1, 2], [pr(1, "write-batch", { _tag: "Merged" })]), {
-      levels: [[2, "feature-commit-draft", "main", null]],
+      shipping: [2],
+      branches: ["feature-commit-draft"],
+      bottom: ["main", null],
       later: [3, 4, 5]
     }],
     ["01's PR closed: 01 ships again on a new branch", planned([1], [pr(1, "write-batch", { _tag: "Closed" })]), {
-      levels: [[1, "feature-write-batch-2", "main", null]],
+      shipping: [1],
+      branches: ["feature-write-batch-2"],
+      bottom: ["main", null],
       later: [2, 3, 4, 5]
     }],
     ["a shipped chunk no longer approved ends what ships", planned([2, 3], [pr(1, "write-batch", draft)]), {
-      levels: [],
+      shipping: [],
+      branches: [],
+      bottom: ["feature-write-batch", 1],
       later: [2, 3, 4, 5]
     }]
   ]
@@ -469,23 +560,64 @@ describe("sliceFiles", () => {
   })
 })
 
-describe("pickTool (detection, overridable by the setting)", () => {
-  const signals = (graphiteRepo: boolean, ghStackInstalled: boolean, ghStackRepo: boolean): ToolSignals => ({
-    graphiteRepo,
-    ghStackInstalled,
-    ghStackRepo
-  })
-  const cases: ReadonlyArray<readonly [string, StackToolSetting, ToolSignals, string]> = [
-    ["nothing set up", "detect", signals(false, false, false), "git"],
-    ["a Graphite repo", "detect", signals(true, false, false), "graphite"],
-    ["gh stack installed and used here", "detect", signals(false, true, true), "gh-stack"],
-    ["gh stack installed, not used here", "detect", signals(false, true, false), "git"],
-    ["gh stack metadata but no extension", "detect", signals(false, false, true), "git"],
-    ["both: Graphite wins", "detect", signals(true, true, true), "graphite"],
-    ["the setting wins", "git", signals(true, true, true), "git"],
-    ["the setting picks gh stack", "gh-stack", signals(false, false, false), "gh-stack"]
+describe("toolChoices (what each stack tool needs, and what Auto picks)", () => {
+  const all: ToolSignals = { gt: true, graphiteRepo: true, gh: true, ghStack: true, ghStackRepo: true }
+  const none: ToolSignals = { gt: false, graphiteRepo: false, gh: false, ghStack: false, ghStackRepo: false }
+  const choices = (signals: Partial<ToolSignals>) => {
+    const { readiness, auto } = toolChoices({ ...none, gh: true, ...signals })
+    const reason = (tool: keyof typeof readiness) => {
+      const ready = readiness[tool]
+      return ready._tag === "Ready" ? "ready" : ready.reason
+    }
+    return [reason("graphite"), reason("gh-stack"), reason("git"), auto]
+  }
+  const cases: ReadonlyArray<readonly [string, ReadonlyArray<string>, ReadonlyArray<string>]> = [
+    ["gh only: git + gh", choices({}), ["gt not installed", "gh stack extension not installed", "ready", "git"]],
+    ["gt installed, repo not initialised", choices({ gt: true }), [
+      "run `gt init` in this repo first",
+      "gh stack extension not installed",
+      "ready",
+      "git"
+    ]],
+    ["a Graphite repo without gt", choices({ graphiteRepo: true }), ["gt not installed", "gh stack extension not installed", "ready", "git"]],
+    ["a Graphite repo with gt: Auto picks Graphite", choices({ gt: true, graphiteRepo: true }), [
+      "ready",
+      "gh stack extension not installed",
+      "ready",
+      "graphite"
+    ]],
+    ["gh stack installed, not used here", choices({ ghStack: true }), ["gt not installed", "ready", "ready", "git"]],
+    ["gh stack installed and used here", choices({ ghStack: true, ghStackRepo: true }), ["gt not installed", "ready", "ready", "gh-stack"]],
+    ["gh stack metadata but no extension", choices({ ghStackRepo: true }), [
+      "gt not installed",
+      "gh stack extension not installed",
+      "ready",
+      "git"
+    ]],
+    ["both: Graphite wins", choices(all), ["ready", "ready", "ready", "graphite"]],
+    ["no gh: nothing can open a PR", choices({ gh: false, gt: true, graphiteRepo: true, ghStack: true }), [
+      "gh not installed",
+      "gh not installed",
+      "gh not installed",
+      "git"
+    ]]
   ]
-  for (const [name, setting, given, expected] of cases) {
-    it(name, () => assert.strictEqual(pickTool(setting, given), expected))
+  for (const [name, actual, expected] of cases) {
+    it(name, () => assert.deepStrictEqual(actual, expected))
+  }
+})
+
+describe("toolFor (the setting picks the tool; Auto follows detection)", () => {
+  const choices = toolChoices({ gt: false, graphiteRepo: false, gh: true, ghStack: true, ghStackRepo: true })
+  const cases: ReadonlyArray<readonly [StackToolSetting, string, string]> = [
+    ["auto", "gh-stack", "Ready"],
+    ["git", "git", "Ready"],
+    ["graphite", "graphite", "Blocked"]
+  ]
+  for (const [setting, tool, readiness] of cases) {
+    it(`${setting} uses ${tool}`, () => {
+      const used = toolFor(setting, choices)
+      assert.deepStrictEqual([used.tool, used.readiness._tag], [tool, readiness])
+    })
   }
 })

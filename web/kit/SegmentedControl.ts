@@ -5,6 +5,7 @@ type Segment<M> = {
   readonly label: string
   readonly active: boolean
   readonly onClick: M
+  readonly disabled?: string | undefined
 }
 
 export const SegmentedControl = <M>(h: Html.H<M>, props: {
@@ -15,6 +16,8 @@ export const SegmentedControl = <M>(h: Html.H<M>, props: {
     props.segments.map((segment) =>
       h.button.key(segment.label).class("seg").attr("type", "button")
         .attr("aria-pressed", segment.active ? "true" : "false")
+        .attr("aria-disabled", segment.disabled === undefined ? undefined : "true")
+        .attr("title", segment.disabled)
         .on("click", segment.onClick)
         .children(segment.label)
     )

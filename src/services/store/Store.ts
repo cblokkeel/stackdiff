@@ -8,7 +8,7 @@ import { type ChunkId, CommentId, type CommitSha, type EventId, SessionId } from
 import { PlanFact, PlanJson } from "../../domain/plan"
 import { Approval, type Change, defaultDiffSettings, DiffSettings, Page, type ReviewFacts, type Send } from "../../domain/review"
 import { type SessionEvent, SessionEventJson } from "../../domain/session"
-import { ChunkAt, Pushed, Shipped, StackToolSetting } from "../../domain/ship"
+import { ChunkAt, defaultShipSettings, Pushed, ShipSettings, Shipped } from "../../domain/ship"
 import { Git } from "../git/Git"
 
 const migrations = SqliteMigrator.layer({
@@ -191,6 +191,18 @@ const migrations = SqliteMigrator.layer({
       yield* sql`DELETE FROM pr_pushes WHERE pr IN (SELECT id FROM prs WHERE chunk = '')`
       yield* sql`DELETE FROM prs WHERE chunk = ''`
       yield* sql`ALTER TABLE prs DROP COLUMN cover`
+    }),
+    "0011_ship_settings": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`
+        INSERT INTO settings (name, value)
+        SELECT 'ship', json_object(
+          'tool', CASE json_extract(value, '$') WHEN 'detect' THEN 'auto' ELSE json_extract(value, '$') END,
+          'branchTemplate', '{branch}-{chunk}'
+        )
+        FROM settings WHERE name = 'stack-tool'
+      `
+      yield* sql`DELETE FROM settings WHERE name = 'stack-tool'`
     })
   })
 })
@@ -203,7 +215,7 @@ const DiffSettingsJson = Schema.fromJsonString(DiffSettings)
 
 const PageJson = Schema.fromJsonString(Page)
 
-const StackToolSettingJson = Schema.fromJsonString(StackToolSetting)
+const ShipSettingsJson = Schema.fromJsonString(ShipSettings)
 
 const ChatMessageJson = Schema.fromJsonString(ChatMessage)
 
@@ -275,8 +287,8 @@ export class Store extends Context.Service<Store, {
   readonly visit: (change: Change, page: Page) => Effect.Effect<void>
   readonly ship: (change: Change, shipped: Shipped, pushed: Pushed, at: number) => Effect.Effect<void>
   readonly pushed: (pushed: Pushed, at: number) => Effect.Effect<void>
-  readonly stackTool: Effect.Effect<StackToolSetting>
-  readonly setStackTool: (setting: StackToolSetting) => Effect.Effect<void>
+  readonly shipSettings: Effect.Effect<ShipSettings>
+  readonly setShipSettings: (settings: ShipSettings) => Effect.Effect<void>
 }>()("stackdiff/services/Store") {
   private static readonly make = Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
@@ -428,10 +440,10 @@ export class Store extends Context.Service<Store, {
       execute: () => sql`SELECT value FROM settings WHERE name = 'diff'`
     })
 
-    const findStackTool = SqlSchema.findOneOption({
+    const findShipSettings = SqlSchema.findOneOption({
       Request: Schema.Void,
-      Result: Schema.Struct({ value: StackToolSettingJson }),
-      execute: () => sql`SELECT value FROM settings WHERE name = 'stack-tool'`
+      Result: Schema.Struct({ value: ShipSettingsJson }),
+      execute: () => sql`SELECT value FROM settings WHERE name = 'ship'`
     })
 
     const saveSetting = (name: string, value: string) =>
@@ -627,13 +639,13 @@ export class Store extends Context.Service<Store, {
           yield* insertPush(pushed, at)
         }).pipe(sql.withTransaction, Effect.orDie),
       pushed: (pushed, at) => insertPush(pushed, at).pipe(Effect.orDie),
-      stackTool: findStackTool(undefined).pipe(
-        Effect.map(Option.match({ onNone: () => "detect" as const, onSome: (row) => row.value })),
+      shipSettings: findShipSettings(undefined).pipe(
+        Effect.map(Option.match({ onNone: () => defaultShipSettings, onSome: (row) => row.value })),
         Effect.orDie
       ),
-      setStackTool: (setting) =>
-        Schema.encodeEffect(StackToolSettingJson)(setting).pipe(
-          Effect.flatMap((value) => saveSetting("stack-tool", value)),
+      setShipSettings: (settings) =>
+        Schema.encodeEffect(ShipSettingsJson)(settings).pipe(
+          Effect.flatMap((value) => saveSetting("ship", value)),
           Effect.orDie
         )
     })

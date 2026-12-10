@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
+import { Database } from "bun:sqlite"
 import { Effect, Option } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -19,6 +20,7 @@ import {
 import type { PlanFact } from "../../domain/plan"
 import { type Approval, type Change, defaultDiffSettings, type Send } from "../../domain/review"
 import type { SessionEvent } from "../../domain/session"
+import { BranchTemplate, defaultShipSettings } from "../../domain/ship"
 import { Store, type Telling } from "./Store"
 
 const approvalsOf = (store: Store["Service"], change: Change) =>
@@ -133,6 +135,41 @@ describe("Store", () => {
         { layout: "split", whitespace: "show" }
       ])
     }).pipe(Effect.provide(Store.layerMemory)))
+
+  it.effect("starts with Auto and {branch}-{chunk}, and replaces the ship settings whole", () =>
+    Effect.gen(function*() {
+      const store = yield* Store
+      const before = yield* store.shipSettings
+      const chosen = { tool: "graphite", branchTemplate: BranchTemplate.make("{ticket}-{chunk}") } as const
+      yield* store.setShipSettings(chosen)
+
+      assert.deepStrictEqual([before, yield* store.shipSettings], [defaultShipSettings, chosen])
+    }).pipe(Effect.provide(Store.layerMemory)))
+
+  it.effect("reads a stack tool saved before ship settings existed: detect becomes auto", () =>
+    Effect.gen(function*() {
+      const directory = mkdtempSync(join(tmpdir(), "stackdiff-store-"))
+      const filename = join(directory, "review.db")
+      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(directory, { recursive: true, force: true })))
+      const savedBefore = (value: string) => {
+        const db = new Database(filename)
+        db.run("DELETE FROM settings")
+        db.run("INSERT INTO settings (name, value) VALUES ('stack-tool', ?)", [JSON.stringify(value)])
+        db.run("DELETE FROM effect_sql_migrations WHERE migration_id = 11")
+        db.close()
+      }
+      const shipSettings = Effect.flatMap(Store, (store) => store.shipSettings).pipe(
+        Effect.provide(Store.layerAt(filename))
+      )
+
+      yield* shipSettings
+      savedBefore("detect")
+      const fromDetect = yield* shipSettings
+      savedBefore("gh-stack")
+      const fromGhStack = yield* shipSettings
+
+      assert.deepStrictEqual([fromDetect, fromGhStack], [defaultShipSettings, { ...defaultShipSettings, tool: "gh-stack" }])
+    }).pipe(Effect.scoped))
 
   it.effect("keeps the last page visited per change, replaced whole", () =>
     Effect.gen(function*() {

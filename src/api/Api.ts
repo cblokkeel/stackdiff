@@ -20,7 +20,7 @@ import {
 import { Plan, PlanProblem } from "../domain/plan"
 import { Change, ChangeAt, DiffSettings, Page } from "../domain/review"
 import { SessionEvent, SessionView } from "../domain/session"
-import { PrActionFailed, StackToolSetting, Tool } from "../domain/ship"
+import { PrActionFailed, ShipSettings, ToolChoices } from "../domain/ship"
 import { ChangeView } from "../domain/view"
 
 export class ChunkNotFound extends Schema.TaggedError<ChunkNotFound>()("ChunkNotFound", {
@@ -114,7 +114,12 @@ export type WriteToAgent = typeof WriteToAgent.Type
 export const CloseSession = Schema.Struct({ change: ChangeAt, id: EventId, by: Schema.Literals(["agent", "reviewer"]) })
 export type CloseSession = typeof CloseSession.Type
 
-export const WriteShip = Schema.Struct({ change: ChangeAt, id: ShipId, chunks: Schema.NonEmptyArray(ChunkId) })
+export const WriteShip = Schema.Struct({
+  change: ChangeAt,
+  id: ShipId,
+  chunks: Schema.NonEmptyArray(ChunkId),
+  settings: ShipSettings
+})
 export type WriteShip = typeof WriteShip.Type
 
 const OpenedPr = Schema.Struct({ number: PrNumber, url: Schema.String })
@@ -122,8 +127,8 @@ const OpenedPr = Schema.Struct({ number: PrNumber, url: Schema.String })
 export const WritePush = Schema.Struct({ change: ChangeAt, id: PushId })
 export type WritePush = typeof WritePush.Type
 
-export const StackToolChoice = Schema.Struct({ setting: StackToolSetting, tool: Tool })
-export type StackToolChoice = typeof StackToolChoice.Type
+export const ShipSettingsView = Schema.Struct({ settings: ShipSettings, ...ToolChoices.fields })
+export type ShipSettingsView = typeof ShipSettingsView.Type
 
 const CommentCounts = Schema.Struct({ open: Schema.Int, sent: Schema.Int, addressed: Schema.Int })
 
@@ -206,11 +211,8 @@ class PrGroup extends HttpApiGroup.make("prs")
     HttpApiEndpoint.post("push", "/prs/:number/push", { ...OnPr, error: [ChangeMoved, PrNotFound, PrActionFailed] }),
     HttpApiEndpoint.post("retarget", "/prs/:number/retarget", { ...OnPr, error: [ChangeMoved, PrNotFound, PrActionFailed] }),
     HttpApiEndpoint.post("refresh", "/prs/refresh", {}),
-    HttpApiEndpoint.get("stackTool", "/settings/stack-tool", { success: StackToolChoice }),
-    HttpApiEndpoint.put("setStackTool", "/settings/stack-tool", {
-      payload: Schema.Struct({ setting: StackToolSetting }),
-      success: StackToolChoice
-    })
+    HttpApiEndpoint.get("shipSettings", "/settings/ship", { success: ShipSettingsView }),
+    HttpApiEndpoint.put("setShipSettings", "/settings/ship", { payload: ShipSettings, success: ShipSettingsView })
   )
 {}
 

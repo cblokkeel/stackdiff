@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Result, Schema } from "effect"
 import { pathOnSide } from "./comments"
 import type { FileDiff, Hunk } from "./diff"
 import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, ShipId } from "./ids"
@@ -202,8 +202,40 @@ export const numberRanges = (nums: ReadonlyArray<number>) => {
     .join(", ")
 }
 
-export const chunkBranch = (branch: string, chunk: ChunkId, taken: ReadonlyArray<string>) => {
-  const name = `${branch}-${chunk.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`
+const ticketIn = (branch: string) => /[A-Z][A-Z0-9]+-\d+/.exec(branch)?.[0] ?? null
+
+const slug = (chunk: ChunkId) => chunk.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+
+const field = /\{(ticket|chunk|branch|n)\}/g
+
+const templateProblem = (text: string) => {
+  if (text.trim() === "") return "Write a branch name template"
+  const rest = text.replace(field, "")
+  const unknown = /\{([^{}]*)\}/.exec(rest)
+  if (unknown !== null) return `{${unknown[1]}} is not a field: use {ticket}, {chunk}, {branch} or {n}`
+  return /[{}]/.test(rest) ? "Close every { with a }" : undefined
+}
+
+export const BranchTemplate = Schema.String.check(Schema.makeFilter((text: string) => templateProblem(text) ?? true)).pipe(
+  Schema.brand("BranchTemplate")
+)
+export type BranchTemplate = typeof BranchTemplate.Type
+
+export const parseTemplate = (text: string): Result.Result<BranchTemplate, string> => {
+  const problem = templateProblem(text)
+  return problem === undefined ? Result.succeed(BranchTemplate.make(text)) : Result.fail(problem)
+}
+
+export const BranchName = Schema.String.pipe(Schema.brand("BranchName"))
+export type BranchName = typeof BranchName.Type
+
+const forbidden = /[\u0000-\u0020\u007f~^:?*[\\]|\.\.|@\{/
+
+export const isBranchName = (name: string) =>
+  name !== "@" && !name.startsWith("-") && !name.endsWith(".") && !forbidden.test(name) &&
+  name.split("/").every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock"))
+
+const freeName = (name: string, taken: ReadonlyArray<string>) => {
   const free = (attempt: number): string => {
     const candidate = attempt === 1 ? name : `${name}-${attempt}`
     return taken.includes(candidate) ? free(attempt + 1) : candidate
@@ -211,15 +243,36 @@ export const chunkBranch = (branch: string, chunk: ChunkId, taken: ReadonlyArray
   return free(1)
 }
 
+export const branchNames = (template: BranchTemplate, input: {
+  readonly branch: string
+  readonly baseRef: string
+  readonly prs: ReadonlyArray<{ readonly head: string }>
+  readonly chunks: ReadonlyArray<{ readonly id: ChunkId; readonly num: number }>
+}): Result.Result<ReadonlyArray<BranchName>, string> => {
+  if (input.chunks.length === 0) return Result.succeed([])
+  const trunk = trunkOf(input.baseRef)
+  const taken = input.prs.map((pr) => pr.head)
+  const ticket = ticketIn(input.branch)
+  if (ticket === null && template.includes("{ticket}")) return Result.fail(`No ticket like LIN-482 in ${input.branch} for {ticket}`)
+  const rendered = input.chunks.map((chunk) => {
+    const values = { ticket: ticket ?? "", chunk: slug(chunk.id), branch: input.branch, n: twoDigits(chunk.num) }
+    return template.replace(field, (_, name: keyof typeof values) => values[name])
+  })
+  const invalid = rendered.find((name) => !isBranchName(name))
+  if (invalid !== undefined) return Result.fail(`${invalid} is not a valid branch name`)
+  const twice = rendered.find((name, index) => rendered.indexOf(name) !== index)
+  if (twice !== undefined) return Result.fail(`Two PRs would both use ${twice}`)
+  if (rendered.includes(input.branch)) return Result.fail(`${input.branch} is the branch you are on`)
+  if (rendered.includes(trunk)) return Result.fail(`${trunk} is the base branch`)
+  return Result.succeed(rendered.reduce<ReadonlyArray<BranchName>>(
+    (named, name) => [...named, BranchName.make(freeName(name, [...taken, ...named]))],
+    []
+  ))
+}
+
 export interface Onto {
   readonly branch: string
   readonly num: number | null
-}
-
-export interface ShipLevel<C> {
-  readonly chunk: C
-  readonly branch: string
-  readonly onto: Onto
 }
 
 export const shipPlan = <C extends Shippable>(input: {
@@ -227,22 +280,17 @@ export const shipPlan = <C extends Shippable>(input: {
   readonly baseRef: string
   readonly chunks: ReadonlyArray<C>
   readonly prs: ReadonlyArray<PrView>
-}): { readonly levels: ReadonlyArray<ShipLevel<C>>; readonly later: ReadonlyArray<C> } => {
+}) => {
   const shipping = toShip(input.chunks, input.prs)
   const top = lastUnmerged(notClosed(input.prs))
   const bottom: Onto = top === undefined
     ? { branch: trunkOf(input.baseRef), num: null }
     : { branch: top.head, num: input.chunks.find((chunk) => chunk.id === top.chunk)?.num ?? null }
-  const taken = input.prs.map((pr) => pr.head)
-  const levels = shipping.reduce<ReadonlyArray<ShipLevel<C>>>((below, chunk) => {
-    const lower = below.at(-1)
-    return [...below, {
-      chunk,
-      branch: chunkBranch(input.branch, chunk.id, [...taken, ...below.map((level) => level.branch)]),
-      onto: lower === undefined ? bottom : { branch: lower.branch, num: lower.chunk.num }
-    }]
-  }, [])
-  return { levels, later: unshipped(input.chunks, input.prs).filter((chunk) => !shipping.includes(chunk)) }
+  return {
+    shipping,
+    bottom,
+    later: unshipped(input.chunks, input.prs).filter((chunk) => !shipping.includes(chunk))
+  }
 }
 
 export const prText = (chunk: {
@@ -335,19 +383,54 @@ export const applyHunks = (base: string, hunks: ReadonlyArray<Hunk>, head: strin
 export const Tool = Schema.Literals(["graphite", "gh-stack", "git"])
 export type Tool = typeof Tool.Type
 
-export const StackToolSetting = Schema.Literals(["detect", ...Tool.literals])
+export const StackToolSetting = Schema.Literals(["auto", ...Tool.literals])
 export type StackToolSetting = typeof StackToolSetting.Type
 
+export const ShipSettings = Schema.Struct({ tool: StackToolSetting, branchTemplate: BranchTemplate })
+export type ShipSettings = typeof ShipSettings.Type
+
+export const defaultShipSettings: ShipSettings = { tool: "auto", branchTemplate: BranchTemplate.make("{branch}-{chunk}") }
+
+export const Readiness = Schema.Union([
+  Schema.TaggedStruct("Ready", {}),
+  Schema.TaggedStruct("Blocked", { reason: Schema.String })
+])
+export type Readiness = typeof Readiness.Type
+
+export const ToolChoices = Schema.Struct({ readiness: Schema.Record(Tool, Readiness), auto: Tool })
+export type ToolChoices = typeof ToolChoices.Type
+
 export interface ToolSignals {
+  readonly gt: boolean
   readonly graphiteRepo: boolean
-  readonly ghStackInstalled: boolean
+  readonly gh: boolean
+  readonly ghStack: boolean
   readonly ghStackRepo: boolean
 }
 
-export const pickTool = (setting: StackToolSetting, signals: ToolSignals): Tool => {
-  if (setting !== "detect") return setting
-  if (signals.graphiteRepo) return "graphite"
-  return signals.ghStackInstalled && signals.ghStackRepo ? "gh-stack" : "git"
+const needing = (...needs: ReadonlyArray<readonly [boolean, string]>): Readiness => {
+  const missing = needs.find(([met]) => !met)
+  return missing === undefined ? { _tag: "Ready" } : { _tag: "Blocked", reason: missing[1] }
+}
+
+export const toolChoices = (signals: ToolSignals): ToolChoices => {
+  const gh = [signals.gh, "gh not installed"] as const
+  const readiness = {
+    graphite: needing([signals.gt, "gt not installed"], [signals.graphiteRepo, "run `gt init` in this repo first"], gh),
+    "gh-stack": needing(gh, [signals.ghStack, "gh stack extension not installed"]),
+    git: needing(gh)
+  }
+  const auto: Tool = readiness.graphite._tag === "Ready"
+    ? "graphite"
+    : readiness["gh-stack"]._tag === "Ready" && signals.ghStackRepo
+    ? "gh-stack"
+    : "git"
+  return { readiness, auto }
+}
+
+export const toolFor = (setting: StackToolSetting, choices: ToolChoices) => {
+  const tool = setting === "auto" ? choices.auto : setting
+  return { tool, readiness: choices.readiness[tool] }
 }
 
 export class PrActionFailed extends Schema.TaggedError<PrActionFailed>()("PrActionFailed", {

@@ -1,4 +1,4 @@
-import { Clock, Context, Duration, Effect, Layer, Option, Ref, Schedule, Semaphore, Stream, SubscriptionRef } from "effect"
+import { Clock, Context, Duration, Effect, Layer, Option, Ref, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect"
 import {
   BadSelection,
   ChangeMoved,
@@ -14,7 +14,7 @@ import {
   RangeNotInChunk,
   ReviewLocked,
   ShipBlocked,
-  type StackToolChoice,
+  type ShipSettingsView,
   SessionEnded,
   type SessionStatus,
   type WaitForEvents,
@@ -81,6 +81,8 @@ import {
   upTo
 } from "../domain/session"
 import {
+  type BranchName,
+  branchNames,
   type Fetched,
   isFinished,
   lastUnmerged,
@@ -89,10 +91,10 @@ import {
   prsUnder,
   prText,
   shipBlocked,
-  type ShipLevel,
+  type ShipSettings,
   shipPlan,
   type Shipped,
-  type StackToolSetting,
+  toolFor,
   trunkOf
 } from "../domain/ship"
 import { changeView, type ChangeView, type ChunkSummary } from "../domain/view"
@@ -172,8 +174,8 @@ export class ChangeState extends Context.Service<ChangeState, {
   readonly pushPr: (number: PrNumber, write: WritePush) => Effect.Effect<void, ChangeMoved | PrNotFound | PrActionFailed>
   readonly retargetPr: (number: PrNumber, write: WritePush) => Effect.Effect<void, ChangeMoved | PrNotFound | PrActionFailed>
   readonly refreshPrs: Effect.Effect<void>
-  readonly stackTool: Effect.Effect<StackToolChoice>
-  readonly setStackTool: (setting: StackToolSetting) => Effect.Effect<StackToolChoice>
+  readonly shipSettings: Effect.Effect<ShipSettingsView>
+  readonly setShipSettings: (settings: ShipSettings) => Effect.Effect<ShipSettingsView>
 }>()("stackdiff/server/ChangeState") {
   static readonly layer = (options: { readonly baseRef: string }) =>
     Layer.effect(
@@ -545,17 +547,21 @@ export class ChangeState extends Context.Service<ChangeState, {
 
         const afterPrAction = refresh.pipe(Effect.andThen(refreshPrs))
 
-        const nextLevels = (view: ChangeView) => {
+        const nextLevels = Effect.fnUntraced(function*(view: ChangeView, settings: ShipSettings) {
           const blocked = shipBlocked(view)
-          return blocked !== null || view.branch === null
-            ? Effect.fail(new ShipBlocked({ reason: blocked ?? "" }))
-            : Effect.succeed(shipPlan({ branch: view.branch, baseRef, chunks: view.chunks, prs: view.prs }))
-        }
+          if (blocked !== null || view.branch === null) return yield* new ShipBlocked({ reason: blocked ?? "" })
+          const input = { branch: view.branch, baseRef, prs: view.prs }
+          const { shipping, bottom } = shipPlan({ ...input, chunks: view.chunks })
+          const names = branchNames(settings.branchTemplate, { ...input, chunks: shipping })
+          if (Result.isFailure(names)) return yield* new ShipBlocked({ reason: names.failure })
+          return { onto: bottom.branch, levels: shipping.map((chunk, index) => ({ chunk, branch: names.success[index]! })) }
+        })
 
         const shipLevel = Effect.fnUntraced(function*(
           current: State,
           facts: ReviewFacts,
-          level: ShipLevel<ChunkSummary>,
+          level: { readonly chunk: ChunkSummary; readonly branch: BranchName },
+          onto: string,
           id: ShipId
         ) {
           const { view } = current
@@ -576,14 +582,14 @@ export class ChangeState extends Context.Service<ChangeState, {
               message
             })
             const landed = yield* keepingWhatLanded(fresh, under === undefined ? [] : [under], message)
-            if (under === undefined || top?.head === level.onto.branch) return { commit: landed, built: fresh }
-            const tip = yield* git.fetch(level.onto.branch)
+            if (under === undefined || top?.head === onto) return { commit: landed, built: fresh }
+            const tip = yield* git.fetch(onto)
             return { commit: yield* restackOnto({ below: under.commit, onto: tip, top: landed, message }), built: fresh }
           }).pipe(Effect.provideService(Git, git), prFailure("open"))
           const opened = yield* stackTool.open({
             branch: level.branch,
             commit,
-            onto: level.onto.branch,
+            onto,
             trunk: trunkOf(baseRef),
             title,
             body,
@@ -599,12 +605,17 @@ export class ChangeState extends Context.Service<ChangeState, {
             id: PushId.make(id),
             pr: id,
             commit,
-            onto: level.onto.branch,
+            onto,
             on: lastUnmerged(inStack)?.commit ?? position.base,
             built,
             hashes: hashesOf(stack, [level.chunk.id])
           }, yield* now)
         })
+
+        const shipSettingsView = Effect.map(
+          Effect.all({ settings: store.shipSettings, choices: stackTool.choices }),
+          ({ settings, choices }) => ({ settings, ...choices })
+        )
 
         return ChangeState.of({
           views: Stream.unwrap(watched.pipe(Effect.as(SubscriptionRef.changes(state).pipe(Stream.map((current) => current.view))))),
@@ -791,15 +802,19 @@ export class ChangeState extends Context.Service<ChangeState, {
                 shipped.filter((pr) => pr.id === idOf(chunk)).map((pr) => ({ number: pr.number, url: pr.url }))
               )
             const before = yield* atHead(write.change)
+            yield* store.setShipSettings(write.settings)
             const left = write.chunks.filter((chunk) => !before.facts.shipped.some((shipped) => shipped.id === idOf(chunk)))
             if (left.length === 0) return opened(before.facts.shipped)
-            const { levels } = yield* nextLevels(before.current.view)
+            const { readiness } = toolFor(write.settings.tool, yield* stackTool.choices)
+            if (readiness._tag === "Blocked") return yield* new ShipBlocked({ reason: readiness.reason })
+            const { levels } = yield* nextLevels(before.current.view, write.settings)
             if (left.some((chunk, index) => levels[index]?.chunk.id !== chunk)) return yield* new BadSelection()
             for (const chunk of left) {
               const { current, facts } = yield* atHead(write.change)
-              const [level] = (yield* nextLevels(current.view)).levels
+              const next = yield* nextLevels(current.view, write.settings)
+              const [level] = next.levels
               if (level?.chunk.id !== chunk) return yield* new BadSelection()
-              yield* shipLevel(current, facts, level, idOf(chunk))
+              yield* shipLevel(current, facts, level, next.onto, idOf(chunk))
               yield* refresh
             }
             yield* afterPrAction
@@ -862,9 +877,8 @@ export class ChangeState extends Context.Service<ChangeState, {
             yield* afterPrAction
           }, onePrActionAtATime.withPermit),
           refreshPrs,
-          stackTool: Effect.all({ setting: store.stackTool, tool: stackTool.tool }),
-          setStackTool: (setting) =>
-            store.setStackTool(setting).pipe(Effect.andThen(Effect.all({ setting: store.stackTool, tool: stackTool.tool }))),
+          shipSettings: shipSettingsView,
+          setShipSettings: (settings) => store.setShipSettings(settings).pipe(Effect.andThen(shipSettingsView)),
           status: Effect.map(SubscriptionRef.get(state), ({ view }) => ({
             session: view.session,
             head: view.head,

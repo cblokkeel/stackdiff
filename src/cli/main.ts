@@ -14,7 +14,7 @@ import { hashText } from "../domain/hash"
 import { CommentId, EventId, MessageId, PlanId, ReplyId } from "../domain/ids"
 import { type Plan, PlanJson, PlanProblem } from "../domain/plan"
 import { SessionEventJson } from "../domain/session"
-import { StackToolSetting } from "../domain/ship"
+import { StackToolSetting, toolFor } from "../domain/ship"
 import { Git, type GitError, type NoBaseBranch, type NotABranchCommit } from "../services/git/Git"
 import {
   ensureServer,
@@ -284,18 +284,21 @@ const stackTool = Command.make(
   "stack-tool",
   {
     setting: Argument.Literals("setting", StackToolSetting.literals).pipe(
-      Argument.withDescription("detect, graphite, gh-stack or git; leave out to print the current one"),
+      Argument.withDescription("auto, graphite, gh-stack or git; leave out to print the current one"),
       Argument.optional
     )
   },
   Effect.fnUntraced(function*({ setting }) {
     const { client } = yield* connect(Option.none())
-    const choice = Option.isSome(setting)
-      ? yield* client.prs.setStackTool({ payload: { setting: setting.value } })
-      : yield* client.prs.stackTool()
-    yield* Console.log(choice.setting === "detect" ? `${choice.tool} (detected)` : `${choice.tool} (set)`)
+    const current = yield* client.prs.shipSettings()
+    const view = Option.isSome(setting)
+      ? yield* client.prs.setShipSettings({ payload: { ...current.settings, tool: setting.value } })
+      : current
+    const { tool, readiness } = toolFor(view.settings.tool, view)
+    const blocked = readiness._tag === "Blocked" ? `, ${readiness.reason}` : ""
+    yield* Console.log(`${tool} (${view.settings.tool === "auto" ? "auto" : "set"}${blocked})`)
   }, inWorktree, reportFailures)
-).pipe(Command.withDescription("Print or set the tool PRs are opened with: detect, graphite, gh-stack or git"))
+).pipe(Command.withDescription("Print or set the tool PRs are opened with: auto, graphite, gh-stack or git"))
 
 const stop = Command.make(
   "stop",

@@ -1,15 +1,15 @@
 import { BunServices } from "@effect/platform-bun"
 import { Context, Effect, FileSystem, Layer, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import type { CommitSha } from "../../domain/ids"
 import { PrNumber } from "../../domain/ids"
-import { type GitHubPr, pickTool, PrActionFailed, type Tool } from "../../domain/ship"
+import { type BranchName, type GitHubPr, PrActionFailed, toolChoices, type ToolChoices } from "../../domain/ship"
 import { Git } from "../git/Git"
 import { Store } from "../store/Store"
 
 export interface NewPr {
-  readonly branch: string
+  readonly branch: BranchName
   readonly commit: CommitSha
   readonly onto: string
   readonly trunk: string
@@ -66,7 +66,7 @@ const prFields = "number,state,isDraft,reviewDecision,comments,reviews"
 const graphite = ["--no-interactive", "--no-edit", "--no-ai"]
 
 export class StackTool extends Context.Service<StackTool, {
-  readonly tool: Effect.Effect<Tool>
+  readonly choices: Effect.Effect<ToolChoices>
   readonly open: (pr: NewPr) => Effect.Effect<OpenedPr, PrActionFailed>
   readonly push: (push: PushTo) => Effect.Effect<void, PrActionFailed>
   readonly retarget: (move: Retarget) => Effect.Effect<void, PrActionFailed>
@@ -106,18 +106,32 @@ export class StackTool extends Context.Service<StackTool, {
 
       const exists = (name: string) => fs.exists(join(commonDir, name)).pipe(Effect.orElseSucceed(() => false))
 
+      const onPath = (command: string) =>
+        Effect.map(
+          Effect.forEach((process.env.PATH ?? "").split(delimiter), (dir) =>
+            fs.exists(join(dir, command)).pipe(Effect.orElseSucceed(() => false))),
+          (found) => found.includes(true)
+        )
+
       const ghStackInstalled = run("status")("gh", ["extension", "list"]).pipe(
         Effect.map((out) => out.includes("gh-stack")),
         Effect.orElseSucceed(() => false)
       )
 
-      const tool = Effect.gen(function*() {
-        const ghStackRepo = yield* exists("gh-stack")
-        return pickTool(yield* store.stackTool, {
+      const choices = Effect.gen(function*() {
+        const gh = yield* onPath("gh")
+        return toolChoices({
+          gt: yield* onPath("gt"),
           graphiteRepo: yield* exists(".graphite_repo_config"),
-          ghStackRepo,
-          ghStackInstalled: ghStackRepo && (yield* ghStackInstalled)
+          gh,
+          ghStack: gh && (yield* ghStackInstalled),
+          ghStackRepo: yield* exists("gh-stack")
         })
+      })
+
+      const tool = Effect.gen(function*() {
+        const { tool } = yield* store.shipSettings
+        return tool === "auto" ? (yield* choices).auto : tool
       })
 
       const openedFrom = (url: string): Effect.Effect<OpenedPr, PrActionFailed> => {
@@ -185,7 +199,7 @@ export class StackTool extends Context.Service<StackTool, {
         )
 
       return StackTool.of({
-        tool,
+        choices,
         open: Effect.fn("StackTool.open")(function*(pr) {
           switch (yield* tool) {
             case "git":
@@ -228,7 +242,7 @@ export class StackTool extends Context.Service<StackTool, {
 
   static readonly layerTest = (impl: Partial<StackTool["Service"]>) =>
     Layer.succeed(StackTool)({
-      tool: Effect.succeed("git"),
+      choices: Effect.succeed(toolChoices({ gt: false, graphiteRepo: false, gh: true, ghStack: false, ghStackRepo: false })),
       open: () => Effect.die("open is not part of this test"),
       push: () => Effect.die("push is not part of this test"),
       retarget: () => Effect.die("retarget is not part of this test"),

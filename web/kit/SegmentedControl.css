@@ -28,6 +28,10 @@
   outline: 1px solid var(--color-accent);
   outline-offset: 1px;
 }
+.seg[aria-disabled="true"] {
+  color: var(--color-ink-faint);
+  cursor: not-allowed;
+}
 .seg[aria-pressed="true"] {
   background: var(--color-ink);
   color: var(--color-ground);

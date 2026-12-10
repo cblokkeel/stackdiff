@@ -3,10 +3,10 @@ import { UiHttpApi } from "effect/ui"
 import { Api } from "../../../src/api/Api"
 import { ApiClient } from "../services/ApiClient"
 
-export class StackToolChoice extends UiHttpApi.QueryService<StackToolChoice>()("stackdiff/web/change/StackToolChoice", {
+export class SavedShipSettings extends UiHttpApi.QueryService<SavedShipSettings>()("stackdiff/web/change/SavedShipSettings", {
   api: Api,
   client: ApiClient,
   group: "prs",
-  endpoint: "stackTool",
+  endpoint: "shipSettings",
   staleTime: Duration.minutes(1)
 }) {}

@@ -3,8 +3,14 @@
   grid-template-columns: 20px 1fr 128px 76px;
   gap: 12px;
   align-items: center;
-  height: 36px;
-  padding: 0 20px;
+  min-height: 36px;
+  padding: 6px 20px;
+}
+.sr-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 .sr-num {
   font: var(--text-sm) / 16px var(--font-mono);
@@ -14,6 +20,13 @@
   min-width: 0;
   font: 500 var(--text-base) / 16px var(--font-sans);
   color: var(--color-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sr-branch {
+  font: var(--text-xs) / 16px var(--font-mono);
+  color: var(--color-accent);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

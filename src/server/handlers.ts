@@ -54,8 +54,8 @@ const PrHandlers = HttpApiBuilder.group(
       push: ({ params, payload }) => state.pushPr(params.number, payload),
       retarget: ({ params, payload }) => state.retargetPr(params.number, payload),
       refresh: () => state.refreshPrs,
-      stackTool: () => state.stackTool,
-      setStackTool: ({ payload }) => state.setStackTool(payload.setting)
+      shipSettings: () => state.shipSettings,
+      setShipSettings: ({ payload }) => state.setShipSettings(payload)
     })
   })
 )

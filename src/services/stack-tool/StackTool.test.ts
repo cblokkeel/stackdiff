@@ -1,10 +1,11 @@
 import { BunServices } from "@effect/platform-bun"
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CommitSha, PrNumber } from "../../domain/ids"
+import { BranchName, defaultShipSettings } from "../../domain/ship"
 import { Git } from "../git/Git"
 import { Store } from "../store/Store"
 import { StackTool } from "./StackTool"
@@ -50,6 +51,7 @@ const git = (...args: ReadonlyArray<string>) =>
 const calls = () =>
   existsSync(join(fake, "calls"))
     ? readFileSync(join(fake, "calls"), "utf8").split("\n").filter((line) => line !== "").map((line) => line.split("\0").slice(0, -1))
+      .filter((call) => call.join(" ") !== "gh extension list")
     : []
 
 const reset = () => {
@@ -113,8 +115,10 @@ const services = () => {
   )
 }
 
+const branch = BranchName.make
+
 const pr = {
-  branch: "feature-1",
+  branch: branch("feature-1"),
   onto: "main",
   trunk: "main",
   title: "Queue frames",
@@ -135,7 +139,7 @@ describe("StackTool with git + gh", () => {
       const opened = yield* tool.open({ ...pr, commit: headCommit() })
 
       assert.deepStrictEqual(
-        [yield* tool.tool, opened, onOrigin("feature-1"), calls()],
+        [(yield* tool.choices).auto, opened, onOrigin("feature-1"), calls()],
         ["git", { number: PrNumber.make(1290), url: "https://github.invalid/acme/frames/pull/1290" }, headCommit(), [
           ["gh", "pr", "list", "--head", "feature-1", "--state", "open", "--json", "number,url"],
           ["gh", "pr", "create", "--draft", "--head", "feature-1", "--base", "main", "--title", "Queue frames", "--body", pr.body]
@@ -149,7 +153,7 @@ describe("StackTool with git + gh", () => {
       reset()
       const tool = yield* StackTool
       yield* tool.open({ ...pr, commit: baseCommit() })
-      yield* tool.open({ ...pr, branch: "feature-2", onto: "feature-1", below: [PrNumber.make(1290)], commit: headCommit() })
+      yield* tool.open({ ...pr, branch: branch("feature-2"), onto: "feature-1", below: [PrNumber.make(1290)], commit: headCommit() })
 
       assert.deepStrictEqual([onOrigin("feature-1"), onOrigin("feature-2"), calls().filter((call) => call[2] === "create")], [
         baseCommit(),
@@ -239,9 +243,9 @@ describe("StackTool with gh stack", () => {
       writeFileSync(join(repo, ".git", "gh-stack"), "{}")
       writeFileSync(join(fake, "extensions"), "gh stack\tgithub/gh-stack\tv1.0.0\n")
       const tool = yield* StackTool
-      const picked = yield* tool.tool
+      const picked = (yield* tool.choices).auto
       yield* tool.open({ ...pr, commit: baseCommit() })
-      yield* tool.open({ ...pr, branch: "feature-2", onto: "feature-1", below: [PrNumber.make(1290)], commit: headCommit() })
+      yield* tool.open({ ...pr, branch: branch("feature-2"), onto: "feature-1", below: [PrNumber.make(1290)], commit: headCommit() })
 
       assert.deepStrictEqual([picked, calls().filter((call) => call[2] !== "list")], ["gh-stack", [
         ["gh", "pr", "create", "--draft", "--head", "feature-1", "--base", "main", "--title", "Queue frames", "--body", pr.body],
@@ -259,8 +263,8 @@ describe("StackTool with Graphite", () => {
       reset()
       writeFileSync(join(repo, ".git", ".graphite_repo_config"), "{\"trunk\":\"main\"}")
       const tool = yield* StackTool
-      const picked = yield* tool.tool
-      const opened = yield* tool.open({ ...pr, branch: "feature-g", commit: headCommit() })
+      const picked = (yield* tool.choices).auto
+      const opened = yield* tool.open({ ...pr, branch: branch("feature-g"), commit: headCommit() })
       yield* tool.push({ branch: "feature-g", commit: baseCommit(), lease: headCommit() })
 
       assert.deepStrictEqual([picked, opened.number, git("rev-parse", "refs/heads/feature-g"), calls()], [
@@ -283,8 +287,8 @@ describe("StackTool with Graphite", () => {
       reset()
       writeFileSync(join(repo, ".git", ".graphite_repo_config"), "{\"trunk\":\"main\"}")
       const tool = yield* StackTool
-      yield* tool.open({ ...pr, branch: "feature-g1", commit: baseCommit() })
-      yield* tool.open({ ...pr, branch: "feature-g2", onto: "feature-g1", below: [PrNumber.make(1290)], commit: headCommit() })
+      yield* tool.open({ ...pr, branch: branch("feature-g1"), commit: baseCommit() })
+      yield* tool.open({ ...pr, branch: branch("feature-g2"), onto: "feature-g1", below: [PrNumber.make(1290)], commit: headCommit() })
 
       assert.deepStrictEqual(calls().filter((call) => call[1] === "track"), [
         ["gt", "track", "feature-g1", "--parent", "main", "--no-interactive"],
@@ -293,12 +297,55 @@ describe("StackTool with Graphite", () => {
       git("branch", "--quiet", "-D", "feature-g1", "feature-g2")
     }).pipe(Effect.provide(services())), 30_000)
 
-  it.effect("the setting overrides detection", () =>
+  it.effect("the setting overrides detection: git + gh opens the PR in a Graphite repo", () =>
     Effect.gen(function*() {
       reset()
       writeFileSync(join(repo, ".git", ".graphite_repo_config"), "{\"trunk\":\"main\"}")
-      yield* (yield* Store).setStackTool("git")
+      yield* (yield* Store).setShipSettings({ ...defaultShipSettings, tool: "git" })
+      yield* (yield* StackTool).open({ ...pr, branch: branch("feature-s"), commit: headCommit() })
 
-      assert.strictEqual(yield* (yield* StackTool).tool, "git")
+      assert.deepStrictEqual([...new Set(calls().map((call) => call[0]))], ["gh"])
+      deleteOnOrigin("feature-s")
+    }).pipe(Effect.provide(services())), 30_000)
+})
+
+describe("StackTool choices (what each tool needs here, and what Auto picks)", () => {
+  const withPath = <A, E, R>(path: string, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        process.env.PATH = path
+      }),
+      () => effect,
+      () => Effect.sync(() => (process.env.PATH = `${join(root, "bin")}:${savedPath}`))
+    )
+
+  it.effect("names why a tool can't run: no gt, no gt init, no gh stack extension, no gh", () =>
+    Effect.gen(function*() {
+      reset()
+      const ghOnly = join(root, "gh-only")
+      mkdirSync(ghOnly, { recursive: true })
+      copyFileSync(join(root, "bin", "gh"), join(ghOnly, "gh"))
+      chmodSync(join(ghOnly, "gh"), 0o755)
+      const tool = yield* StackTool
+      const reasons = Effect.map(tool.choices, ({ readiness, auto }) => [
+        ...Object.values(readiness).map((ready) => ready._tag === "Ready" ? "ready" : ready.reason),
+        auto
+      ])
+
+      const noGt = yield* withPath(`${ghOnly}:/bin`, reasons)
+      const noInit = yield* reasons
+      writeFileSync(join(fake, "extensions"), "gh stack\tgithub/gh-stack\tv1.0.0\n")
+      const extension = yield* reasons
+      writeFileSync(join(repo, ".git", ".graphite_repo_config"), "{\"trunk\":\"main\"}")
+      const graphite = yield* reasons
+      const noGh = yield* withPath("/bin", reasons)
+
+      assert.deepStrictEqual([noGt, noInit, extension, graphite, noGh], [
+        ["gt not installed", "gh stack extension not installed", "ready", "git"],
+        ["run `gt init` in this repo first", "gh stack extension not installed", "ready", "git"],
+        ["run `gt init` in this repo first", "ready", "ready", "git"],
+        ["ready", "ready", "ready", "graphite"],
+        ["gt not installed", "gh not installed", "gh not installed", "git"]
+      ])
     }).pipe(Effect.provide(services())), 30_000)
 })

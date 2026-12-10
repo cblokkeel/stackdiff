@@ -1,23 +1,42 @@
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Result, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ChunkId, PrNumber, PushId, ShipId } from "../../../src/domain/ids"
 import { ChangeAt } from "../../../src/domain/review"
-import { numberRanges, type Onto, type PrView, shipBlocked, shipPlan, type Tool, trunkOf } from "../../../src/domain/ship"
+import type { ShipSettingsView } from "../../../src/api/Api"
+import {
+  branchNames,
+  numberRanges,
+  type Onto,
+  parseTemplate,
+  type PrView,
+  type Readiness,
+  shipBlocked,
+  ShipSettings,
+  shipPlan,
+  StackToolSetting,
+  Tool,
+  toolFor,
+  trunkOf
+} from "../../../src/domain/ship"
 import { changeAt, type ChangeView } from "../../../src/domain/view"
 import { Button } from "../../kit/Button"
 import { plural, twoDigits } from "../../kit/ChunkRow"
 import { ConfirmDialog } from "../../kit/Dialog"
+import { Field } from "../../kit/Field"
+import { SegmentedControl } from "../../kit/SegmentedControl"
 import { ShipChunkRow } from "../../kit/ShipChunkRow"
 import { LiveChange } from "../queries/LiveChange"
-import { StackToolChoice } from "../queries/StackToolChoice"
+import { SavedShipSettings } from "../queries/SavedShipSettings"
 import { ApiClient } from "../services/ApiClient"
 import "./PrActions.css"
 
 export const PrActionsMessage = UiSchema.TaggedEnum({
   PressedOpen: {},
   PressedNext: { number: PrNumber },
+  PickedTool: { tool: StackToolSetting },
+  EditedTemplate: { text: Schema.String },
   MadePushId: { id: PushId },
   Updated: {},
   Confirmed: {},
@@ -34,9 +53,11 @@ export class OpenPullRequest extends Command.Service<OpenPullRequest>()("stackdi
   args: {
     change: ChangeAt,
     id: ShipId,
-    chunks: Schema.NonEmptyArray(ChunkId)
+    chunks: Schema.NonEmptyArray(ChunkId),
+    settings: ShipSettings
   },
-  success: PrActionsMessage
+  success: PrActionsMessage,
+  invalidates: () => [SavedShipSettings]
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* ApiClient
@@ -90,14 +111,37 @@ const Model = Schema.Struct({
   shipId: Schema.NullOr(ShipId),
   pushId: Schema.NullOr(PushId),
   sending: Schema.Boolean,
-  failed: Schema.NullOr(Schema.String)
+  failed: Schema.NullOr(Schema.String),
+  tool: Schema.NullOr(StackToolSetting),
+  template: Schema.NullOr(Schema.String)
 })
 type Model = typeof Model.Type
+
+const closedDraft = { tool: null, template: null } as const
 
 const toolNames: Record<Tool, string> = { graphite: "Graphite", "gh-stack": "gh stack", git: "git + gh" }
 
 const planOf = (view: ChangeView) =>
   shipPlan({ branch: view.branch ?? "", baseRef: view.base.ref, chunks: view.chunks, prs: view.prs })
+
+const draftOf = (view: ChangeView, model: Model, saved: ShipSettingsView) => {
+  const plan = planOf(view)
+  const tool = model.tool ?? saved.settings.tool
+  const text = model.template ?? saved.settings.branchTemplate
+  const template = parseTemplate(text)
+  const names = Result.flatMap(template, (parsed) =>
+    branchNames(parsed, { branch: view.branch ?? "", baseRef: view.base.ref, prs: view.prs, chunks: plan.shipping }))
+  const settings = Result.map(template, (branchTemplate): ShipSettings => ({ tool, branchTemplate }))
+  const { readiness } = toolFor(tool, saved)
+  const shippable = plan.shipping.length === 0
+    ? Result.fail("Nothing to ship")
+    : readiness._tag === "Blocked"
+    ? Result.fail(readiness.reason)
+    : Result.flatMap(names, () => settings)
+  return { ...plan, tool, text, names, shippable }
+}
+
+type Draft = ReturnType<typeof draftOf>
 
 const prCount = (count: number) => plural(count, "PR", "PRs")
 
@@ -123,31 +167,75 @@ const NextStep = (h: Html.H<PrActionsMessage>, pr: PrView, model: Model) => {
   )
 }
 
-const Dialog = (h: Html.H<PrActionsMessage>, view: ChangeView, model: Model, tool: Tool | null) => {
-  const { levels, later } = planOf(view)
+const reasonWhy = (readiness: Readiness) => readiness._tag === "Blocked" ? readiness.reason : undefined
+
+const ToolPicker = (h: Html.H<PrActionsMessage>, draft: Draft, saved: ShipSettingsView) => {
+  const options = [
+    { setting: "auto" as const, label: `Auto · ${toolNames[saved.auto]}`, disabled: undefined },
+    ...Tool.literals.map((tool) => ({ setting: tool, label: toolNames[tool], disabled: reasonWhy(saved.readiness[tool]) }))
+  ]
+  const blocked = options.filter((option) => option.disabled !== undefined)
+  return h.div.class("op-setting").children(
+    h.span.class("op-label").children("Stack tool"),
+    SegmentedControl(h, {
+      label: "Stack tool",
+      segments: options.map(({ setting, label, disabled }) => ({
+        label,
+        active: draft.tool === setting,
+        onClick: PrActionsMessage.PickedTool({ tool: setting }),
+        disabled
+      }))
+    }),
+    blocked.length > 0 && h.ul.class("op-blocked").children(
+      blocked.map(({ label, disabled }) => h.li.key(label).children(`${label}: ${disabled}`))
+    )
+  )
+}
+
+const Dialog = (h: Html.H<PrActionsMessage>, view: ChangeView, model: Model, saved: ShipSettingsView | null) => {
+  const draft = saved === null ? null : draftOf(view, model, saved)
+  const { shipping, bottom, later } = draft ?? planOf(view)
+  const names = draft !== null && Result.isSuccess(draft.names) ? draft.names.success : []
   const close = PrActionsMessage.Closed()
   const confirm = PrActionsMessage.Confirmed()
+  const refusal = draft === null
+    ? "Reading the ship settings…"
+    : Result.isFailure(draft.shippable)
+    ? draft.shippable.failure
+    : null
   return ConfirmDialog(h, {
     key: "open-pr",
     open: model.open,
     eyebrow: "Open PRs",
-    title: tool === null ? "Ship stack" : `Ship stack · via ${toolNames[tool]}`,
+    title: "Ship stack",
     meta: `${view.branch} → ${trunkOf(view.base.ref)}`,
     note: "Comments, chat and approvals stay on this machine.",
     body: [
+      draft !== null && saved !== null && h.div.class("op-settings").children(
+        ToolPicker(h, draft, saved),
+        Field(h, {
+          label: "Branch name",
+          hint: "{ticket} {chunk} {branch} {n}",
+          value: draft.text,
+          error: Result.isFailure(draft.names) ? draft.names.failure : null,
+          onInput: (text) => PrActionsMessage.EditedTemplate({ text })
+        })
+      ),
       h.div.class("op-head").children(
         h.span.class("op-label").children("One PR per chunk · bottom up")
       ),
       h.ol.class("op-rows").children(
-        levels.map(({ chunk, onto }) =>
-          ShipChunkRow(h, {
+        shipping.map((chunk, index) => {
+          const below = shipping[index - 1]
+          return ShipChunkRow(h, {
             num: chunk.num,
             title: chunk.title,
-            onto: ontoLabel(onto),
+            branch: names[index] ?? null,
+            onto: below === undefined ? ontoLabel(bottom) : twoDigits(below.num),
             adds: chunk.adds,
             dels: chunk.dels
           })
-        )
+        })
       ),
       h.div.class("op-foot").children(
         later.length > 0 && h.p.class("op-later").children(
@@ -161,10 +249,10 @@ const Dialog = (h: Html.H<PrActionsMessage>, view: ChangeView, model: Model, too
       Button(h, { tone: "ghost", label: "Cancel", kbd: "Esc", onClick: close }),
       Button(h, {
         tone: "primary",
-        label: model.sending ? "Opening…" : `Open ${prCount(levels.length)}`,
+        label: model.sending ? "Opening…" : `Open ${prCount(shipping.length)}`,
         kbd: "⌘↵",
         onClick: confirm,
-        ...(levels.length === 0 ? { disabled: "Nothing to ship" } : {})
+        ...(refusal === null ? {} : { disabled: refusal })
       })
     ],
     onSubmit: confirm,
@@ -178,16 +266,23 @@ export const PrActionsNoDeps = Html.component({
   message: PrActionsMessage,
   queries: {
     change: { query: LiveChange, args: () => ({}) },
-    tool: { query: StackToolChoice, args: () => ({}) }
+    saved: { query: SavedShipSettings, args: () => ({}) }
   }
 }).make({
   init: ($) =>
-    $.set({ open: false, shipId: null, pushId: null, sending: false, failed: null }).run(NewShipId.make(), NewPushId.make()),
+    $.set({ open: false, shipId: null, pushId: null, sending: false, failed: null, ...closedDraft }).run(
+      NewShipId.make(),
+      NewPushId.make()
+    ),
   update: ($, message) => {
     const view = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value : undefined
+    const saved = AsyncResult.isSuccess($.queries.saved) ? $.queries.saved.value : undefined
     return PrActionsMessage.match(message, {
       PressedOpen: () =>
-        view === undefined || shipBlocked(view) !== null ? $.model : $.evolve({ open: true, failed: null }),
+        view === undefined || shipBlocked(view) !== null ? $.model : $.evolve({ open: true, failed: null, ...closedDraft }),
+      PickedTool: ({ tool }) =>
+        tool !== "auto" && saved?.readiness[tool]._tag === "Blocked" ? $.model : $.evolve({ tool }),
+      EditedTemplate: ({ text }) => $.evolve({ template: text }),
       PressedNext: ({ number }) => {
         const pr = view?.prs.find((candidate) => candidate.number === number)
         const id = $.model.pushId
@@ -199,15 +294,17 @@ export const PrActionsNoDeps = Html.component({
       Updated: () => $.evolve({ sending: false, pushId: null }).run(NewPushId.make()),
       Confirmed: () => {
         const id = $.model.shipId
-        const [first, ...rest] = view === undefined ? [] : planOf(view).levels.map((level) => level.chunk.id)
-        if (view === undefined || first === undefined || id === null || $.model.sending) return $.model
+        if (view === undefined || saved === undefined || id === null || $.model.sending) return $.model
+        const draft = draftOf(view, $.model, saved)
+        const [first, ...rest] = draft.shipping.map((chunk) => chunk.id)
+        if (first === undefined || Result.isFailure(draft.shippable)) return $.model
         return $.evolve({ sending: true, failed: null }).run(
-          OpenPullRequest.make({ change: changeAt(view), id, chunks: [first, ...rest] })
+          OpenPullRequest.make({ change: changeAt(view), id, chunks: [first, ...rest], settings: draft.shippable.success })
         )
       },
-      Closed: () => $.evolve({ open: false }),
+      Closed: () => $.evolve({ open: false, ...closedDraft }),
       MadeShipId: ({ id }) => $.evolve({ shipId: id }),
-      Opened: () => $.evolve({ open: false, sending: false, shipId: null }).run(NewShipId.make()),
+      Opened: () => $.evolve({ open: false, sending: false, shipId: null, ...closedDraft }).run(NewShipId.make()),
       Failed: ({ reason }) => $.evolve({ sending: false, failed: reason })
     })
   },
@@ -216,25 +313,25 @@ export const PrActionsNoDeps = Html.component({
     const view = h.queries.change.value
     const waiting = view.prs.find((pr) => pr.next._tag !== "None")
     if (waiting !== undefined) return NextStep(h, waiting, model)
-    const { levels, later } = planOf(view)
-    if (levels.length + later.length === 0 || view.verdict._tag === "Locked") return h.span.class("op")
+    const { shipping, later } = planOf(view)
+    if (shipping.length + later.length === 0 || view.verdict._tag === "Locked") return h.span.class("op")
     const blocked = shipBlocked(view)
-    const tool = AsyncResult.isSuccess(h.queries.tool) ? h.queries.tool.value.tool : null
+    const saved = AsyncResult.isSuccess(h.queries.saved) ? h.queries.saved.value : null
     return h.span.class("op").children(
       Button(h, {
         tone: "secondary",
-        label: shipLabel(view, levels.length),
+        label: shipLabel(view, shipping.length),
         onClick: PrActionsMessage.PressedOpen(),
         ...(blocked === null ? {} : { disabled: blocked })
       }),
-      Dialog(h, view, model, tool)
+      Dialog(h, view, model, saved)
     )
   }
 })
 
 export const PrActions = PrActionsNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(LiveChange.layer, StackToolChoice.layer, OpenPullRequest.layer, UpdatePullRequest.layer).pipe(
+    Layer.mergeAll(LiveChange.layer, SavedShipSettings.layer, OpenPullRequest.layer, UpdatePullRequest.layer).pipe(
       Layer.provide(ApiClient.layer)
     )
   )

@@ -3,10 +3,10 @@ import { Effect, Layer, Ref, Stream } from "effect"
 import { HttpServer } from "effect/http"
 import { HttpApiTest } from "effect/http-api"
 import { TestClock } from "effect/testing"
-import { Api } from "../api/Api"
+import { Api, ShipBlocked } from "../api/Api"
 import { Added, type FileDiff, Modified } from "../domain/diff"
 import { type ChunkId, CommitSha, FilePath, PrNumber, PushId, ShipId } from "../domain/ids"
-import { type GitHubPr, PrActionFailed } from "../domain/ship"
+import { BranchName, BranchTemplate, defaultShipSettings, type GitHubPr, PrActionFailed, type ShipSettings, toolChoices } from "../domain/ship"
 import { Git, type TestRepo } from "../services/git/Git"
 import { type NewPr, type PushTo, type Retarget, StackTool } from "../services/stack-tool/StackTool"
 import { Store } from "../services/store/Store"
@@ -129,13 +129,14 @@ const approveFirst = Effect.fnUntraced(function*(head: CommitSha, count: number)
   return view.chunks.map((chunk) => chunk.id)
 })
 
-const open = (id: string, chunks: ReadonlyArray<ChunkId>, head = first.head) =>
+const open = (id: string, chunks: ReadonlyArray<ChunkId>, head = first.head, settings: ShipSettings = defaultShipSettings) =>
   Effect.flatMap(client, (api) =>
     api.prs.open({
       payload: {
         change: change(head),
         id: ShipId.make(id),
-        chunks: chunks as [ChunkId, ...Array<ChunkId>]
+        chunks: chunks as [ChunkId, ...Array<ChunkId>],
+        settings
       }
     }))
 
@@ -156,7 +157,7 @@ describe("PR handlers (S-20 to S-23)", () => {
           opened
         ])
         assert.deepStrictEqual((yield* Ref.get(github.calls)).open, [{
-          branch: "feature-file-a-ts",
+          branch: BranchName.make("feature-file-a-ts"),
           commit: CommitSha.make("commit-of-tree"),
           onto: "main",
           trunk: "main",
@@ -164,7 +165,7 @@ describe("PR handlers (S-20 to S-23)", () => {
           body: "Changes `a.ts`.",
           below: []
         }, {
-          branch: "feature-file-b-ts",
+          branch: BranchName.make("feature-file-b-ts"),
           commit: CommitSha.make("commit-of-tree"),
           onto: "feature-file-a-ts",
           trunk: "main",
@@ -386,14 +387,51 @@ describe("PR handlers (S-20 to S-23)", () => {
       }).pipe(Effect.scoped)
     ))
 
-  it.effect("stores the stack tool setting whole", () =>
+  it.effect("names each PR's branch from the template it ships with, and keeps those settings", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const [a, b] = yield* approveFirst(first.head, 2)
+        const settings = { tool: "git", branchTemplate: BranchTemplate.make("stack/{n}-{chunk}") } as const
+        yield* open("sh-1", [a!, b!], first.head, settings)
+
+        assert.deepStrictEqual(
+          [(yield* Ref.get(github.calls)).open.map((call) => [call.branch, call.onto]), (yield* api.prs.shipSettings()).settings],
+          [[["stack/01-file-a-ts", "main"], ["stack/02-file-b-ts", "stack/01-file-a-ts"]], settings]
+        )
+      })
+    ))
+
+  it.effect("refuses a template that names no branch, or a tool that can't run, and opens nothing", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const [a] = yield* approveFirst(first.head, 1)
+        const noTicket = yield* Effect.flip(
+          open("sh-1", [a!], first.head, { tool: "auto", branchTemplate: BranchTemplate.make("{ticket}-{chunk}") })
+        )
+        const noGt = yield* Effect.flip(open("sh-2", [a!], first.head, { ...defaultShipSettings, tool: "graphite" }))
+
+        assert.deepStrictEqual([noTicket, noGt, (yield* Ref.get(github.calls)).open], [
+          new ShipBlocked({ reason: "No ticket like LIN-482 in feature for {ticket}" }),
+          new ShipBlocked({ reason: "gt not installed" }),
+          []
+        ])
+      })
+    ))
+
+  it.effect("replaces the ship settings whole and says what each tool needs", () =>
     withRepo(() =>
       Effect.gen(function*() {
         const api = yield* client
-        const before = yield* api.prs.stackTool()
-        const after = yield* api.prs.setStackTool({ payload: { setting: "graphite" } })
+        const before = yield* api.prs.shipSettings()
+        const chosen = { tool: "gh-stack", branchTemplate: BranchTemplate.make("{ticket}-{chunk}") } as const
+        const after = yield* api.prs.setShipSettings({ payload: chosen })
+        const choices = toolChoices({ gt: false, graphiteRepo: false, gh: true, ghStack: false, ghStackRepo: false })
 
-        assert.deepStrictEqual([before.setting, after.setting], ["detect", "graphite"])
+        assert.deepStrictEqual([before, after], [
+          { settings: defaultShipSettings, ...choices },
+          { settings: chosen, ...choices }
+        ])
       })
     ))
 })

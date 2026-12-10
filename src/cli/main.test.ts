@@ -242,13 +242,18 @@ describe("chat (S-10)", () => {
 })
 
 describe("stackdiff stack-tool", () => {
-  it("prints the detected tool, stores a choice whole, and goes back to detecting", () => {
-    const outputs = [stackdiff("stack-tool"), stackdiff("stack-tool", "graphite"), stackdiff("stack-tool", "detect")]
+  it("prints the tool Auto picks, stores a choice, and goes back to auto", () => {
+    const outputs = [stackdiff("stack-tool"), stackdiff("stack-tool", "graphite"), stackdiff("stack-tool", "auto")]
+    const withoutReason = (stdout: string) => stdout.replace(/, [^)]*\)/, ")")
 
-    expect(outputs.map((output) => [output.exitCode, output.stdout])).toEqual([
-      [0, "git (detected)\n"],
+    expect(outputs.map((output) => [output.exitCode, withoutReason(output.stdout)])).toEqual([
+      [0, "git (auto)\n"],
       [0, "graphite (set)\n"],
-      [0, "git (detected)\n"]
+      [0, "git (auto)\n"]
     ])
+  }, 30_000)
+
+  it("refuses the old detect", () => {
+    expect(stackdiff("stack-tool", "detect").exitCode).not.toBe(0)
   }, 30_000)
 })
