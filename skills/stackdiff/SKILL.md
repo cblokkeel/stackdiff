@@ -55,6 +55,10 @@ git diff --find-renames $(git merge-base main HEAD) HEAD
   A type and its only caller stay together.
 - `id`: kebab-case, stable. Keep the same ids when you send a new plan, so
   the user's approvals and comments stay on them. `new-changes` is taken.
+  Ids become branch names when the user ships (`{chunk}` in the branch name
+  template, e.g. `LIN-482-write-batch`), so make them read well there: short,
+  lowercase, the chunk's purpose in two or three dash-separated words
+  (`write-batch`, `retry-commit`), not `chunk-1` or a sentence.
 - `summary`: two lines, backticks for code. The second line names what the
   chunk relies on.
 - `dependsOn`: ids of earlier chunks only.
