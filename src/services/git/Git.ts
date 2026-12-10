@@ -343,8 +343,8 @@ export class Git extends Context.Service<Git, {
           }),
           treeOf: (commit) => line(["rev-parse", "--verify", `${commit}^{tree}`]).pipe(Effect.map((tree) => TreeSha.make(tree))),
           moveHead: (branch) =>
-            run(["read-tree", "-m", `refs/heads/${branch}`]).pipe(
-              Effect.andThen(run(["symbolic-ref", "HEAD", `refs/heads/${branch}`])),
+            run(["symbolic-ref", "HEAD", `refs/heads/${branch}`]).pipe(
+              Effect.andThen(run(["reset", "--quiet", "--mixed", `refs/heads/${branch}`])),
               Effect.asVoid
             )
         })

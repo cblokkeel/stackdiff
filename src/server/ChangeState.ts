@@ -874,20 +874,21 @@ export class ChangeState extends Context.Service<ChangeState, {
             const before = yield* atHead(write.change)
             yield* store.setShipSettings(write.change, write.settings)
             const left = write.chunks.filter((chunk) => !before.facts.shipped.some((shipped) => shipped.id === idOf(chunk)))
-            if (left.length === 0) return opened(before.facts.shipped)
-            const { readiness } = toolFor(write.settings.tool, yield* stackTool.choices)
-            if (readiness._tag === "Blocked") return yield* new ShipBlocked({ reason: readiness.reason })
-            const { levels } = yield* nextLevels(before.current.view, write.settings)
-            if (left.some((chunk, index) => levels[index]?.chunk.id !== chunk)) return yield* new BadSelection()
-            for (const chunk of left) {
-              const { current, facts } = yield* atHead(write.change)
-              const next = yield* nextLevels(current.view, write.settings)
-              const [level] = next.levels
-              if (level?.chunk.id !== chunk) return yield* new BadSelection()
-              yield* shipLevel(current, facts, level, next.onto, idOf(chunk))
-              yield* refresh
+            if (left.length > 0) {
+              const { readiness } = toolFor(write.settings.tool, yield* stackTool.choices)
+              if (readiness._tag === "Blocked") return yield* new ShipBlocked({ reason: readiness.reason })
+              const { levels } = yield* nextLevels(before.current.view, write.settings)
+              if (left.some((chunk, index) => levels[index]?.chunk.id !== chunk)) return yield* new BadSelection()
+              for (const chunk of left) {
+                const { current, facts } = yield* atHead(write.change)
+                const next = yield* nextLevels(current.view, write.settings)
+                const [level] = next.levels
+                if (level?.chunk.id !== chunk) return yield* new BadSelection()
+                yield* shipLevel(current, facts, level, next.onto, idOf(chunk))
+                yield* refresh
+              }
+              yield* afterPrAction
             }
-            yield* afterPrAction
             yield* moveHeadOnto(notClosed((yield* SubscriptionRef.get(state)).view.prs))
             return opened((yield* store.facts(write.change)).shipped)
           }, onePrActionAtATime.withPermit),
