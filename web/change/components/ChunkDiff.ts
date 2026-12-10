@@ -134,6 +134,7 @@ const slotsOf = <M, R>(inline: ReadonlyArray<Inline<M, R>>): ReadonlyArray<Slot<
 
 const File = <M, R>(h: Html.H<M>, input: {
   readonly file: FileDiff
+  readonly untracked: boolean
   readonly layout: typeof Layout.Type
   readonly inline: ReadonlyArray<Inline<M, R>>
   readonly selection: LineRange | null
@@ -141,7 +142,7 @@ const File = <M, R>(h: Html.H<M>, input: {
 }) => {
   const slots = slotsOf(input.inline)
   return h.section.key(input.file.path).class("chunk-file").children(
-    FileHeader(h, { path: shownPath(input.file), ...lineCounts([input.file]) }),
+    FileHeader(h, { path: shownPath(input.file), ...lineCounts([input.file]), untracked: input.untracked }),
     DiffsContainer(h).class("chunk-file-diff")
       .onMount(
         RenderDiff({
@@ -236,6 +237,7 @@ export const ChunkDiffNoDeps = Html.component({
             const composing = composer !== null && pathOnSide(file, composer.range.side) === composer.path
             return File(h, {
               file,
+              untracked: view?.untracked.includes(file.path) ?? false,
               layout: h.props.layout,
               inline: change === null ? [] : [
                 ...(placed[index] ?? []).map(({ comment, place }) => ({

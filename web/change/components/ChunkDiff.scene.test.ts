@@ -83,6 +83,14 @@ describe("ChunkDiff", () => {
         .expect(Locator.className("chunk-diff-note")).toHaveText("Only whitespace changed since your review.")
     }))
 
+  it.effect("tags a file git does not track yet as untracked", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
+      s.loaded("files", [file]).loaded("change", { ...viewWith([]), untracked: [commitPath] })
+        .expectMount(rendered([]))
+        .expect(Locator.className("tag")).toHaveText("untracked")
+    }))
+
   it.effect("shows an open comment under the last line of its range, in pierre's slot for that line", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
