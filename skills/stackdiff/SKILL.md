@@ -1,25 +1,32 @@
 ---
 name: stackdiff
-description: Hand a finished change to the user for local review with stackdiff. Write a chunk plan for the change, open the review UI on the current branch, then wait for the user's comments and answer them with commits and replies until they approve. Use when you finish a change over ~300 lines, when the user asks to review your work locally, or mentions stackdiff.
+description: Hand a finished change to the user for local review with stackdiff, without committing it. Write a chunk plan for the uncommitted work, open the review UI, then wait for the user's comments and answer them by editing files and replying until they approve. Use when you finish a change over ~300 lines, when the user asks to review your work locally, or mentions stackdiff.
 ---
 
-stackdiff shows the current branch's diff against its base in the browser, as
-an ordered stack of chunks. You chunk your own change with a plan; stackdiff
-checks it and refuses a bad one, it never fixes it. It only reads git: never
-commit, branch or stage anything for it.
+stackdiff shows your work against its base in the browser, as an ordered stack
+of chunks: commits, staged and unstaged edits and new untracked files (not
+ignored ones). You chunk your own change with a plan; stackdiff checks it and
+refuses a bad one, it never fixes it. Don't commit, stage or branch for it: the
+review reads your files as they are, and the user ships the chunks they approve
+as stacked PRs themselves.
 
 If `stackdiff` is not found, tell the user to install it (the Install section
 of the stackdiff README), then stop.
 
-## 1. Commit, then read the diff
+## 1. Read the diff, commit nothing
 
-The review covers commits only: `HEAD` against the merge base with the base
+The review compares your files now with the merge base of `HEAD` and the base
 branch (`origin/HEAD`, else `main`, else `master`; pass `--base <ref>` if the
-branch was cut from something else). Commit first, then read the hunks:
+branch was cut from something else). Read the hunks of tracked files, then list
+the new files:
 
 ```sh
-git diff --find-renames $(git merge-base main HEAD) HEAD
+git diff --find-renames $(git merge-base origin/main HEAD)
+git ls-files --others --exclude-standard
 ```
+
+A new (untracked) file is all added lines: own it whole, or by its line numbers.
+Everything under `.stackdiff/` stays out of the review.
 
 ## 2. Write `.stackdiff/plan.json`
 
@@ -62,14 +69,14 @@ git diff --find-renames $(git merge-base main HEAD) HEAD
 - `summary`: two lines, backticks for code. The second line names what the
   chunk relies on.
 - `dependsOn`: ids of earlier chunks only.
-- `owns`, per file, by its path at `HEAD` (a deleted file by its old path):
+- `owns`, per file, by its path now (a deleted file by its old path):
   - `{ "path": "a.ts" }`: every changed line of the file (also how you own a
     pure rename or a binary file).
-  - `"new": ["12", "20-31"]`: added lines, numbered as in the file at `HEAD`
+  - `"new": ["12", "20-31"]`: added lines, numbered as in the file now
     (the `+` side of the hunk header).
   - `"old": ["4-6"]`: deleted lines, numbered as in the base file (the `-` side).
   - Ranges may include unchanged lines; only changed lines count.
-- Every changed line belongs to exactly one chunk.
+- Every changed line belongs to exactly one chunk, new files included.
 - `overview` is optional; leave it out for a small change. Node `kind` is
   `chunk` (code in this change), `outside` (existing code it plugs into) or
   `removed` (code it deletes). Edges and handoffs name node and chunk ids.
@@ -90,7 +97,8 @@ stackdiff open --plan .stackdiff/plan.json --no-browser
   lines; `OwnedTwice` also lists the `chunks` that both own them), `UnknownFile`,
   `EmptyChunk`, `DuplicateChunk`, `UnknownDependency`, `LaterDependency`,
   `UnknownChunk`, `UnknownNode`, `DuplicateNode`. Fix the plan and run it again.
-- Exit 1 "the branch moved": you committed while it checked; run it again.
+- Exit 1 "the branch moved": you switched branches while it checked; run it
+  again.
 
 Drop `--no-browser` when the user sits at the same machine. Without `--plan`
 there is no session and stackdiff shows one chunk per file. If you passed
@@ -125,38 +133,52 @@ listening. The same event can come twice: skip an `id` you already handled.
 {"type":"closed","id":"…","session":"…"}
 ```
 
-- `side` `new`: `lines` are lines of `file` at `HEAD`; `old`: lines of the base
+- `side` `new`: `lines` are lines of `file` as the user saw it; `old`: lines of the base
   file (a deleted line). `code` is the text there. `replies` is the thread so far.
-- `review_comments` / `comment`: for each comment, fix it in a commit, then
-  `stackdiff reply <id> --commit <sha> "<what you changed>"`. To disagree or
-  explain without a change: `stackdiff reply <id> "<why>"`. To ask the user:
+- `review_comments` / `comment`: take the comments one at a time. Edit the
+  files to fix it (don't commit), then right away
+  `stackdiff reply <id> --fixed "<what you changed>"`; stackdiff records your
+  files as they are then, so reply before you start the next fix. To disagree
+  or explain without a change: `stackdiff reply <id> "<why>"`. To ask the user:
   `stackdiff reply <id> --question "<question>"`; the answer comes back as an
-  `answer` event. `--commit` and `--question` don't go together.
+  `answer` event. `--fixed` and `--question` don't go together.
 - `answer`: finish that comment with the answer, as above.
 - `chat`: the user asks you about a chunk (`chunk` is its id, or `null` for the
   Overview). It is a question, not a review comment: answer it with
   `stackdiff chat <message> "<answer>"`; the answer shows in that chunk's chat.
   Explain, don't change code unless they ask. Blank lines split paragraphs and
   backticks mark code. Exit 6: no such message; skip it.
-- `approved`: the user approved every chunk at `head`, so the whole change is
-  approved. It comes once and ends the session. Tell them in one line and stop.
-  Do not push or open a PR unless they ask.
+- `approved`: the user approved every chunk at `head` (a snapshot of the
+  files), so the whole change is approved. It comes once and ends the session.
+  Tell them in one line and stop. Do not commit, push or open a PR unless they
+  ask: the user ships the chunks from stackdiff.
 - `closed`: the user ended the session. Stop.
-- `--commit` takes a commit of this branch (a short sha is fine); any other
-  is refused with exit 1.
 - `reply` exit 5: the comment is unknown or the user resolved it; skip it.
   Only the user resolves comments. Exit 4: the session ended; stop.
 - Running the same `reply` or `chat` twice posts it once, so retry a failed one as is.
 - A fix that adds lines no chunk owns lands in "New changes"; send an updated
   plan (same ids) with step 3 if they belong to a chunk.
 
-Other session commands: `stackdiff status` prints the session, `HEAD` and counts
+Other session commands: `stackdiff status` prints the session, the snapshot under review and counts
 of open, sent and addressed comments as JSON. `stackdiff close` ends the
 session when you have to stop before the user approves.
 
 Exit codes of every command: 0 done, 2 plan refused, 3 wait timed out, 4 the
 session ended, 5 unknown or resolved comment, 6 unknown chat message, 1 anything
 else (the reason is on stderr).
+
+## After the user ships
+
+The user may ship the approved chunks as stacked PRs while the rest stays under
+review. stackdiff then points `HEAD` at the top PR's branch and resets the index
+to it; your files don't change and `git status` shows only the chunks left. Keep
+working the same way: edit, reply, never commit. Don't check out another branch
+or rebase on your own.
+
+When a PR below merges and the user asks you to bring it in, run
+`git pull --no-rebase origin main` (`git stash -u` first and `git stash pop`
+after if git refuses because of your edits), then tell the user to press
+Restack in stackdiff.
 
 ## Other commands
 

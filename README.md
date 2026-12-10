@@ -1,10 +1,11 @@
 # stackdiff
 
-Review AI-written code on your machine before you push it. stackdiff shows the
-current branch's diff against its base as a stack of chunks in the browser,
-and the page follows new commits as you make them. The coding agent can chunk
-its own change with a plan (see below); without one there is one chunk per
-file, in path order.
+Review AI-written code on your machine before you push it. stackdiff shows your
+work against its base as a stack of chunks in the browser: commits, staged and
+unstaged edits and new files alike, so nothing has to be committed first. The
+page follows your files as they change. The coding agent can chunk its own
+change with a plan (see below); without one there is one chunk per file, in
+path order.
 
 ## Install
 
@@ -37,6 +38,24 @@ stackdiff open
 This starts a review server for the worktree (if one is not already running),
 prints its URL and opens it in your browser.
 
+## Uncommitted work
+
+The review compares a snapshot of your working tree with the merge base of
+`HEAD` and the base branch. The snapshot holds what is committed, staged,
+unstaged and untracked (files git ignores stay out, and so does `.stackdiff/`,
+where plans live). stackdiff writes it as a commit with git plumbing in its own
+index (`.git/stackdiff/snapshot.index`, copied from yours whenever yours
+changes); your index, files and `HEAD` never move. A file git does not track
+yet shows an "untracked" tag on its header.
+
+The server takes a snapshot every second and the page updates at once, half
+written edits included; the agent pill says when the agent is working. While
+the files stay the same no new commit is written. On a repo of 50,000 files a
+poll costs about what `git status` does (one `git add --all` into stackdiff's
+index, about 80 ms here); `write-tree` and the rest run only when something
+changed. A snapshot that any approval, comment, reply, plan or PR points at is
+kept under `refs/stackdiff/kept/`, so `git gc` never drops it.
+
 | Key | What it does |
 | --- | --- |
 | `j` / `k` | Next / previous chunk (`j` on the Overview: the first chunk left to approve) |
@@ -46,9 +65,9 @@ prints its URL and opens it in your browser.
 | `⌘↵` | Save a comment or reply, confirm a dialog |
 
 Approval is per chunk and pinned to the chunk's content: a rebase that keeps the
-content keeps it approved, and a commit that changes it shows "+1 −1 since
+content keeps it approved, and an edit that changes it shows "+1 −1 since
 approval" in the rail and opens the chunk on its interdiff (what changed since
-the commit you approved), with a toggle to the full chunk. The top bar counts
+the snapshot you approved), with a toggle to the full chunk. The top bar counts
 approved chunks ("3/9 approved"), and opening the review lands on the first chunk
 left to approve; once every chunk is approved, it lands on the page you last
 opened. The change is approved when every chunk is; nothing else approves it. The Diff menu in the top bar
@@ -56,7 +75,7 @@ sets Unified / Split and Hide whitespace for every chunk.
 
 Select lines in a diff (click a line number, shift-click another) to comment on
 them. A comment is saved at once and shows under its last line, with replies,
-Resolve and Unresolve. It follows its lines through later commits; when one of
+Resolve and Unresolve. It follows its lines through later edits; when one of
 its lines changes or goes, it turns Outdated, collapses and stays in the chunk
 it was written in. The rail marks chunks with open comments, and opening the
 review lands on the first of them.
@@ -84,20 +103,20 @@ stackdiff open --plan .stackdiff/plan.json
 
 A plan lists chunks in order, each with an id, a title, a two-line summary,
 the earlier chunks it depends on, and the lines it owns per file (the whole
-file, or `new` line ranges at head and `old` ranges for deleted lines). It can
+file, or `new` line ranges in your files now and `old` ranges for deleted lines). It can
 add Overview notes: a headline, a paragraph, a write-path diagram (nodes and
 edges, drawn with [pele](https://pele.run)) and handoffs between chunks. The
 exact format is in `skills/stackdiff/SKILL.md`.
 
-stackdiff checks the plan against the diff at head and never repairs it: a
+stackdiff checks the plan against the diff of a fresh snapshot and never repairs it: a
 changed line no chunk owns, a line two chunks own, a dependency on a later or
 unknown chunk, or an unknown file makes `open` exit 2 and print the problems
-as JSON, and nothing changes. An accepted plan is stored with the head it was
+as JSON, and nothing changes. An accepted plan is stored with the snapshot it was
 checked at. The rail then reads "chunked by <agent>", the Overview is pinned on
 top, the first open lands on it, and each chunk page shows its summary and
 links what it relies on.
 
-New commits keep the plan: each changed line is traced back to the plan's head
+Later edits keep the plan: each changed line is traced back to the plan's snapshot
 through git's own diff and keeps its chunk; a new line joins the chunk of the
 nearest planned line in its hunk (so that chunk shows as changed since your
 review); a hunk with no planned line goes to a "New changes" chunk at the end;
@@ -113,27 +132,29 @@ for your review and answers it on your machine. Nothing goes over the network.
 ```sh
 stackdiff open --plan .stackdiff/plan.json   # session s_7f3a09c1 · 5 chunks · opened in stackdiff
 stackdiff wait                               # blocks, prints one JSON event per line
-git commit -am "Sort frames before the transaction"
-stackdiff reply c-8f2 --commit ac76e94 "Sorted once before the transaction opens"
+# … edit the files, commit nothing …
+stackdiff reply c-8f2 --fixed "Sorted once before the transaction opens"
 stackdiff wait                               # … until approved or closed
 ```
 
 | Command | Does | Exits |
 |---|---|---|
 | `wait [--timeout 30m]` | Blocks until you send something and prints it: `review_comments`, `comment`, `answer`, `chat`, `approved`, `closed` | 0 events · 3 timeout · 4 session ended |
-| `reply <comment> "<text>" [--commit <sha> \| --question]` | The agent's reply under a comment: a fix (a commit of this branch), a note, or a question. The same reply twice posts once | 0 · 4 session ended · 5 unknown or resolved comment |
+| `reply <comment> "<text>" [--fixed \| --question]` | The agent's reply under a comment: a fix (it changed the files for it), a note, or a question. The same reply twice posts once | 0 · 4 session ended · 5 unknown or resolved comment |
 | `chat <message> "<text>"` | The agent's answer to a chat message; it shows in that chunk's chat. The same answer twice posts once | 0 · 4 session ended · 6 unknown message |
-| `status` | The session, `HEAD`, and counts of open, sent and addressed comments, as JSON | 0 |
+| `status` | The session, the snapshot under review, and counts of open, sent and addressed comments, as JSON | 0 |
 | `close` | Ends the session; the review carries on as a normal local review | 0 |
 
 The agent hears only what you send (R13): Send comments (`s`) hands it every
 open comment not yet sent, with your summary; Send to agent on a thread hands
 that one at once; your reply on a thread where the agent asked goes at once as
 the answer; a chat message goes at once. Approvals and Viewed never go. A thread reads Sent to agent, then
-Addressed when the agent replies with a fix commit (its claim, not your
-sign-off), or Agent asked (the rail marks the chunk). When the fix commit
-changed lines in another chunk, its reply reads "Addressed in 04 · a1c9e2f" and
-links to that chunk; the comment stays where you wrote it. Your reply on an Addressed
+Addressed when the agent replies with `--fixed` (its claim, not your
+sign-off), or Agent asked (the rail marks the chunk). A fix points at the
+snapshot taken when the agent replies; it covers what changed since the comment
+went to the agent, or since the agent's last fix after that. When it changed
+lines in another chunk, its reply reads "Addressed in 04 · a1c9e2f" and links to
+that chunk; the comment stays where you wrote it. Your reply on an Addressed
 or Sent thread reopens it for your next send. Only you resolve. Approving the
 last chunk left ends the session (the agent hears `approved` once; unapproving
 later does not reopen it); stackdiff never tells the agent to push.
@@ -172,37 +193,66 @@ the approved run from 01 up, with no gap, minus chunks already in a PR: with
 starts with two settings, then lists those chunks with the branch each one gets
 and the PR it sits on ("PR on main", "PR on 01", "PR on 02"), and says what is
 left ("04–09 not approved yet: ship them later on top"). **Open 3 PRs**
-(Cmd+Enter) opens them and saves the settings for the repo; Cancel drops your
-edits. Comments and approvals never go with the PRs.
+(Cmd+Enter) opens them, saves the tool for the repo and the branch name for this
+review; Cancel drops your edits. Comments and approvals never go with the PRs.
 
 - **Stack tool**: Auto (the default; it shows what it picks, e.g. "Auto · git +
   gh"), Graphite, gh stack or git + gh. A tool that can't run says why and can't
   be picked: "gt not installed", "run `gt init` in this repo first" (stackdiff
   never runs `gt init` for you), "gh stack extension not installed", "gh not
   installed".
-- **Branch name**: a template, `{branch}-{chunk}` by default. `{ticket}` is the
-  first `ABC-123` in the current branch name, `{chunk}` the chunk id, `{branch}`
-  the current branch, `{n}` the chunk number (`01`). On `LIN-482-frames`,
-  `{ticket}-{chunk}` names the PRs `LIN-482-write-batch`,
-  `LIN-482-commit-draft`… Each row shows its branch as you type. Open stays off,
-  with the reason under the field, when the template has an unknown field, makes
-  an invalid branch name, gives two PRs the same branch, names the current or
-  base branch, or uses `{ticket}` on a branch without one. PRs already open keep
-  their branch.
+- **Branch name**: a template with `{chunk}` (the chunk id) and `{n}` (the chunk
+  number, `01`); you type the rest. `LIN-482-{chunk}` names the PRs
+  `LIN-482-write-batch`, `LIN-482-commit-draft`… The ticket changes per stack, so
+  the template is kept per review; a new review starts from the last one used in
+  the repo (`{chunk}` the first time). Each row shows its branch as you type.
+  Open stays off, with the reason under the field, when the template has an
+  unknown field, has neither `{chunk}` nor `{n}` (every PR would get the same
+  branch), makes an invalid branch name, gives two PRs the same branch, or names
+  the current or base branch. PRs already open keep their branch.
 
 - **Each chunk is its own PR**: stackdiff builds a commit per chunk, the merge
   base plus exactly the lines of that chunk and the ones below it, in a temporary
-  index (your branch, HEAD, index and working tree are not touched), pushes it
-  to the branch the template names (`feature-write-batch`, `feature-file-src-a-ts`
-  by default; a chunk whose PR was closed ships again on `…-2`) and
-  opens a draft PR titled with the chunk title, its body the chunk summary (or
-  the file it changes, for per-file chunks). The rail marks each chunk "in #1290".
+  index, makes a local branch for it, pushes it to the branch the template names
+  (a chunk whose PR was closed ships again on `…-2`) and opens a draft PR titled
+  with the chunk title, its body the chunk summary (or the file it changes, for
+  per-file chunks). The rail marks each chunk "in #1290".
+- **Your work then sits on top of the PRs.** Once they open, stackdiff checks
+  that your files are the top PR plus the chunks left, points `HEAD` at the top
+  PR's local branch and reads that commit into the index (like
+  `git reset --mixed`). Files on disk never change, so `git status` shows only
+  what was not shipped; anything you had staged gets unstaged, as the dialog
+  says. If your files don't add up (they changed while shipping, say), the PRs
+  stay open, `HEAD` stays where it was and the dialog says why. The review
+  follows `HEAD` to the new branch: approvals, comments, chat, the session and
+  the PRs stay. The shipped chunks stay in the review, marked "in #1290".
 - **More later**: approve more chunks and the button reads **Ship 2 more**; they
-  go on top of the last PR (`#1293 → #1292`).
+  go on top of the last PR (`#1293 → #1292`) and `HEAD` moves up to the new top.
 - **Push #1290** shows when a chunk in it changed since its last push: it pushes
-  one new commit on top (never a force push).
+  one new commit on top (never a force push), moves the PR's local branch to it
+  and, when you are on that branch, resets the index to it, so `git status`
+  stays true.
 - **Restack #1291** shows when the PR under it merged: stackdiff merges the
-  base into it (`git merge-tree`, no checkout) and points the PR at the base.
+  base into it (`git merge-tree`, no checkout) and points the PR at the base. On
+  the branch you are on, it first needs the base in your files (see below).
+
+### When a PR below yours merges
+
+Say #1290 (01) merged and you are on #1291's branch with 03 and 04 still local.
+
+1. `git pull --no-rebase origin main` brings the merged work into your branch.
+   Git refuses if it would overwrite files you changed; then `git stash -u`,
+   pull, `git stash pop`.
+2. The review now diffs against the new merge base: 01 leaves the rail (its
+   lines are in `main`), 02–04 stay.
+3. Press **Restack #1291**. It pushes the restacked commit and points the PR at
+   `main`. Your local branch keeps your merge commit (same files); stackdiff only
+   moves a local branch that is still where it last pushed it.
+
+Pressing Restack before step 1 refuses with "run git pull origin main … then
+Restack", since moving your branch would make `git status` show main's changes as
+undone. Push refuses the same way when the PR holds commits your files don't
+(someone pushed to it on GitHub): pull them first.
 
 Every action runs only when you press it. The status of each PR (Draft,
 Published, Waiting for changes · 3, Approved, Merged, Closed) is read from GitHub
@@ -267,7 +317,7 @@ The code uses [Effect](https://effect.website) 4 and runs on Bun.
 | `src/domain/` | Pure code: Schema types (diff, chunk, stack, plan, review, comments, chat, session, ship, view) and pure functions. No IO. |
 | `src/services/` | One service per outside system, each with a real and a test Layer: `git/`, `store/` (SQLite), `stack-tool/` (Graphite, gh stack or git + gh). |
 | `src/api/` | The one HttpApi contract the server, CLI and browser share. |
-| `src/server/` | Handlers, ChangeState (watches the branch and derives the view), slices (builds PR commits), the daemon, the static web app. |
+| `src/server/` | Handlers, ChangeState (snapshots the worktree, derives the view, moves `HEAD` after a ship), slices (builds PR commits), the daemon, the static web app. |
 | `src/cli/` | The `stackdiff` command: parse, start the server if needed, call, print. |
 | `web/` | The Effect UI app: `main.ts` (entry), `App.ts`, `routes.ts`. |
 | `web/kit/` | Design-system pieces and CSS (tokens, Button, ChatInput, ChatMessage, ChunkRow, CommentCard, Dialog, FileHeader, Handoff, Kbd, OverviewRow, Tag, ThreadFooter, …). Imports no app code. |
@@ -282,7 +332,7 @@ Imports point one way:
 - `services` and `api` import `domain`.
 - `server` imports `api`, `services` and `domain`.
 - `cli` imports `api` and `domain`, plus `server/daemon` and `server/main` to start and run the
-  server, and `services/git` to read the worktree's branch and head and resolve `reply --commit`.
+  server, and `services/git` to read the worktree's branch.
 - `web` imports `api` and `domain` types.
 
 Tests sit next to the file they test, as `*.test.ts`.

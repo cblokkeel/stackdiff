@@ -41,7 +41,7 @@ what it relies on (S-09). Chunk files are fetched by hash and head; a draft keep
 none) that lasts until the change is approved (the last chunk approved) or closed. What reaches the agent is a log of events with ids, in order
 (`review_comments` on Send, `comment` on Send to agent, `answer` when you reply where it asked, `approved`,
 `closed`); `wait` long-polls for the undelivered ones and the next `wait` counts them delivered, so nothing is
-lost and the offline queue is just the undelivered rows (S-41). `reply` takes one of Note, Fix (`--commit`) or
+lost and the offline queue is just the undelivered rows (S-41). `reply` takes one of Note, Fix (`--commit` then, `--fixed` since feature 7) or
 Question (`--question`). Comment state gains Sent, Asked and Addressed, derived from the thread's last move;
 your reply reopens a thread for the next send, and a thread the agent is in stays at the code that replaced
 its lines. The agent pill (waiting, working, offline, ended) is derived from the log and the waits open right
@@ -60,8 +60,8 @@ marked "from removed chunk".
 approved prefix (01..k all approved, no gap: `approvedPrefix`) minus what is already in an open or merged PR, and
 opens one draft PR per chunk on the PR of the chunk below, titled and described from the chunk. Each PR's commit
 is built with git plumbing from the merge base plus exactly the lines of its chunk and the ones below, so your
-branch, index and working tree never move; its branch comes from the repo's branch name template
-(`{branch}-{chunk}` by default; `{ticket}`, `{chunk}`, `{branch}`, `{n}`), parsed once into a `BranchTemplate` and
+branch, index and working tree never move while it builds them; its branch comes from the repo's branch name template
+(then `{branch}-{chunk}` by default with `{ticket}` and `{branch}`; since feature 7 only `{chunk}` and `{n}`), parsed once into a `BranchTemplate` and
 rendered by `branchNames`, which refuses an invalid ref, two PRs on one branch, the current or base branch, or a
 missing ticket. Branch names are facts at ship time: open PRs keep theirs. Chunks approved later ship on top ("Ship 2 more"). Push sends one new commit when a shipped
 chunk changed (S-21), Restack merges the base into a PR whose lower PR merged and retargets it. Opened PRs (one
@@ -74,6 +74,26 @@ its branch as you type; Open saves both as one `ShipSettings` value, replaced wh
 tool too).
 Code only, never review data (R12). By user decision this replaces the first build, where Open PR ticked chunks
 (pulling in what they depend on) into one PR with a drafted title and description: the goal is a stack, not one PR.
+
+**7. Review uncommitted work** — the agent writes a change and commits nothing; the review head is a snapshot
+of the working tree (committed, staged, unstaged and untracked files, not ignored ones, not `.stackdiff/`), a commit
+written with git plumbing in stackdiff's own index (`Git.snapshot`), so the user's index, files and HEAD never move.
+The index is copied from the user's whenever theirs changes; each 1 s poll runs `git add --all` into it and writes a
+new commit only when that index changed (measured on 50,000 files: about what `git status` costs, ~80 ms). The
+snapshot's parent is HEAD and its date is HEAD's, so the same files give the same sha, even after a restart. Every
+commit a fact points at (`commitsIn`: approvals, comments, fixes, handings, plans, pushes, the approved event) is kept
+under `refs/stackdiff/kept/<sha>`. Approvals, comment anchors, interdiffs, 409 checks and sends work on snapshot shas
+unchanged; plans, `open` and `close` no longer carry a head (the server checks a plan against a fresh snapshot). The
+view lists untracked files and the file header tags them. `reply --fixed` replaces `--commit`: the server stamps the
+fix with the snapshot at the reply and the one it started from (`fixedSince`: when the comment was handed to the agent,
+or the agent's last fix since then), and "Addressed in 04" diffs the two. Branch names: `{chunk}` and `{n}` only, the
+template kept per review (`ship_templates`) and offered from the repo's last one; a template without either field is
+refused. After a ship, stackdiff checks the files are the top PR plus the unshipped chunks (`sliceTree` against the
+PR's tree), points HEAD at the top PR's local branch and resets the index to it (`git reset --mixed`), so `git status`
+shows only what was not shipped. Each shipped PR gets a local branch; Push and Restack move it when it is still at the
+last push, reset the index when HEAD is on it, and refuse on HEAD's branch when the files would not match. The review
+follows HEAD through a `review_moves` fact: the Store resolves a (branch, base) to the review it moved from, so every
+fact stays keyed by the first change and nothing is copied.
 
 **Smaller items** — `bun run build` compiles one executable per platform with the web app embedded, a `v*` tag
 releases them, and `scripts/install.sh` installs one. `open` restarts a server whose version or code (a hash of the
@@ -144,7 +164,22 @@ state never know which tool ran.
 - Shipping one PR per chunk dropped the facts of PRs that held several chunks or the whole branch (migration
   `0010_prs_one_chunk`); those PRs stay on GitHub, and their chunks read as not shipped.
 - A chunk whose PR was closed ships again on its branch name plus `-2`, since the closed PR's branch may still exist.
-- `{ticket}` matches uppercase keys only (`LIN-482`, not `lin-482`).
+- Kept snapshots are never pruned: `refs/stackdiff/kept/` grows with every review. Drop them with
+  `git for-each-ref --format='delete %(refname)' refs/stackdiff | git update-ref --stdin`.
+- The live snapshot is only kept once a fact points at it; a server left with no edits for over two weeks while
+  `git gc` runs could lose it until the next edit or restart writes it again.
+- Each poll scans the worktree (`git add --all`); there is no file watcher or fsmonitor use yet.
+- The untracked list is read when the snapshot changes; `git add` of a new file with no edit updates the tag on
+  the next change of the user's index.
+- `.stackdiff/` stays out of the snapshot even if the repo tracks it.
+- "Addressed in 04" covers everything that changed between the comment's handing (or the agent's previous fix) and
+  the reply: an agent that fixes two comments before replying to either shows both fixes on the second reply.
+  Fixes from before `--fixed` (old `--commit` replies) point nowhere.
+- Restack on the branch you are on needs the base in your files first (`git pull origin main`); your branch then
+  keeps your merge commit while the PR gets stackdiff's (same files). Push refuses on your branch when the PR holds
+  commits your files don't.
+- When HEAD can't move after a ship (the files don't add up), the PRs stay open and HEAD stays; the next Open moves it.
+- The interdiff note still says "the commit you approved" for a snapshot.
 - Comments can't be edited or deleted yet.
 - An agent that dies while working shows "working" until its next `wait`: the server only sees open requests.
 - Events name chunks by id (`commit-draft`), not by number, since numbers change.
