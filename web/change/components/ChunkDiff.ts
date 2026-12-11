@@ -21,6 +21,8 @@ import { FileHeader } from "../../kit/FileHeader"
 import { ChunkFiles } from "../queries/ChunkFiles"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
+import { PickedLines } from "./AskInChat"
+import { chatOff } from "./ChatPanel"
 import "./ChunkDiff.css"
 import { CommentComposer } from "./CommentComposer"
 import { CommentThread } from "./CommentThread"
@@ -93,9 +95,6 @@ export const RenderDiff = Mount.makeStream(
 )
 
 const DiffsContainer = Html.customElement({ tag: "diffs-container" })
-
-const Composer = Schema.Struct({ path: FilePath, range: LineRange, head: CommitSha })
-type Composer = typeof Composer.Type
 
 const ChunkDiffMessage = UiSchema.TaggedEnum({
   SelectedLines: { path: FilePath, range: LineRange },
@@ -197,7 +196,7 @@ const Thread = <M>(h: Html.H<M>, comment: CommentView, change: ChangeAt, agent: 
 export const ChunkDiffNoDeps = Html.component({
   name: "ChunkDiff",
   props: ChunkDiffProps,
-  model: Schema.Struct({ composer: Schema.NullOr(Composer), collapsed: Schema.Array(FilePath) }),
+  model: Schema.Struct({ composer: Schema.NullOr(PickedLines), collapsed: Schema.Array(FilePath) }),
   message: ChunkDiffMessage,
   queries: {
     files: {
@@ -242,6 +241,7 @@ export const ChunkDiffNoDeps = Html.component({
         if (files.length === 0) return h.p.class("chunk-diff-note").children(emptyNote(h.props))
         const change = view === undefined ? null : changeAt(view)
         const agent = view === undefined ? null : listeningAgent(view)
+        const off = view === undefined ? null : chatOff(view)
         const here = view?.comments.filter((comment) => shownIn(comment) === h.props.chunk) ?? []
         const placed = files.map((file) => placedOn(file, here, h.props.since))
         const drawn = new Set(placed.flat().map(({ comment }) => comment.id))
@@ -270,7 +270,8 @@ export const ChunkDiffNoDeps = Html.component({
                         change: { ...change, head: composer.head },
                         chunk: h.props.chunk,
                         path: composer.path,
-                        range: composer.range
+                        range: composer.range,
+                        chatOff: off
                       },
                       onEmit: { Closed: () => ChunkDiffMessage.ClosedComposer() }
                     })

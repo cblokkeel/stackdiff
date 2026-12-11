@@ -1,19 +1,27 @@
+import type { Renderer } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Kbd } from "./Kbd"
 import "./ChatInput.css"
 
 export const ChatInput = <M>(h: Html.H<M>, props: {
   readonly context: string
+  readonly onDropContext?: M
   readonly placeholder: string
   readonly hint: string
   readonly value: string
   readonly off: boolean
+  readonly field: Renderer.Ref<HTMLTextAreaElement>
   readonly onInput: (value: string) => M
   readonly onSend: M
 }) =>
   h.div.class("ci").attr("data-off", `${props.off}`).children(
-    h.span.class("ci-chip").children(props.context),
-    h.textarea.class("ci-field").attr("aria-label", props.placeholder).attr("placeholder", props.placeholder)
+    h.span.class("ci-chip").children(
+      props.context,
+      props.onDropContext !== undefined &&
+        h.button.class("ci-chip-drop").attr("type", "button").attr("aria-label", `Drop ${props.context}`)
+          .on("click", props.onDropContext)
+    ),
+    h.textarea.class("ci-field").ref(props.field).attr("aria-label", props.placeholder).attr("placeholder", props.placeholder)
       .attr("rows", "2")
       .attr("disabled", props.off ? "" : undefined)
       .value(props.value)

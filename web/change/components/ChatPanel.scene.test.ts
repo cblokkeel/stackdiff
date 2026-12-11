@@ -1,14 +1,16 @@
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { HtmlCommand } from "effect/ui/html"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator, Story } from "effect/ui/testing"
 import type { ChatEntry } from "../../../src/domain/chat"
-import { ChunkId, CommitSha, ContentHash, MessageId, SessionId } from "../../../src/domain/ids"
+import { ChunkId, CommitSha, ContentHash, FilePath, MessageId, SessionId } from "../../../src/domain/ids"
 import type { Page } from "../../../src/domain/review"
 import type { AgentStatus } from "../../../src/domain/session"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
+import { AskInChat, AskInChatMessage, type Asking } from "./AskInChat"
 import { clockTime } from "./CommentThread"
-import { ChatPanelMessage, ChatPanelNoDeps, NewMessageId, SendChat } from "./ChatPanel"
+import { ChatField, ChatPanelMessage, ChatPanelNoDeps, NewMessageId, SendChat } from "./ChatPanel"
 
 const chunk = (num: number, id: string): ChunkSummary => ({
   id: ChunkId.make(id),
@@ -128,6 +130,53 @@ describe("ChatPanel (S-10, aB1sCrO3GJ)", () => {
         .keydown(box, "Enter")
         .expectExact(send)
         .resolve(SendChat, ChatPanelMessage.SucceededSend())
+    }))
+
+  const picked = CommitSha.make("0ld5eed")
+  const asking: Asking = {
+    lines: { path: FilePath.make("src/frames/commit.ts"), range: { side: "new", start: 145, end: 156 }, head: picked },
+    text: "Why throw here?"
+  }
+  const chip = Locator.className("ci-chip")
+  const drop = HtmlLocator.role("button", { name: "Drop Chunk 04 · commit.ts L145–156" })
+
+  it.effect("takes lines asked about from a comment box: a chip names them, the text moves in, the input gets focus", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
+      s.loaded("change", viewWith({ _tag: "Waiting" }))
+        .type(box, "Also:")
+        .shared(AskInChat, asking)
+        .sent(AskInChat, AskInChatMessage.Took())
+        .expectExact(HtmlCommand.Focus.make({ ref: ChatField }))
+        .resolve(HtmlCommand.Focus, { found: true })
+        .expect(chip).toHaveText("Chunk 04 · commit.ts L145–156")
+        .expect(box).toHaveValue("Also:\nWhy throw here?")
+        .click(drop)
+        .expect(chip).toHaveText("Chunk 04")
+    }))
+
+  it.effect("sends the lines with the next message, at the head they were picked at, then drops the chip", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
+      const about = { path: asking.lines.path, range: asking.lines.range }
+      s.loaded("change", viewWith({ _tag: "Waiting" }))
+        .shared(AskInChat, asking)
+        .sent(AskInChat, AskInChatMessage.Took())
+        .resolve(HtmlCommand.Focus, { found: true })
+        .keydown(box, "Enter")
+        .resolve(NewMessageId, ChatPanelMessage.MadeMessageId({ id }))
+        .expectExact(SendChat.make({ write: { change: { ...change, head: picked }, id, on: commitDraft, about, body: "Why throw here?" } }))
+        .resolve(SendChat, ChatPanelMessage.SucceededSend())
+        .expect(chip).toHaveText("Chunk 04")
+        .expect(box).toHaveValue("")
+    }))
+
+  it.effect("shows the lines a message asked about above its text", () =>
+    Effect.gen(function*() {
+      const quote = { ...asking.lines, commit: picked, lines: ["throw new VersionConflict()"] }
+      const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
+      s.loaded("change", viewWith({ _tag: "Waiting" }, [{ ...question, quote }]))
+        .expect(Locator.inside(yours, Locator.className("chat-quote"))).toHaveText("commit.ts L145–156")
     }))
 
   it.effect("turns the input off with the reason without a session, and keeps past messages after it ends", () =>

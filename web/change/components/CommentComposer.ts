@@ -6,6 +6,7 @@ import { ChunkId, CommentId, FilePath } from "../../../src/domain/ids"
 import { ChangeAt } from "../../../src/domain/review"
 import { Button } from "../../kit/Button"
 import { ApiClient, settleWrite, WriteFailure } from "../services/ApiClient"
+import { AskInChat, AskInChatMessage } from "./AskInChat"
 import "./CommentComposer.css"
 import { rangeLabel } from "./CommentThread"
 
@@ -17,6 +18,7 @@ export const CommentComposerMessage = UiSchema.TaggedEnum({
   ChangedBody: { text: Schema.String },
   Submitted: {},
   Cancelled: {},
+  PressedAskInChat: {},
   SucceededComment: {},
   FailedComment: { failure: ComposerFailure }
 })
@@ -67,7 +69,13 @@ const failureNote = {
 
 export const CommentComposerNoDeps = Html.component({
   name: "CommentComposer",
-  props: Schema.Struct({ change: ChangeAt, chunk: ChunkId, path: FilePath, range: LineRange }),
+  props: Schema.Struct({
+    change: ChangeAt,
+    chunk: ChunkId,
+    path: FilePath,
+    range: LineRange,
+    chatOff: Schema.NullOr(Schema.String)
+  }),
   model: Schema.Struct({
     id: Schema.NullOr(CommentId),
     body: Schema.String,
@@ -89,6 +97,12 @@ export const CommentComposerNoDeps = Html.component({
       return $.evolve({ saving: true, failed: null }).run(WriteComment.make({ change, id, chunk, path, range, body }))
     },
     Cancelled: ($) => $.emit(CommentComposerEvents.Closed()),
+    PressedAskInChat: ($) => {
+      const { change, path, range, chatOff } = $.props
+      if (chatOff !== null) return $.model
+      const asking = { lines: { path, range, head: change.head }, text: $.model.body.trim() }
+      return $.send(AskInChat, AskInChatMessage.Asked({ asking })).emit(CommentComposerEvents.Closed())
+    },
     SucceededComment: ($) => $.evolve({ saving: false, body: "" }).emit(CommentComposerEvents.Closed()),
     FailedComment: ($, { failure }) => $.evolve({ saving: false, failed: failure })
   },
@@ -115,6 +129,12 @@ export const CommentComposerNoDeps = Html.component({
         model.failed !== null && h.p.class("composer-error").attr("role", "alert").children(failureNote[model.failed]),
         h.div.class("composer-foot").children(
           h.span.class("composer-note").children("Stays on this machine until you send it."),
+          Button(h, {
+            tone: "ghost",
+            label: "Ask in chat",
+            onClick: CommentComposerMessage.PressedAskInChat(),
+            ...(h.props.chatOff === null ? {} : { disabled: h.props.chatOff })
+          }),
           Button(h, { tone: "ghost", label: "Cancel", kbd: "Esc", onClick: CommentComposerMessage.Cancelled() }),
           h.button.class("btn").attr("type", "submit").attr("data-tone", "primary").children(
             h.span.class("btn-label").children(model.saving ? "Saving…" : "Comment"),

@@ -45,11 +45,13 @@
 }
 .composer-foot {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 6px;
 }
 .composer-note {
-  flex: 1;
+  flex: 1 0 100%;
   font: var(--text-xs) / 16px var(--font-mono);
   color: var(--color-ink-faint);
 }

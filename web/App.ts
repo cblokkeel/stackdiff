@@ -1,8 +1,9 @@
 import { Schema } from "effect"
-import { Head, Router, UiSchema } from "effect/ui"
+import { Component, Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import "./App.css"
 import type { Page } from "../src/domain/review"
+import { AskInChat } from "./change/components/AskInChat"
 import { ChatPanel } from "./change/components/ChatPanel"
 import { Rail, type RailAt } from "./change/components/Rail"
 import { TopBar } from "./change/components/TopBar"
@@ -34,7 +35,7 @@ const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute }
 })
 
-export const App = Html.component({
+const AppNoDeps = Html.component({
   name: "App",
   props: Schema.Struct({ route: AppRoute }),
   model: Schema.Struct({ route: AppRoute }),
@@ -72,3 +73,5 @@ export const App = Html.component({
     )
   }
 })
+
+export const App = AppNoDeps.pipe(Component.provide([AskInChat]))

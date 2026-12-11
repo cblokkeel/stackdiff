@@ -1,9 +1,10 @@
 import { Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, UiSchema } from "effect/ui"
-import { Html } from "effect/ui/html"
+import { Html, HtmlCommand } from "effect/ui/html"
 import { WriteChat } from "../../../src/api/Api"
-import { MessageId } from "../../../src/domain/ids"
+import type { Anchor, Quote } from "../../../src/domain/comments"
+import { type FilePath, MessageId } from "../../../src/domain/ids"
 import { Page } from "../../../src/domain/review"
 import { changeAt, type ChangeView, type ChatLine, chatOn, listeningAgent } from "../../../src/domain/view"
 import { CodeText } from "../../components/CodeText"
@@ -12,15 +13,21 @@ import { ChatMessage } from "../../kit/ChatMessage"
 import { twoDigits } from "../../kit/ChunkRow"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient, settleWrite, WriteFailure } from "../services/ApiClient"
-import { clockTime } from "./CommentThread"
+import { AskInChat, AskInChatMessage, Asking, PickedLines } from "./AskInChat"
+import { clockTime, rangeLabel } from "./CommentThread"
 import "./ChatPanel.css"
+
+const ChatFailure = Schema.Literals([...WriteFailure.literals, "RangeNotInChunk"])
+type ChatFailure = typeof ChatFailure.Type
 
 export const ChatPanelMessage = UiSchema.TaggedEnum({
   ChangedDraft: { text: Schema.String },
+  GotAsk: { asking: Asking },
+  DroppedLines: {},
   PressedSend: {},
   MadeMessageId: { id: MessageId },
   SucceededSend: {},
-  FailedSend: { failure: WriteFailure }
+  FailedSend: { failure: ChatFailure }
 })
 type ChatPanelMessage = typeof ChatPanelMessage.Type
 
@@ -32,6 +39,7 @@ export class SendChat extends Command.Service<SendChat>()("stackdiff/web/change/
     const api = yield* ApiClient
     return ({ write }) =>
       api.change.chat({ payload: write }).pipe(
+        Effect.catchTag("RangeNotInChunk", () => Effect.succeed(ChatPanelMessage.FailedSend({ failure: "RangeNotInChunk" }))),
         settleWrite<ChatPanelMessage>({
           saved: ChatPanelMessage.SucceededSend(),
           failed: (failure) => ChatPanelMessage.FailedSend({ failure })
@@ -48,13 +56,25 @@ export const NewMessageId = Command.make(
 
 const failureNote = {
   ChangeMoved: "The branch changed before this was sent. Nothing was sent.",
-  Unsaved: "Couldn't send. Press Enter to try again."
-} satisfies Record<WriteFailure, string>
+  Unsaved: "Couldn't send. Press Enter to try again.",
+  RangeNotInChunk: "These lines aren't all in this chunk. Drop them, or pick lines inside one hunk."
+} satisfies Record<ChatFailure, string>
 
-const offReason = (view: ChangeView) =>
-  view.session === null
+export const chatOff = (view: ChangeView) => {
+  if (listeningAgent(view) !== null) return null
+  return view.session === null
     ? "Chat goes to the coding agent. It's off until an agent opens this review with a plan."
     : "The agent's session ended, so chat is off. Past messages stay here."
+}
+
+export const ChatField = Html.ref("ChatField", "textarea")
+
+const fileName = (path: FilePath) => path.slice(path.lastIndexOf("/") + 1)
+
+const linesLabel = (lines: Anchor) =>
+  `${fileName(lines.path)} ${rangeLabel(lines.range)}`
+
+const withText = (draft: string, text: string) => [draft.trim(), text].filter((part) => part !== "").join("\n")
 
 const contextOf = (view: ChangeView, page: Page) => {
   if (page._tag === "Overview") return "Overview · whole change"
@@ -67,9 +87,15 @@ const fromNote = (from: Page | null) => {
   return from._tag === "Overview" ? " · from the Overview" : ` · from removed chunk ${from.id}`
 }
 
+const QuoteChip = <M>(h: Html.H<M>, quote: Quote) =>
+  h.span.class("chat-quote").attr("title", quote.path).children(linesLabel(quote))
+
 const Line = <M>(h: Html.H<M>, line: ChatLine) => {
   const time = `${clockTime(line.createdAt)}${fromNote(line.from)}`
-  const body = line.body.split(/\n\s*\n/).map((paragraph) => h.p(CodeText(h, paragraph)))
+  const body = [
+    line.quote !== null && QuoteChip(h, line.quote),
+    ...line.body.split(/\n\s*\n/).map((paragraph) => h.p(CodeText(h, paragraph)))
+  ]
   return line.author._tag === "You"
     ? ChatMessage(h, { role: "user", initials: "Y", author: "You", time, body })
     : ChatMessage(h, { role: "assistant", initials: line.author.name.slice(0, 1), author: line.author.name, time, body })
@@ -77,10 +103,13 @@ const Line = <M>(h: Html.H<M>, line: ChatLine) => {
 
 const Panel = (h: Html.H<ChatPanelMessage>, view: ChangeView, page: Page, model: {
   readonly draft: string
-  readonly failed: WriteFailure | null
+  readonly lines: PickedLines | null
+  readonly failed: ChatFailure | null
 }) => {
   const lines = chatOn(view, page)
   const agent = listeningAgent(view)
+  const off = chatOff(view)
+  const context = contextOf(view, page)
   const about = page._tag === "Overview" ? "the whole change" : "this chunk"
   return h.aside.class("chat").attr("aria-label", "Chat").children(
     h.header.class("chat-head").children(h.h2.class("chat-title").children("Chat")),
@@ -92,11 +121,14 @@ const Panel = (h: Html.H<ChatPanelMessage>, view: ChangeView, page: Page, model:
     ),
     h.div.class("chat-compose").children(
       ChatInput(h, {
-        context: contextOf(view, page),
+        ...(model.lines === null
+          ? { context }
+          : { context: `${context} · ${linesLabel(model.lines)}`, onDropContext: ChatPanelMessage.DroppedLines() }),
         placeholder: page._tag === "Overview" ? "Ask how the chunks connect…" : "Ask about this chunk…",
-        hint: agent === null ? offReason(view) : `Goes to ${agent} at once. Never to GitHub.`,
+        hint: off ?? `Goes to ${agent} at once. Never to GitHub.`,
         value: model.draft,
-        off: agent === null,
+        off: off !== null,
+        field: ChatField,
         onInput: (text) => ChatPanelMessage.ChangedDraft({ text }),
         onSend: ChatPanelMessage.PressedSend()
       }),
@@ -108,27 +140,46 @@ const Panel = (h: Html.H<ChatPanelMessage>, view: ChangeView, page: Page, model:
 export const ChatPanelNoDeps = Html.component({
   name: "ChatPanel",
   props: Schema.Struct({ page: Page }),
-  model: Schema.Struct({ draft: Schema.String, id: Schema.NullOr(MessageId), failed: Schema.NullOr(WriteFailure) }),
+  model: Schema.Struct({
+    draft: Schema.String,
+    lines: Schema.NullOr(PickedLines),
+    id: Schema.NullOr(MessageId),
+    failed: Schema.NullOr(ChatFailure)
+  }),
   message: ChatPanelMessage,
-  queries: { change: { query: LiveChange, args: () => ({}) } }
+  queries: { change: { query: LiveChange, args: () => ({}) } },
+  reads: {
+    asking: {
+      provider: AskInChat,
+      onChange: (asking) => asking === null ? undefined : ChatPanelMessage.GotAsk({ asking })
+    }
+  }
 }).make({
-  init: () => ({ draft: "", id: null, failed: null }),
+  init: () => ({ draft: "", lines: null, id: null, failed: null }),
   update: ($, message) => {
     const view = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value : undefined
     const body = $.model.draft.trim()
     const ready = view !== undefined && listeningAgent(view) !== null && body !== "" ? view : undefined
-    const send = (id: MessageId) =>
-      ready === undefined
-        ? $.evolve({ id })
-        : $.evolve({ id, failed: null }).run(SendChat.make({ write: { change: changeAt(ready), id, on: $.props.page, about: null, body } }))
+    const send = (id: MessageId) => {
+      if (ready === undefined) return $.evolve({ id })
+      const { lines } = $.model
+      const change = lines === null ? changeAt(ready) : { ...changeAt(ready), head: lines.head }
+      const about = lines === null ? null : { path: lines.path, range: lines.range }
+      return $.evolve({ id, failed: null }).run(SendChat.make({ write: { change, id, on: $.props.page, about, body } }))
+    }
     return ChatPanelMessage.match(message, {
       ChangedDraft: ({ text }) => $.evolve({ draft: text }),
+      GotAsk: ({ asking }) =>
+        $.evolve({ lines: asking.lines, draft: withText($.model.draft, asking.text), failed: null })
+          .send(AskInChat, AskInChatMessage.Took())
+          .run(HtmlCommand.Focus.make({ ref: ChatField }).pipe(Command.asNoop)),
+      DroppedLines: () => $.evolve({ lines: null, failed: null }),
       PressedSend: () => {
         if (ready === undefined) return $.model
         return $.model.id === null ? $.run(NewMessageId.make()) : send($.model.id)
       },
       MadeMessageId: ({ id }) => send(id),
-      SucceededSend: () => $.evolve({ draft: "", id: null }),
+      SucceededSend: () => $.evolve({ draft: "", lines: null, id: null }),
       FailedSend: ({ failure }) => $.evolve({ failed: failure })
     })
   },
