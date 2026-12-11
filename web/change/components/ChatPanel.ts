@@ -108,6 +108,7 @@ const Line = <M>(h: Html.H<M>, line: ChatLine) => {
 const Panel = (h: Html.H<ChatPanelMessage>, view: ChangeView, page: Page, model: {
   readonly draft: string
   readonly lines: PickedLines | null
+  readonly sending: boolean
   readonly failed: ChatFailure | null
 }) => {
   const lines = chatOn(view, page)
@@ -132,6 +133,7 @@ const Panel = (h: Html.H<ChatPanelMessage>, view: ChangeView, page: Page, model:
         hint: off ?? `Goes to ${agent} at once. Never to GitHub.`,
         value: model.draft,
         off: off !== null,
+        sending: model.sending,
         field: ChatField,
         onInput: (text) => ChatPanelMessage.ChangedDraft({ text }),
         onSend: ChatPanelMessage.PressedSend()
@@ -148,6 +150,7 @@ export const ChatPanelNoDeps = Html.component({
     draft: Schema.String,
     lines: Schema.NullOr(PickedLines),
     id: Schema.NullOr(MessageId),
+    sending: Schema.Boolean,
     failed: Schema.NullOr(ChatFailure)
   }),
   message: ChatPanelMessage,
@@ -159,17 +162,17 @@ export const ChatPanelNoDeps = Html.component({
     }
   }
 }).make({
-  init: () => ({ draft: "", lines: null, id: null, failed: null }),
+  init: () => ({ draft: "", lines: null, id: null, sending: false, failed: null }),
   update: ($, message) => {
     const view = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value : undefined
     const body = $.model.draft.trim()
     const ready = view !== undefined && listeningAgent(view) !== null && body !== "" ? view : undefined
     const send = (id: MessageId) => {
-      if (ready === undefined) return $.evolve({ id })
+      if (ready === undefined) return $.evolve({ id, sending: false })
       const { lines } = $.model
       const change = lines === null ? changeAt(ready) : { ...changeAt(ready), head: lines.head }
       const about = lines === null ? null : { path: lines.path, range: lines.range }
-      return $.evolve({ id, failed: null }).run(SendChat.make({ write: { change, id, on: $.props.page, about, body } }))
+      return $.evolve({ id, sending: true, failed: null }).run(SendChat.make({ write: { change, id, on: $.props.page, about, body } }))
     }
     return ChatPanelMessage.match(message, {
       ChangedDraft: ({ text }) => $.evolve({ draft: text }),
@@ -179,12 +182,12 @@ export const ChatPanelNoDeps = Html.component({
           .run(HtmlCommand.Focus.make({ ref: ChatField }).pipe(Command.asNoop)),
       DroppedLines: () => $.evolve({ lines: null, failed: null }),
       PressedSend: () => {
-        if (ready === undefined) return $.model
-        return $.model.id === null ? $.run(NewMessageId.make()) : send($.model.id)
+        if (ready === undefined || $.model.sending) return $.model
+        return $.model.id === null ? $.evolve({ sending: true }).run(NewMessageId.make()) : send($.model.id)
       },
       MadeMessageId: ({ id }) => send(id),
-      SucceededSend: () => $.evolve({ draft: "", lines: null, id: null }),
-      FailedSend: ({ failure }) => $.evolve({ failed: failure })
+      SucceededSend: () => $.evolve({ draft: "", lines: null, id: null, sending: false }),
+      FailedSend: ({ failure }) => $.evolve({ sending: false, failed: failure })
     })
   },
   view: (h, model) =>

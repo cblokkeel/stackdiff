@@ -161,7 +161,8 @@ const NextStep = (h: Html.H<PrActionsMessage>, pr: PrView, model: Model) => {
       Button(h, {
         tone: "secondary",
         label: model.sending ? "Pushing…" : label,
-        onClick: PrActionsMessage.PressedNext({ number: pr.number })
+        onClick: PrActionsMessage.PressedNext({ number: pr.number }),
+        busy: model.sending
       })
     )
   )
@@ -255,6 +256,7 @@ const Dialog = (h: Html.H<PrActionsMessage>, view: ChangeView, model: Model, sav
         label: model.sending ? "Opening…" : `Open ${prCount(shipping.length)}`,
         kbd: "⌘↵",
         onClick: confirm,
+        busy: model.sending,
         ...(refusal === null ? {} : { disabled: refusal })
       })
     ],

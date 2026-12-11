@@ -136,10 +136,13 @@ export const CommentComposerNoDeps = Html.component({
             ...(h.props.chatOff === null ? {} : { disabled: h.props.chatOff })
           }),
           Button(h, { tone: "ghost", label: "Cancel", kbd: "Esc", onClick: CommentComposerMessage.Cancelled() }),
-          h.button.class("btn").attr("type", "submit").attr("data-tone", "primary").children(
-            h.span.class("btn-label").children(model.saving ? "Saving…" : "Comment"),
-            h.span.class("btn-kbd").attr("aria-hidden", "true").children("⌘↵")
-          )
+          Button(h, {
+            tone: "primary",
+            label: model.saving ? "Saving…" : "Comment",
+            kbd: "⌘↵",
+            onClick: CommentComposerMessage.Submitted(),
+            busy: model.saving
+          })
         )
       )
 })

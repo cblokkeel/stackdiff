@@ -119,6 +119,29 @@ describe("ChatPanel (S-10, aB1sCrO3GJ)", () => {
         .expect(box).toHaveValue("")
     }))
 
+  it.effect("Send is off while it sends: a second click or Enter sends nothing more, even before the id is made", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
+      const sending = HtmlLocator.role("button", { name: "Sending…" })
+      const send = SendChat.make({ write: { change, id, on: commitDraft, about: null, body: "Why?" } })
+      s.loaded("change", viewWith({ _tag: "Waiting" }))
+        .type(box, "Why?")
+        .click(sendButton)
+        .expectExact(NewMessageId.make())
+        .keepPending(NewMessageId.make())
+        .keydown(box, "Enter")
+        .expectExact(NewMessageId.make())
+        .resolve(NewMessageId, ChatPanelMessage.MadeMessageId({ id }))
+        .expectExact(send)
+        .keepPending(send)
+        .expect(sending).toHaveAttribute("aria-busy", "true")
+        .click(sending)
+        .expectIgnored()
+        .keydown(box, "Enter")
+        .expectExact(send)
+        .resolve(SendChat, ChatPanelMessage.SucceededSend())
+    }))
+
   it.effect("Shift+Enter and an empty message send nothing", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })

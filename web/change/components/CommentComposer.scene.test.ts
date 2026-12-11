@@ -47,6 +47,24 @@ describe("CommentComposer (S-11)", () => {
         .emitted(CommentComposerEvents.Closed())
     }))
 
+  it.effect("Comment is off while it saves: a second click or ⌘↵ saves nothing more", () =>
+    Effect.gen(function*() {
+      const s = yield* opened
+      const saving = HtmlLocator.role("button", { name: /Saving…/ })
+      const save = WriteComment.make({ ...where, id, body: "A nit" })
+      s.type(box, "A nit")
+        .keydown(box, "Enter", { meta: true })
+        .expectExact(save)
+        .keepPending(save)
+        .expect(saving).toHaveAttribute("aria-busy", "true")
+        .click(saving)
+        .expectIgnored()
+        .keydown(box, "Enter", { meta: true })
+        .expectExact(save)
+        .resolve(WriteComment, CommentComposerMessage.SucceededComment())
+        .emitted(CommentComposerEvents.Closed())
+    }))
+
   it.effect("closes on Esc without saving", () =>
     Effect.gen(function*() {
       const s = yield* opened
@@ -104,6 +122,6 @@ describe("CommentComposer (S-11)", () => {
         .expect(askInChat).toHaveAttribute("title", reason)
         .type(box, "Why?")
         .click(askInChat)
-        .expectExact()
+        .expectIgnored()
     }))
 })

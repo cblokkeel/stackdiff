@@ -119,6 +119,53 @@ describe("PrActions (S-20 to S-22)", () => {
         .expect(dialog).toHaveCount(0)
     }))
 
+  it.effect("Open is off while it opens: a second click or ⌘↵ starts no second ship", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      const opening = Locator.inside(dialog, openButton(/^Opening…/))
+      const ship = OpenPullRequest.make({
+        change: { branch: "feature", base: "origin/main", head },
+        id: shipId,
+        chunks: [ChunkId.make("write-batch"), ChunkId.make("commit-draft")],
+        settings: defaultShipSettings
+      })
+      s.loaded("change", viewOf(chunks(1, 2))).loaded("saved", viaGraphite)
+        .click(openButton(/^Ship 2 chunks$/))
+        .click(Locator.inside(dialog, openButton(/^Open 2 PRs/)))
+        .expectExact(ship)
+        .keepPending(ship)
+        .expect(opening).toHaveAttribute("aria-busy", "true")
+        .expect(opening).toHaveAttribute("aria-disabled", "true")
+        .click(opening)
+        .expectIgnored()
+        .keydown(opening, "Enter", { meta: true })
+        .expectExact(ship)
+        .resolve(OpenPullRequest, PrActionsMessage.Opened())
+        .resolve(NewShipId, PrActionsMessage.MadeShipId({ id: ShipId.make("ship-2") }))
+    }))
+
+  it.effect("Push is off while it pushes: a second click starts no second push", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      const pushing = openButton(/^Pushing…$/)
+      const push = UpdatePullRequest.make({
+        step: "push",
+        number: PrNumber.make(1290),
+        change: { branch: "feature", base: "origin/main", head },
+        id: pushId
+      })
+      s.loaded("change", viewOf(chunks(1, 2), [shipped(1290, { _tag: "Draft" }, { _tag: "Push" })])).keepPending("saved")
+        .click(openButton(/^Push #1290$/))
+        .expectExact(push)
+        .keepPending(push)
+        .expect(pushing).toHaveAttribute("aria-busy", "true")
+        .click(pushing)
+        .expectIgnored()
+        .expectExact(push)
+        .resolve(UpdatePullRequest, PrActionsMessage.Updated())
+        .resolve(NewPushId, PrActionsMessage.MadePushId({ id: PushId.make("push-2") }))
+    }))
+
   it.effect("S-22: chunks approved later ship on top of the last PR; Open waits for the ship settings", () =>
     Effect.gen(function*() {
       const s = yield* mounted
@@ -154,6 +201,7 @@ describe("PrActions (S-20 to S-22)", () => {
       s.loaded("change", viewOf(chunks(2, 3))).loaded("saved", viaGraphite)
         .expect(openButton(/^Ship$/)).toHaveAttribute("title", "Approve 01 first")
         .click(openButton(/^Ship$/))
+        .expectIgnored()
         .expect(dialog).toHaveCount(0)
     }))
 
@@ -238,6 +286,7 @@ describe("PrActions (S-20 to S-22)", () => {
         .type(template, "{title}")
         .expect(Locator.className("fld-error")).toHaveText("{title} is not a field: use {chunk} or {n}")
         .click(openPrs)
+        .expectIgnored()
         .expect(openPrs).toHaveAttribute("title", "{title} is not a field: use {chunk} or {n}")
     }))
 

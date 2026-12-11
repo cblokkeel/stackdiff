@@ -15,6 +15,7 @@ export const ChatInput = <M>(h: Html.H<M>, props: {
   readonly hint: string
   readonly value: string
   readonly off: boolean
+  readonly sending: boolean
   readonly field: Renderer.Ref<HTMLTextAreaElement>
   readonly onInput: (value: string) => M
   readonly onSend: M
@@ -39,7 +40,14 @@ export const ChatInput = <M>(h: Html.H<M>, props: {
     h.div.class("ci-foot").children(
       h.span.class("ci-hint").children(props.hint),
       h.span.class("ci-send").children(
-        Button(h, { tone: "primary", label: "Send", keyshortcuts: "Enter", onClick: props.onSend, ...sendOff(props) })
+        Button(h, {
+          tone: "primary",
+          label: props.sending ? "Sending…" : "Send",
+          keyshortcuts: "Enter",
+          onClick: props.onSend,
+          busy: props.sending,
+          ...sendOff(props)
+        })
       )
     )
   )
