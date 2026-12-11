@@ -177,7 +177,7 @@ const File = <M, R>(h: Html.H<M>, input: {
       collapsed: input.collapsed,
       onToggle: input.toggled
     }),
-    !input.collapsed && DiffsContainer(h).class("chunk-file-diff")
+    DiffsContainer(h).class("chunk-file-diff").attr("hidden", input.collapsed ? "hidden" : undefined)
       .onMount(
         RenderDiff({
           patch: toPatch(input.file),

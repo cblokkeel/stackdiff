@@ -46,3 +46,6 @@
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
+.chunk-file-diff[hidden] {
+  display: none;
+}

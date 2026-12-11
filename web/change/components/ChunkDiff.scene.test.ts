@@ -93,17 +93,17 @@ describe("ChunkDiff", () => {
         .expect(Locator.className("tag")).toHaveText("untracked")
     }))
 
-  it.effect("hides a file's diff when you click its header, and shows it on the next click", () =>
+  it.effect("hides a file's diff when you click its header, keeping it drawn so the next click shows it", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
       const header = HtmlLocator.role("button", { name: new RegExp(commitPath) })
       s.loaded("files", [file]).loaded("change", viewWith([]))
         .expectMount(rendered([]))
         .click(header)
-        .expect(Locator.className("chunk-file-diff")).toHaveCount(0)
+        .expect(Locator.className("chunk-file-diff")).toHaveAttribute("hidden", "hidden")
         .expect(header).toHaveAttribute("aria-expanded", "false")
         .click(header)
-        .expectMount(rendered([]))
+        .expect(Locator.attr("hidden")).toHaveCount(0)
         .expect(header).toHaveAttribute("aria-expanded", "true")
     }))
 
