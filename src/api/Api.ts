@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { Anchor, ReplyKind } from "../domain/comments"
 import { FileDiff } from "../domain/diff"
@@ -100,7 +100,13 @@ export type WaitForEvents = typeof WaitForEvents.Type
 export const WriteAgentReply = Schema.Struct({ change: Change, id: ReplyId, body: Text, kind: ReplyKind })
 export type WriteAgentReply = typeof WriteAgentReply.Type
 
-export const WriteChat = Schema.Struct({ change: ChangeAt, id: MessageId, on: Page, about: Schema.NullOr(Anchor), body: Text })
+export const WriteChat = Schema.Struct({
+  change: ChangeAt,
+  id: MessageId,
+  on: Page,
+  about: Schema.NullOr(Anchor).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  body: Text
+})
 export type WriteChat = typeof WriteChat.Type
 
 export const WriteChatAnswer = Schema.Struct({ change: Change, id: MessageId, body: Text })

@@ -4,7 +4,7 @@ import { HttpServer } from "effect/http"
 import { HttpApiTest } from "effect/http-api"
 import { TestClock } from "effect/testing"
 import packageJson from "../../package.json" with { type: "json" }
-import { Api, PlanRefused, type WriteAgentReply } from "../api/Api"
+import { Api, PlanRefused, type WriteAgentReply, WriteChat } from "../api/Api"
 import type { Anchor } from "../domain/comments"
 import { Added, Deleted, type FileDiff, Modified } from "../domain/diff"
 import { Plan } from "../domain/plan"
@@ -973,6 +973,11 @@ describe("Chat over the api (S-10, R07)", () => {
         })
       })
     ))
+
+  it("reads a message from a page older than quotes, sent without about, as quoting no lines", () => {
+    const sent = { change: changeAt(written.head), id: "m1", on: { _tag: "Overview" }, body: "Why?" }
+    assert.deepStrictEqual(Schema.decodeUnknownSync(WriteChat)(sent).about, null)
+  })
 
   it.effect("refuses lines outside the chunk, or on the Overview, and sends nothing", () =>
     withCommentRepo(() =>
