@@ -124,7 +124,7 @@ const pushed = (n: number, onto: string, hashes: Record<string, string>, commit 
   pr: ShipId.make(`sh-${n}`),
   commit: sha(commit),
   onto,
-  on: sha("base"),
+  on: sha(n === 1 || onto === "main" ? "base" : `c${n - 1}`),
   hashes: Object.entries(hashes).map(([chunk, h]) => ({ chunk: id(chunk), hash: hash(h) }))
 })
 
@@ -178,11 +178,15 @@ describe("prViews: what each PR needs next (S-21, S-22)", () => {
       pushes: upToDate,
       base: sha("newer")
     }, [push, none]],
-    ["#1290 already sits on the newer base", {
+    ["#1290 already sits on the newer base, #1291 still on #1290's old commit", {
       shipped: two,
       pushes: [...upToDate, { ...pushed(1, "main", { a: "a1" }, "c1b"), on: sha("newer") }],
       base: sha("newer")
-    }, [none, none]],
+    }, [none, push]],
+    ["#1291 moved but #1292 still sits on its old commit: push #1292", {
+      shipped: [...two, shipped(3, "c")],
+      pushes: [...upToDate, pushed(3, "feature-2", { c: "c1" }), pushed(2, "feature-1", { b: "b1" }, "c2b")]
+    }, [none, none, push]],
     ["#1290 merged: retarget #1291 onto main", {
       shipped: two,
       pushes: upToDate,

@@ -130,8 +130,8 @@ export const prViews = (input: {
     const fetched = input.github.get(shipped.number)
     const status = fetched?.pr == null ? null : prStatus(fetched.pr)
     const under = prsUnder(views, last.onto)
-    const onBase = under.every(isMerged)
-    const isBehind = behind(shipped.chunk, last, input.chunks) || (onBase && last.on !== input.base)
+    const builtOn = lastUnmerged(under)?.commit ?? input.base
+    const isBehind = behind(shipped.chunk, last, input.chunks) || last.on !== builtOn
     const onto = ontoBelow(under, trunkOf(input.baseRef))
     const lowerBehind = views.some((view) => view.behind && !isFinished(view))
     const next: NextStep = isFinished({ status })
