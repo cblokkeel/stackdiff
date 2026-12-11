@@ -235,6 +235,19 @@ describe("Git", () => {
       )
     })
 
+    it.effect("holds an edit made in the second git last wrote your index, read a second later", () => {
+      const directory = repoWithFeatureBranch()
+      writeFileSync(join(directory, "commit.ts"), "const a = 1\nconst b = 5\n")
+      Bun.sleepSync(1100)
+      return Effect.gen(function*() {
+        const git = yield* Git
+        const { commit } = yield* git.snapshot
+        const diff = yield* git.diff({ from: yield* git.head, to: commit, whitespace: "show" })
+
+        assert.deepStrictEqual(diff.files.map((file) => file.path), ["commit.ts"])
+      }).pipe(Effect.provide(Git.layerAt(directory)))
+    })
+
     it.effect("is HEAD itself when nothing is uncommitted", () => {
       const directory = repoWithFeatureBranch()
       return Effect.gen(function*() {

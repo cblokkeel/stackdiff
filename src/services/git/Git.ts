@@ -221,6 +221,13 @@ export class Git extends Context.Service<Git, {
             Effect.orElseSucceed(() => "missing")
           )
 
+        const copyKeepingMtime = (from: string, to: string) =>
+          Effect.gen(function*() {
+            const { mtime } = yield* fs.stat(from)
+            yield* fs.copyFile(from, to)
+            yield* Option.match(mtime, { onNone: () => Effect.void, onSome: (time) => fs.utimes(to, time, time) })
+          })
+
         const wholeTreeButPlans = [":/", ":(top,exclude).stackdiff"]
         const lastSnapshot = yield* Ref.make<LastSnapshot | null>(null)
         const oneSnapshotAtATime = yield* Semaphore.make(1)
@@ -237,7 +244,7 @@ export class Git extends Context.Service<Git, {
           const last = yield* Ref.get(lastSnapshot)
           const yoursNow = yield* stampOf(yours)
           if (!last?.indexes.startsWith(`${yoursNow} `)) {
-            yield* (yoursNow === "missing" ? fs.remove(ours, { force: true }) : fs.copyFile(yours, ours)).pipe(Effect.orDie)
+            yield* (yoursNow === "missing" ? fs.remove(ours, { force: true }) : copyKeepingMtime(yours, ours)).pipe(Effect.orDie)
           }
           const env = { GIT_INDEX_FILE: ours }
           yield* run(["add", "--all", "--", ...wholeTreeButPlans], { env })
