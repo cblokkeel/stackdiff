@@ -146,10 +146,10 @@ describe("commitsIn (the commits facts point at, kept under refs/stackdiff)", ()
         log: [{ event: { type: "approved" as const, id: EventId.make("e1"), session: SessionId.make("s1"), head: sha("approved") }, delivered: false }]
       },
       shipped: [],
-      pushes: [{ id: PushId.make("p1"), pr: ShipId.make("p1"), commit: sha("pushed"), onto: "main", on: sha("base"), built: sha("built"), hashes: [] }],
+      pushes: [{ id: PushId.make("p1"), pr: ShipId.make("p1"), commit: sha("pushed"), onto: "main", on: sha("base"), hashes: [] }],
       lastVisit: null
     }
 
-    assert.deepStrictEqual(commitsIn(facts), [approvedAt, "written", "sent", "fixed", "sent", "pushed", "base", "built", "approved"].map((name) => sha(name)))
+    assert.deepStrictEqual(commitsIn(facts), [approvedAt, "written", "sent", "fixed", "sent", "pushed", "base", "approved"].map((name) => sha(name)))
   })
 })

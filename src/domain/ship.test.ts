@@ -21,6 +21,7 @@ import {
   type PrView,
   prViews,
   type Pushed,
+  rebuildFrom,
   shipBlocked,
   type Shipped,
   shipPlan,
@@ -124,7 +125,6 @@ const pushed = (n: number, onto: string, hashes: Record<string, string>, commit 
   commit: sha(commit),
   onto,
   on: sha("base"),
-  built: sha(commit),
   hashes: Object.entries(hashes).map(([chunk, h]) => ({ chunk: id(chunk), hash: hash(h) }))
 })
 
@@ -237,6 +237,50 @@ const prView = (n: number, chunk: string, status: PrStatus | null, next: NextSte
   status,
   unreachable: null,
   next
+})
+
+describe("rebuildFrom (Push and Restack: one commit per PR, the PR and every open PR above it)", () => {
+  const merged: PrStatus = { _tag: "Merged" }
+  const closed: PrStatus = { _tag: "Closed" }
+  const draft: PrStatus = { _tag: "Draft" }
+  const level = (n: number, chunk: string, below: ReadonlyArray<string>) => ({
+    number: number(1289 + n),
+    branch: `feature-${n}`,
+    chunk: id(chunk),
+    below: below.map((chunk) => id(chunk)),
+    lease: sha(`c${n}`)
+  })
+  const four = [prView(1, "a", draft), prView(2, "b", draft), prView(3, "c", draft), prView(4, "d", draft)]
+  const cases: ReadonlyArray<readonly [string, ReadonlyArray<PrView>, number, string, ReturnType<typeof rebuildFrom>]> = [
+    ["01 changed: all four, the bottom on the base", four, 1290, "main", {
+      on: null,
+      levels: [level(1, "a", []), level(2, "b", ["a"]), level(3, "c", ["a", "b"]), level(4, "d", ["a", "b", "c"])]
+    }],
+    ["03 changed: 03 on #1291's last commit, and 04", four, 1292, "feature-2", {
+      on: prView(2, "b", draft),
+      levels: [level(3, "c", ["a", "b"]), level(4, "d", ["a", "b", "c"])]
+    }],
+    ["#1290 merged: restack #1291 onto main, keeping 01 below it", [prView(1, "a", merged), ...four.slice(1)], 1291, "main", {
+      on: null,
+      levels: [level(2, "b", ["a"]), level(3, "c", ["a", "b"]), level(4, "d", ["a", "b", "c"])]
+    }],
+    ["a PR above that merged or closed is left alone", [...four.slice(0, 2), prView(3, "c", merged), prView(4, "d", closed)], 1290, "main", {
+      on: null,
+      levels: [level(1, "a", []), level(2, "b", ["a"])]
+    }],
+    ["a closed PR below drops its chunk", [prView(1, "a", closed), prView(2, "b", draft)], 1291, "main", {
+      on: null,
+      levels: [level(2, "b", [])]
+    }],
+    ["a PR still on a closed PR keeps its chunk and sits on it", [prView(1, "a", closed), prView(2, "b", draft)], 1291, "feature-1", {
+      on: prView(1, "a", closed),
+      levels: [level(2, "b", ["a"])]
+    }],
+    ["an unknown PR rebuilds nothing", four, 999, "main", { on: null, levels: [] }]
+  ]
+  for (const [name, prs, pressed, onto, expected] of cases) {
+    it(name, () => assert.deepStrictEqual(rebuildFrom(prs, number(pressed), onto), expected))
+  }
 })
 
 describe("verdict (S-19, section 13)", () => {

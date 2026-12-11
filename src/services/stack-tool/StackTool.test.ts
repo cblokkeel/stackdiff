@@ -5,7 +5,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CommitSha, PrNumber } from "../../domain/ids"
-import { BranchName, defaultShipSettings } from "../../domain/ship"
+import { BranchName, defaultShipSettings, PrActionFailed } from "../../domain/ship"
 import { Git } from "../git/Git"
 import { Store } from "../store/Store"
 import { StackTool } from "./StackTool"
@@ -195,19 +195,39 @@ describe("StackTool with git + gh", () => {
       deleteOnOrigin("feature-1")
     }).pipe(Effect.provide(services())), 30_000)
 
-  it.effect("pushes with a lease on what it pushed last, and retargets with gh pr edit", () =>
+  it.effect("pushes every branch at once, each with a lease on what it pushed last; one stale lease pushes none, and a push origin already has passes", () =>
     Effect.gen(function*() {
       reset()
-      git("push", "--quiet", "origin", "main:refs/heads/feature-2")
+      git("push", "--quiet", "origin", "main:refs/heads/feature-2", "main:refs/heads/feature-3")
       const tool = yield* StackTool
-      const stale = yield* Effect.flip(tool.push({ branch: "feature-2", commit: headCommit(), lease: headCommit() }))
-      yield* tool.push({ branch: "feature-2", commit: headCommit(), lease: baseCommit() })
-      yield* tool.retarget({ number: PrNumber.make(1291), branch: "feature-2", commit: headCommit(), lease: headCommit(), onto: "main" })
+      const stale = yield* Effect.flip(tool.push([
+        { branch: "feature-2", commit: headCommit(), lease: baseCommit() },
+        { branch: "feature-3", commit: headCommit(), lease: headCommit() }
+      ]))
+      const untouched = [onOrigin("feature-2"), onOrigin("feature-3")]
+      yield* tool.push([
+        { branch: "feature-2", commit: headCommit(), lease: baseCommit() },
+        { branch: "feature-3", commit: headCommit(), lease: baseCommit() }
+      ])
+      yield* tool.push([{ branch: "feature-2", commit: headCommit(), lease: baseCommit() }])
 
-      assert.deepStrictEqual([stale.action, onOrigin("feature-2"), calls()], ["push", headCommit(), [
-        ["gh", "pr", "edit", "1291", "--base", "main"]
-      ]])
+      assert.deepStrictEqual([stale, untouched, onOrigin("feature-2"), onOrigin("feature-3"), calls()], [
+        new PrActionFailed({ action: "push", reason: "feature-3 changed on GitHub since stackdiff last pushed: nothing was pushed" }),
+        [baseCommit(), baseCommit()],
+        headCommit(),
+        headCommit(),
+        []
+      ])
       deleteOnOrigin("feature-2")
+      deleteOnOrigin("feature-3")
+    }).pipe(Effect.provide(services())), 30_000)
+
+  it.effect("retargets with gh pr edit", () =>
+    Effect.gen(function*() {
+      reset()
+      yield* (yield* StackTool).retarget({ number: PrNumber.make(1291), branch: "feature-2", onto: "main" })
+
+      assert.deepStrictEqual(calls(), [["gh", "pr", "edit", "1291", "--base", "main"]])
     }).pipe(Effect.provide(services())), 30_000)
 
   it.effect("reads the PR status with gh pr view and fails with gh's reason when GitHub is unreachable", () =>
@@ -265,18 +285,16 @@ describe("StackTool with Graphite", () => {
       const tool = yield* StackTool
       const picked = (yield* tool.choices).auto
       const opened = yield* tool.open({ ...pr, branch: branch("feature-g"), commit: headCommit() })
-      yield* tool.push({ branch: "feature-g", commit: baseCommit(), lease: headCommit() })
 
       assert.deepStrictEqual([picked, opened, git("rev-parse", "refs/heads/feature-g"), calls()], [
         "graphite",
         { number: PrNumber.make(1290), url: "https://app.graphite.com/github/pr/acme/frames/1290" },
-        baseCommit(),
+        headCommit(),
         [
           ["gt", "track", "feature-g", "--parent", "main", "--no-interactive"],
           ["gt", "submit", "--branch", "feature-g", "--no-interactive", "--no-edit", "--no-ai", "--draft"],
           ["gh", "pr", "list", "--head", "feature-g", "--state", "open", "--json", "number,url"],
-          ["gh", "pr", "edit", "1290", "--title", "Queue frames", "--body", pr.body],
-          ["gt", "submit", "--branch", "feature-g", "--no-interactive", "--no-edit", "--no-ai", "--update-only"]
+          ["gh", "pr", "edit", "1290", "--title", "Queue frames", "--body", pr.body]
         ]
       ])
       git("branch", "--quiet", "-D", "feature-g")
@@ -295,6 +313,18 @@ describe("StackTool with Graphite", () => {
         ["gt", "track", "feature-g2", "--parent", "feature-g1", "--no-interactive"]
       ])
       git("branch", "--quiet", "-D", "feature-g1", "feature-g2")
+    }).pipe(Effect.provide(services())), 30_000)
+
+  it.effect("retargets by tracking the branch on its new parent, then gh pr edit", () =>
+    Effect.gen(function*() {
+      reset()
+      writeFileSync(join(repo, ".git", ".graphite_repo_config"), "{\"trunk\":\"main\"}")
+      yield* (yield* StackTool).retarget({ number: PrNumber.make(1291), branch: "feature-2", onto: "main" })
+
+      assert.deepStrictEqual(calls(), [
+        ["gt", "track", "feature-2", "--parent", "main", "--no-interactive"],
+        ["gh", "pr", "edit", "1291", "--base", "main"]
+      ])
     }).pipe(Effect.provide(services())), 30_000)
 
   it.effect("the setting overrides detection: git + gh opens the PR in a Graphite repo", () =>

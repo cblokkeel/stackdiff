@@ -154,7 +154,9 @@ const ontoLabel = (onto: Onto) => onto.num === null ? onto.branch : twoDigits(on
 
 const NextStep = (h: Html.H<PrActionsMessage>, pr: PrView, model: Model) => {
   const label = pr.next._tag === "Push" ? `Push #${pr.number}` : `Restack #${pr.number}`
-  const onto = pr.next._tag === "Retarget" ? `Restack #${pr.number} onto ${pr.next.onto}` : `Push the new commits to #${pr.number}`
+  const onto = pr.next._tag === "Retarget"
+    ? `Rebuild #${pr.number} and the PRs above it on ${pr.next.onto}, one commit each`
+    : `Rebuild #${pr.number} and the PRs above it, one commit each`
   return h.span.class("op").children(
     model.failed !== null && !model.open && h.span.class("op-failed").attr("role", "alert").attr("title", model.failed).children(model.failed),
     h.span.class("op-next").attr("title", onto).children(

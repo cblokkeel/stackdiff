@@ -228,7 +228,7 @@ describe("PrActions (S-20 to S-22)", () => {
         shipped(1290, { _tag: "Merged" }),
         shipped(1291, { _tag: "Draft" }, { _tag: "Retarget", onto: "main" })
       ])).keepPending("saved")
-        .expect(Locator.className("op-next")).toHaveAttribute("title", "Restack #1291 onto main")
+        .expect(Locator.className("op-next")).toHaveAttribute("title", "Rebuild #1291 and the PRs above it on main, one commit each")
         .click(openButton(/^Restack #1291$/))
         .expectExact(UpdatePullRequest.make({
           step: "retarget",

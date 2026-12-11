@@ -117,6 +117,6 @@ export const commitsIn = (facts: ReviewFacts): ReadonlyArray<CommitSha> => [
     return fix === null ? [] : [fix.since, fix.commit]
   }),
   ...facts.handed.map((handing) => handing.head),
-  ...facts.pushes.flatMap((push) => [push.commit, push.on, push.built]),
+  ...facts.pushes.flatMap((push) => [push.commit, push.on]),
   ...(facts.session?.log ?? []).flatMap(({ event }) => event.type === "approved" ? [event.head] : [])
 ]

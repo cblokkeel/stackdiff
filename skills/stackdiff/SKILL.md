@@ -177,10 +177,11 @@ to it; your files don't change and `git status` shows only the chunks left. Keep
 working the same way: edit, reply, never commit. Don't check out another branch
 or rebase on your own.
 
-When a PR below merges and the user asks you to bring it in, run
+When a PR below merges, the user presses Restack in stackdiff. If it says
+`main` has changes the files don't and the user asks you to bring them in, run
 `git pull --no-rebase origin main` (`git stash -u` first and `git stash pop`
 after if git refuses because of your edits), then tell the user to press
-Restack in stackdiff.
+Restack again.
 
 ## Other commands
 

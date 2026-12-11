@@ -6,8 +6,8 @@ import { join } from "node:path"
 import type { FileDiff } from "../domain/diff"
 import { ChunkId, CommitSha, FilePath } from "../domain/ids"
 import { chunkHash, type Stack } from "../domain/stack"
-import { Git } from "../services/git/Git"
-import { buildSlice, keepingWhatLanded, restackOnto } from "./slices"
+import { Git, MergeConflict } from "../services/git/Git"
+import { buildLevel } from "./slices"
 
 let repo = ""
 
@@ -66,25 +66,28 @@ const stackOf = (diff: ReadonlyArray<FileDiff>): Stack => {
 
 const userState = () => [git("rev-parse", "HEAD"), git("status", "--porcelain"), git("diff", "--cached", "--stat")]
 
-describe("buildSlice (R10: ships base + the ticked chunks without touching your branch)", () => {
-  it.effect("a slice holds exactly its chunks' lines; the next slice on top holds the rest", () =>
+const slice = Effect.gen(function*() {
+  const g = yield* Git
+  const head = yield* g.head
+  const base = yield* g.mergeBase("main")
+  const diff = yield* g.diff({ from: base, to: head, whitespace: "show" })
+  return { stack: stackOf(diff.files), base, head }
+})
+
+const commitOn = Effect.fnUntraced(function*(parent: CommitSha, path: string, text: string) {
+  const g = yield* Git
+  const tree = yield* g.writeTree(parent, [{ path: FilePath.make(path), entry: { mode: "100644", blob: yield* g.writeBlob(text) } }])
+  return yield* g.commitTree({ tree, parents: [parent], message: `Someone else's ${path}` })
+})
+
+describe("buildLevel (R10: ships base + the ticked chunks without touching your branch)", () => {
+  it.effect("each level is one commit on the level below, holding exactly its chunk's lines on top", () =>
     Effect.gen(function*() {
-      const g = yield* Git
-      const head = yield* g.head
-      const base = yield* g.mergeBase("main")
-      const diff = yield* g.diff({ from: base, to: head, whitespace: "show" })
-      const stack = stackOf(diff.files)
+      const { stack, base, head } = yield* slice
       const before = userState()
 
-      const first = yield* buildSlice({ stack, chunks: [id("top")], base, head, parents: [base], message: "Top\n\nOnly the top" })
-      const second = yield* buildSlice({
-        stack,
-        chunks: [id("top"), id("rest")],
-        base,
-        head,
-        parents: [first],
-        message: "Rest"
-      })
+      const first = yield* buildLevel({ stack, base, head, below: [], chunk: id("top"), parent: base, message: "Top\n\nOnly the top" })
+      const second = yield* buildLevel({ stack, base, head, below: [id("top")], chunk: id("rest"), parent: first, message: "Rest" })
 
       assert.deepStrictEqual(
         [
@@ -92,49 +95,39 @@ describe("buildSlice (R10: ships base + the ticked chunks without touching your 
           git("ls-tree", "--name-only", first),
           git("log", "--format=%P %s", "-1", first),
           git("diff", "--stat", second, head),
-          git("rev-parse", `${second}^`)
+          git("log", "--format=%P", "-1", second)
         ],
-        [
-          ["LINE 1", ...baseWriter.slice(1)].join("\n"),
-          "legacy.ts\nnotes.md\nwriter.ts",
-          `${base} Top`,
-          "",
-          first
-        ]
+        [["LINE 1", ...baseWriter.slice(1)].join("\n"), "legacy.ts\nnotes.md\nwriter.ts", `${base} Top`, "", first]
       )
       assert.deepStrictEqual(userState(), before)
     }).pipe(Effect.provide(Git.layerAt(repo))), 30_000)
-})
 
-describe("restackOnto and keepingWhatLanded (S-22 then S-21)", () => {
-  it.effect("a PR restacked onto a main that moved keeps main's changes when its chunks are pushed again", () =>
+  it.effect("on a main that merged the level below and moved on, a level keeps main's changes and adds only its chunk (S-22)", () =>
     Effect.gen(function*() {
       const g = yield* Git
-      const head = yield* g.head
-      const base = yield* g.mergeBase("main")
-      const diff = yield* g.diff({ from: base, to: head, whitespace: "show" })
-      const stack = stackOf(diff.files)
-      const lower = yield* buildSlice({ stack, chunks: [id("top")], base, head, parents: [base], message: "Top" })
-      const upper = yield* buildSlice({ stack, chunks: [id("top"), id("rest")], base, head, parents: [lower], message: "Rest" })
-      const mainAfterMerge = CommitSha.make(git("commit-tree", `${lower}^{tree}`, "-p", base, "-m", "Squashed top"))
-      const withOther = yield* g.writeTree(mainAfterMerge, [
-        { path: FilePath.make("other.ts"), entry: { mode: "100644", blob: yield* g.writeBlob("other\n") } }
-      ])
-      const mainMoved = yield* g.commitTree({ tree: withOther, parents: [mainAfterMerge], message: "Someone else's change" })
-      const restacked = yield* restackOnto({ below: lower, onto: mainMoved, top: upper, message: "Restack" })
-      const fresh = yield* buildSlice({
-        stack,
-        chunks: [id("top"), id("rest")],
-        base,
-        head,
-        parents: [restacked],
-        message: "Update"
-      })
-      const kept = yield* keepingWhatLanded(fresh, [{ commit: restacked, built: upper }], "Update")
+      const { stack, base, head } = yield* slice
+      const lower = yield* buildLevel({ stack, base, head, below: [], chunk: id("top"), parent: base, message: "Top" })
+      const upper = yield* buildLevel({ stack, base, head, below: [id("top")], chunk: id("rest"), parent: lower, message: "Rest" })
+      const squashed = yield* g.commitTree({ tree: yield* g.treeOf(lower), parents: [base], message: "Squashed top" })
+      const mainMoved = yield* commitOn(squashed, "other.ts", "other\n")
+
+      const restacked = yield* buildLevel({ stack, base, head, below: [id("top")], chunk: id("rest"), parent: mainMoved, message: "Rest" })
 
       assert.deepStrictEqual(
-        [git("diff", "--name-status", mainMoved, restacked), git("rev-parse", `${kept}^`), git("diff", "--name-status", head, kept)],
-        [git("diff", "--name-status", lower, upper), restacked, "A\tother.ts"]
+        [git("diff", "--name-status", mainMoved, restacked), git("log", "--format=%P", "-1", restacked)],
+        [git("diff", "--name-status", lower, upper), mainMoved]
       )
+    }).pipe(Effect.provide(Git.layerAt(repo))), 30_000)
+
+  it.effect("fails with the paths when the chunk's lines conflict with the commit below", () =>
+    Effect.gen(function*() {
+      const { stack, base, head } = yield* slice
+      const theirs = yield* commitOn(base, "writer.ts", `${["line 1 by someone else", ...baseWriter.slice(1)].join("\n")}\n`)
+
+      const conflict = yield* Effect.flip(
+        buildLevel({ stack, base, head, below: [], chunk: id("top"), parent: theirs, message: "Top" })
+      )
+
+      assert.deepStrictEqual(conflict, new MergeConflict({ paths: [FilePath.make("writer.ts")] }))
     }).pipe(Effect.provide(Git.layerAt(repo))), 30_000)
 })

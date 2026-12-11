@@ -70,7 +70,6 @@ import {
   changedSinceApproval,
   commitsIn,
   type DiffSettings,
-  type ReviewFacts,
   sameChange
 } from "../domain/review"
 import { atPlanHead, checkPlan, clipToChunk, type PlanFact, traceBack } from "../domain/plan"
@@ -91,14 +90,18 @@ import {
 import {
   type BranchName,
   branchNames,
+  commitMessage,
   type Fetched,
   isFinished,
+  type Level,
   lastUnmerged,
+  type NextStep,
   notClosed,
   PrActionFailed,
-  prsUnder,
   prText,
   type PrView,
+  type Pushed,
+  rebuildFrom,
   shipBlocked,
   type ShipSettings,
   shipPlan,
@@ -111,7 +114,7 @@ import { changeView, type ChangeView, type ChunkSummary } from "../domain/view"
 import { type BranchMove, Git, type GitError, type MergeConflict } from "../services/git/Git"
 import { StackTool } from "../services/stack-tool/StackTool"
 import { type Handing, Store } from "../services/store/Store"
-import { buildSlice, keepingWhatLanded, restackOnto, type SliceDoesNotApply, sliceTree } from "./slices"
+import { buildLevel, type SliceDoesNotApply, sliceTree } from "./slices"
 
 interface Position {
   readonly head: CommitSha
@@ -494,7 +497,10 @@ export class ChangeState extends Context.Service<ChangeState, {
               case "PrActionFailed":
                 return error
               case "MergeConflict":
-                return new PrActionFailed({ action, reason: `Restack conflicts in ${error.paths.join(", ")}` })
+                return new PrActionFailed({
+                  action,
+                  reason: `Lines in ${error.paths.join(", ")} don't apply cleanly on the PR below or the base: nothing was pushed`
+                })
               case "SliceDoesNotApply":
                 return new PrActionFailed({ action, reason: `${error.path} doesn't apply to the base` })
               case "GitCommandFailed":
@@ -546,30 +552,6 @@ export class ChangeState extends Context.Service<ChangeState, {
           return { current, facts: yield* store.facts(changeOf(current.current)) }
         })
 
-        const onPr = Effect.fnUntraced(function*(number: PrNumber, write: WritePush) {
-          const { current, facts } = yield* atHead(write.change)
-          const index = current.view.prs.findIndex((pr) => pr.number === number)
-          const shipped = facts.shipped.find((candidate) => candidate.number === number)
-          const pr = current.view.prs[index]
-          if (pr === undefined || shipped === undefined) return yield* new PrNotFound({ number })
-          const lastOf = (number: PrNumber) => {
-            const id = facts.shipped.find((candidate) => candidate.number === number)?.id
-            return facts.pushes.findLast((push) => push.pr === id)!
-          }
-          const last = lastOf(number)
-          const below = prsUnder(current.view.prs.slice(0, index), last.onto)
-          const openBelow = lastUnmerged(below)
-          return {
-            current,
-            pr,
-            shipped,
-            stacked: [...below, pr],
-            last,
-            openBelow: openBelow === undefined ? undefined : lastOf(openBelow.number),
-            done: facts.pushes.some((push) => push.id === write.id)
-          }
-        })
-
         const afterPrAction = refresh.pipe(Effect.andThen(refreshPrs))
 
         const holdsTheRest = (seen: Seen, chunks: ReadonlyArray<ChunkId>, commit: CommitSha) =>
@@ -582,26 +564,101 @@ export class ChangeState extends Context.Service<ChangeState, {
             Effect.orElseSucceed(() => false)
           )
 
-        const refuseUnlessHeld = Effect.fnUntraced(function*(
-          seen: Seen,
-          move: { readonly branch: string; readonly chunks: ReadonlyArray<ChunkId>; readonly commit: CommitSha },
-          refusal: PrActionFailed
-        ) {
-          if (seen.position.branch === move.branch && !(yield* holdsTheRest(seen, move.chunks, move.commit))) {
-            return yield* refusal
+        const messageOf = (view: ChangeView, chunk: ChunkId) => {
+          const summary = view.chunks.find((candidate) => candidate.id === chunk)
+          return summary === undefined ? chunk : commitMessage(summary)
+        }
+
+        const buildLevels = Effect.fnUntraced(function*(current: State, levels: ReadonlyArray<Level>, parent: CommitSha) {
+          const { position, stack } = current.current
+          const built: Array<Level & { readonly commit: CommitSha; readonly on: CommitSha }> = []
+          for (const level of levels) {
+            const on = built.at(-1)?.commit ?? parent
+            const commit = yield* buildLevel({
+              stack,
+              base: position.base,
+              head: position.head,
+              below: level.below,
+              chunk: level.chunk,
+              parent: on,
+              message: messageOf(current.view, level.chunk)
+            })
+            built.push({ ...level, commit, on })
           }
+          return built
+        }, Effect.provideService(Git, git))
+
+        const followLocally = Effect.fnUntraced(function*(seen: Seen, moves: ReadonlyArray<BranchMove>) {
+          for (const move of moves) {
+            const onHead = seen.position.branch === move.branch
+            const lease = onHead ? yield* git.head.pipe(Effect.orDie) : move.lease
+            const moved = yield* git.setBranch({ ...move, lease }).pipe(
+              Effect.as(true),
+              Effect.catch((error) =>
+                Effect.logWarning(`stackdiff left the local ${move.branch} where it was`, error).pipe(Effect.as(false))
+              )
+            )
+            if (moved && onHead) yield* git.moveHead(move.branch).pipe(Effect.orDie)
+          }
+          yield* sync
         })
 
-        const followLocally = Effect.fnUntraced(function*(seen: Seen, move: BranchMove) {
-          const moved = yield* git.setBranch(move).pipe(
-            Effect.as(true),
-            Effect.catch((error) =>
-              Effect.logWarning(`stackdiff left the local ${move.branch} where it was`, error).pipe(Effect.as(false))
-            )
-          )
-          if (moved && seen.position.branch === move.branch) {
-            yield* git.moveHead(move.branch).pipe(Effect.orDie)
-            yield* sync
+        const updatePr = Effect.fnUntraced(function*(number: PrNumber, write: WritePush, step: NextStep["_tag"]) {
+          const { current, facts } = yield* atHead(write.change)
+          const pr = current.view.prs.find((candidate) => candidate.number === number)
+          if (pr === undefined) return yield* new PrNotFound({ number })
+          if (pr.next._tag !== step || facts.pushes.some((push) => push.id === write.id)) return
+          const action = step === "Retarget" ? "retarget" : "push"
+          const lastOf = (number: PrNumber) => {
+            const shipped = facts.shipped.find((candidate) => candidate.number === number)!
+            return { shipped, last: facts.pushes.findLast((push) => push.pr === shipped.id)! }
+          }
+          const newOnto = pr.next._tag === "Retarget" ? pr.next.onto : null
+          const onto = newOnto ?? lastOf(number).last.onto
+          const { on, levels } = rebuildFrom(current.view.prs, number, onto)
+          const headBranch = current.current.position.branch
+          if (on === null && newOnto === null && !levels.some((level) => level.branch === headBranch)) {
+            return yield* new PrActionFailed({
+              action,
+              reason: `HEAD is not on the stack, so stackdiff can't tell which base #${number} goes on: check out ${levels.at(-1)?.branch}, then Push`
+            })
+          }
+          const parent = on?.commit ?? (newOnto === null ? current.current.position.base : yield* git.fetch(onto).pipe(prFailure(action)))
+          const built = yield* buildLevels(current, levels, parent).pipe(prFailure(action))
+          const onHead = built.find((level) => level.branch === headBranch)
+          if (onHead !== undefined && !(yield* holdsTheRest(current.current, [...onHead.below, onHead.chunk], onHead.commit))) {
+            const from = on?.head ?? onto
+            return yield* new PrActionFailed({
+              action,
+              reason: `${from} has changes your files don't: run git pull origin ${from}, then ${newOnto === null ? "Push" : "Restack"}`
+            })
+          }
+          const moves = built.map(({ branch, commit, lease }) => ({ branch, commit, lease }))
+          yield* stackTool.push(moves)
+          yield* followLocally(current.current, moves)
+          const retargeted = newOnto === null
+            ? Result.succeed(undefined)
+            : yield* Effect.result(stackTool.retarget({ number, branch: pr.head, onto: newOnto }))
+          const reviewBase = (yield* SubscriptionRef.get(state)).current.position.base
+          const at = yield* now
+          yield* store.pushed(built.map((level): Pushed => {
+            const { shipped, last } = lastOf(level.number)
+            const pressed = level.number === number
+            return {
+              id: pressed ? write.id : PushId.make(`${write.id}-${level.number}`),
+              pr: shipped.id,
+              commit: level.commit,
+              onto: pressed && Result.isSuccess(retargeted) ? onto : last.onto,
+              on: pressed && on === null ? reviewBase : level.on,
+              hashes: hashesOf(current.current.stack, [level.chunk])
+            }
+          }), at)
+          yield* afterPrAction
+          if (Result.isFailure(retargeted)) {
+            return yield* new PrActionFailed({
+              action,
+              reason: `Pushed, but #${number} still points at ${lastOf(number).last.onto}: ${retargeted.failure.reason}`
+            })
           }
         })
 
@@ -633,7 +690,6 @@ export class ChangeState extends Context.Service<ChangeState, {
 
         const shipLevel = Effect.fnUntraced(function*(
           current: State,
-          facts: ReviewFacts,
           level: { readonly chunk: ChunkSummary; readonly branch: BranchName },
           onto: string,
           id: ShipId
@@ -641,24 +697,16 @@ export class ChangeState extends Context.Service<ChangeState, {
           const { view } = current
           const { position, stack } = current.current
           const inStack = notClosed(view.prs)
-          const top = inStack.at(-1)
-          const below = facts.shipped.find((shipped) => shipped.number === top?.number)
-          const under = below === undefined ? undefined : facts.pushes.findLast((push) => push.pr === below.id)
           const { title, body } = prText(level.chunk)
-          const message = `${title}\n\n${body}`
-          const { commit, built } = yield* Effect.gen(function*() {
-            const fresh = yield* buildSlice({
-              stack,
-              chunks: [...inStack.map((pr) => pr.chunk), level.chunk.id],
-              base: position.base,
-              head: position.head,
-              parents: [top?.commit ?? position.base],
-              message
-            })
-            const landed = yield* keepingWhatLanded(fresh, under === undefined ? [] : [under], message)
-            if (under === undefined || top?.head === onto) return { commit: landed, built: fresh }
-            const tip = yield* git.fetch(onto)
-            return { commit: yield* restackOnto({ below: under.commit, onto: tip, top: landed, message }), built: fresh }
+          const parent = lastUnmerged(inStack)?.commit ?? (inStack.length === 0 ? position.base : yield* git.fetch(onto).pipe(prFailure("open")))
+          const commit = yield* buildLevel({
+            stack,
+            base: position.base,
+            head: position.head,
+            below: inStack.map((pr) => pr.chunk),
+            chunk: level.chunk.id,
+            parent,
+            message: commitMessage(level.chunk)
           }).pipe(Effect.provideService(Git, git), prFailure("open"))
           yield* git.setBranch({ branch: level.branch, commit, lease: null }).pipe(prFailure("open"))
           const opened = yield* stackTool.open({
@@ -681,8 +729,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             pr: id,
             commit,
             onto,
-            on: lastUnmerged(inStack)?.commit ?? position.base,
-            built,
+            on: parent,
             hashes: hashesOf(stack, [level.chunk.id])
           }, yield* now)
         })
@@ -888,11 +935,11 @@ export class ChangeState extends Context.Service<ChangeState, {
               const { levels } = yield* nextLevels(before.current.view, write.settings)
               if (left.some((chunk, index) => levels[index]?.chunk.id !== chunk)) return yield* new BadSelection()
               for (const chunk of left) {
-                const { current, facts } = yield* atHead(write.change)
+                const { current } = yield* atHead(write.change)
                 const next = yield* nextLevels(current.view, write.settings)
                 const [level] = next.levels
                 if (level?.chunk.id !== chunk) return yield* new BadSelection()
-                yield* shipLevel(current, facts, level, next.onto, idOf(chunk))
+                yield* shipLevel(current, level, next.onto, idOf(chunk))
                 yield* refresh
               }
               yield* afterPrAction
@@ -900,73 +947,8 @@ export class ChangeState extends Context.Service<ChangeState, {
             yield* moveHeadOnto(notClosed((yield* SubscriptionRef.get(state)).view.prs))
             return opened((yield* store.facts(write.change)).shipped)
           }, onePrActionAtATime.withPermit),
-          pushPr: Effect.fn("ChangeState.pushPr")(function*(number, write) {
-            const { current, pr, shipped, stacked, last, openBelow, done } = yield* onPr(number, write)
-            if (done || pr.next._tag !== "Push") return
-            const { position, stack } = current.current
-            const message = `Update ${pr.head}`
-            const under = openBelow?.commit ?? position.base
-            const chunks = stacked.map((below) => below.chunk)
-            const { commit, built } = yield* Effect.gen(function*() {
-              const fresh = yield* buildSlice({
-                stack,
-                chunks,
-                base: position.base,
-                head: position.head,
-                parents: under === last.on ? [last.commit] : [last.commit, under],
-                message
-              })
-              const landed = yield* keepingWhatLanded(fresh, [last, ...(openBelow === undefined ? [] : [openBelow])], message)
-              return { commit: landed, built: fresh }
-            }).pipe(Effect.provideService(Git, git), prFailure("push"))
-            yield* refuseUnlessHeld(current.current, { branch: pr.head, chunks, commit }, new PrActionFailed({
-              action: "push",
-              reason: `#${number} has commits your files don't: run git pull origin ${pr.head}, then Push`
-            }))
-            yield* stackTool.push({ branch: pr.head, commit, lease: last.commit })
-            yield* followLocally(current.current, { branch: pr.head, commit, lease: last.commit })
-            yield* store.pushed({
-              id: write.id,
-              pr: shipped.id,
-              commit,
-              onto: last.onto,
-              on: under,
-              built,
-              hashes: hashesOf(stack, [pr.chunk])
-            }, yield* now)
-            yield* afterPrAction
-          }, onePrActionAtATime.withPermit),
-          retargetPr: Effect.fn("ChangeState.retargetPr")(function*(number, write) {
-            const { current, pr, shipped, stacked, last, openBelow, done } = yield* onPr(number, write)
-            if (done || pr.next._tag !== "Retarget") return
-            const { onto } = pr.next
-            const tip = yield* git.fetch(onto).pipe(prFailure("retarget"))
-            const commit = yield* restackOnto({
-              below: last.on,
-              onto: tip,
-              top: last.commit,
-              message: `Restack ${pr.head} onto ${onto}`
-            }).pipe(Effect.provideService(Git, git), prFailure("retarget"))
-            yield* refuseUnlessHeld(current.current, { branch: pr.head, chunks: stacked.map((below) => below.chunk), commit }, new PrActionFailed({
-              action: "retarget",
-              reason: `You are on ${pr.head}: run git pull origin ${onto} to bring ${onto} into your files, then Restack`
-            }))
-            yield* stackTool.retarget({ number, branch: pr.head, commit, lease: last.commit, onto })
-            yield* followLocally(current.current, { branch: pr.head, commit, lease: last.commit })
-            yield* store.pushed(
-              {
-                id: write.id,
-                pr: shipped.id,
-                commit,
-                onto,
-                on: openBelow?.commit ?? current.current.position.base,
-                built: last.built,
-                hashes: last.hashes
-              },
-              yield* now
-            )
-            yield* afterPrAction
-          }, onePrActionAtATime.withPermit),
+          pushPr: (number, write) => updatePr(number, write, "Push").pipe(onePrActionAtATime.withPermit),
+          retargetPr: (number, write) => updatePr(number, write, "Retarget").pipe(onePrActionAtATime.withPermit),
           refreshPrs,
           shipSettings: shipSettingsView,
           setStackTool: (tool) => store.setStackTool(tool).pipe(Effect.andThen(shipSettingsView)),

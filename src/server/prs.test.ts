@@ -7,8 +7,8 @@ import { Api, ShipBlocked } from "../api/Api"
 import { Added, type FileDiff, Modified } from "../domain/diff"
 import { type ChunkId, CommitSha, FilePath, PrNumber, PushId, ShipId } from "../domain/ids"
 import { BranchName, BranchTemplate, defaultShipSettings, type GitHubPr, PrActionFailed, type ShipSettings, toolChoices } from "../domain/ship"
-import { Git, type TestRepo } from "../services/git/Git"
-import { type NewPr, type PushTo, type Retarget, StackTool } from "../services/stack-tool/StackTool"
+import { type BranchMove, Git, type TestRepo } from "../services/git/Git"
+import { type NewPr, type Retarget, StackTool } from "../services/stack-tool/StackTool"
 import { Store } from "../services/store/Store"
 import { ChangeState } from "./ChangeState"
 import { Handlers } from "./handlers"
@@ -47,7 +47,7 @@ const second: TestRepo = {
 
 interface Calls {
   readonly open: Array<NewPr>
-  readonly push: Array<PushTo>
+  readonly push: Array<ReadonlyArray<BranchMove>>
   readonly retarget: Array<Retarget>
 }
 
@@ -81,8 +81,13 @@ const fakeStackTool = (github: GitHub) =>
         yield* Ref.update(github.prs, (prs) => new Map([...prs, [number, pr(number)]]))
         return { number: PrNumber.make(number), url: `https://github.invalid/pull/${number}` }
       }),
-    push: (push) => Ref.update(github.calls, (calls) => ({ ...calls, push: [...calls.push, push] })),
-    retarget: (move) => Ref.update(github.calls, (calls) => ({ ...calls, retarget: [...calls.retarget, move] })),
+    push: (moves) => Ref.update(github.calls, (calls) => ({ ...calls, push: [...calls.push, moves] })),
+    retarget: (move) =>
+      Effect.gen(function*() {
+        const failing = yield* Ref.get(github.failing)
+        if (failing !== null) return yield* new PrActionFailed({ action: "retarget", reason: failing })
+        yield* Ref.update(github.calls, (calls) => ({ ...calls, retarget: [...calls.retarget, move] }))
+      }),
     status: (numbers) =>
       Effect.gen(function*() {
         const failing = yield* Ref.get(github.failing)
@@ -162,7 +167,7 @@ describe("PR handlers (S-20 to S-23)", () => {
         ])
         assert.deepStrictEqual((yield* Ref.get(github.calls)).open, [{
           branch: BranchName.make("feature-file-a-ts"),
-          commit: CommitSha.make("commit-of-tree"),
+          commit: CommitSha.make("commit-of-merged"),
           onto: "main",
           trunk: "main",
           title: "a.ts",
@@ -170,7 +175,7 @@ describe("PR handlers (S-20 to S-23)", () => {
           below: []
         }, {
           branch: BranchName.make("feature-file-b-ts"),
-          commit: CommitSha.make("commit-of-tree"),
+          commit: CommitSha.make("commit-of-merged"),
           onto: "feature-file-a-ts",
           trunk: "main",
           title: "b.ts",
@@ -256,28 +261,33 @@ describe("PR handlers (S-20 to S-23)", () => {
       })
     ))
 
-  it.effect("a shipped chunk changes: Push sends a new commit with a lease on the last one (S-21)", () =>
+  it.effect("a shipped chunk changes: Push rebuilds its PR and every open PR above, pushed at once with a lease each (S-21)", () =>
     withRepo((repo, github) =>
       Effect.gen(function*() {
         const api = yield* client
-        const [a] = yield* approveFirst(first.head, 1)
+        const [a, b] = yield* approveFirst(first.head, 2)
         yield* open("sh-1", [a!])
-        yield* Ref.set(repo, second)
+        yield* open("sh-2", [b!])
+        yield* Ref.update(repo, (current) => ({ ...second, branch: current.branch }))
         yield* TestClock.adjust("1 second")
-        const behind = (yield* latestView).prs[0]?.next
+        const behind = (yield* latestView).prs.map((pr) => pr.next)
         const write = { change: yield* change(second.head), id: PushId.make("push-1") }
         yield* api.prs.push({ params: { number: PrNumber.make(1290) }, payload: write })
         yield* api.prs.push({ params: { number: PrNumber.make(1290) }, payload: write })
+        const built = CommitSha.make("commit-of-merged")
 
-        assert.deepStrictEqual([behind, (yield* Ref.get(github.calls)).push, (yield* latestView).prs[0]?.next], [
-          { _tag: "Push" },
-          [{ branch: "feature-file-a-ts", commit: CommitSha.make("commit-of-tree"), lease: CommitSha.make("commit-of-tree") }],
-          { _tag: "None" }
+        assert.deepStrictEqual([behind, (yield* Ref.get(github.calls)).push, (yield* latestView).prs.map((pr) => pr.next)], [
+          [{ _tag: "Push" }, { _tag: "None" }],
+          [[
+            { branch: "feature-file-a-ts", commit: built, lease: built },
+            { branch: "feature-file-b-ts", commit: built, lease: built }
+          ]],
+          [{ _tag: "None" }, { _tag: "None" }]
         ])
       })
     ))
 
-  it.effect("the lower PR merges: Restack retargets the upper one onto main (S-22)", () =>
+  it.effect("the lower PR merges: Restack rebuilds the upper one on main, pushes it and retargets it (S-22)", () =>
     withRepo((_, github) =>
       Effect.gen(function*() {
         const api = yield* client
@@ -291,16 +301,48 @@ describe("PR handlers (S-20 to S-23)", () => {
           params: { number: PrNumber.make(1291) },
           payload: { change: yield* change(first.head), id: PushId.make("restack-1") }
         })
+        const { push, retarget } = yield* Ref.get(github.calls)
+        const built = CommitSha.make("commit-of-merged")
 
-        assert.deepStrictEqual([next, (yield* Ref.get(github.calls)).retarget, (yield* latestView).prs[1]?.next], [
+        assert.deepStrictEqual([next, push, retarget, (yield* latestView).prs[1]?.next], [
           [{ _tag: "None" }, { _tag: "Retarget", onto: "main" }],
-          [{
-            number: PrNumber.make(1291),
-            branch: "feature-file-b-ts",
-            commit: CommitSha.make("commit-of-merged"),
-            lease: CommitSha.make("commit-of-tree"),
-            onto: "main"
-          }],
+          [[{ branch: "feature-file-b-ts", commit: built, lease: built }]],
+          [{ number: PrNumber.make(1291), branch: "feature-file-b-ts", onto: "main" }],
+          { _tag: "None" }
+        ])
+      })
+    ))
+
+  it.effect("Restack pushed but GitHub refused the retarget: the push counts, and Restack stays to retarget again", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const [a, b] = yield* approveFirst(first.head, 2)
+        yield* open("sh-1", [a!])
+        yield* open("sh-2", [b!])
+        yield* Ref.update(github.prs, (prs) => new Map([...prs, [1290, pr(1290, { state: "merged" })]]))
+        yield* api.prs.refresh()
+        yield* Ref.set(github.failing, "gh: could not resolve host")
+        const failure = yield* Effect.flip(api.prs.retarget({
+          params: { number: PrNumber.make(1291) },
+          payload: { change: yield* change(first.head), id: PushId.make("restack-1") }
+        }))
+        yield* Ref.set(github.failing, null)
+        const after = (yield* latestView).prs[1]?.next
+        yield* api.prs.retarget({
+          params: { number: PrNumber.make(1291) },
+          payload: { change: yield* change(first.head), id: PushId.make("restack-2") }
+        })
+        const { push, retarget } = yield* Ref.get(github.calls)
+
+        assert.deepStrictEqual([failure, after, push.length, retarget.length, (yield* latestView).prs[1]?.next], [
+          new PrActionFailed({
+            action: "retarget",
+            reason: "Pushed, but #1291 still points at feature-file-a-ts: gh: could not resolve host"
+          }),
+          { _tag: "Retarget", onto: "main" },
+          2,
+          1,
           { _tag: "None" }
         ])
       })

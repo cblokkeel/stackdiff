@@ -25,6 +25,10 @@ export class MergeConflict extends Schema.TaggedError<MergeConflict>()("MergeCon
   paths: Schema.Array(FilePath)
 }) {}
 
+export class LeaseBroken extends Schema.TaggedError<LeaseBroken>()("LeaseBroken", {
+  branches: Schema.Array(Schema.String)
+}) {}
+
 export type GitError = NotAGitRepository | GitCommandFailed
 
 const TreeSha = Schema.String.pipe(Schema.brand("TreeSha"))
@@ -104,7 +108,7 @@ export class Git extends Context.Service<Git, {
   ) => Effect.Effect<TreeSha, GitError | MergeConflict>
   readonly parentsOf: (commit: CommitSha) => Effect.Effect<ReadonlyArray<CommitSha>, GitError>
   readonly fetch: (branch: string) => Effect.Effect<CommitSha, GitError>
-  readonly push: (move: BranchMove) => Effect.Effect<void, GitError>
+  readonly push: (moves: ReadonlyArray<BranchMove>) => Effect.Effect<void, GitError | LeaseBroken>
   readonly setBranch: (move: BranchMove) => Effect.Effect<void, GitError>
   readonly treeOf: (commit: CommitSha) => Effect.Effect<TreeSha, GitError>
   readonly moveHead: (branch: string) => Effect.Effect<void, GitError>
@@ -150,6 +154,8 @@ export class Git extends Context.Service<Git, {
 
         const sha = (args: ReadonlyArray<string>, options: GitOptions = {}) =>
           run(args, options).pipe(Effect.map((out) => CommitSha.make(out.trim())))
+
+        const pushedBranch = (porcelainLine: string) => porcelainLine.split("\t")[1]?.replace(/^.*?:refs\/heads\//, "") ?? porcelainLine
 
         const lease = (move: BranchMove) =>
           move.lease === null ? [] : [`--force-with-lease=refs/heads/${move.branch}:${move.lease}`]
@@ -338,8 +344,22 @@ export class Git extends Context.Service<Git, {
             run(["fetch", "--quiet", "origin", `refs/heads/${branch}`]).pipe(
               Effect.andThen(sha(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]))
             ),
-          push: (move) =>
-            run(["push", "--quiet", ...lease(move), "origin", `${move.commit}:refs/heads/${move.branch}`]).pipe(Effect.asVoid),
+          push: Effect.fnUntraced(function*(moves) {
+            const args = [
+              "push",
+              "--atomic",
+              "--porcelain",
+              ...moves.flatMap(lease),
+              "origin",
+              ...moves.map((move) => `${move.commit}:refs/heads/${move.branch}`)
+            ]
+            const { stdout, stderr, exitCode } = yield* spawnGit(args)
+            if (exitCode === 0) return
+            const rejected = stdout.split("\n").filter((line) => line.startsWith("!"))
+            const stale = rejected.filter((line) => line.endsWith("(stale info)"))
+            if (stale.length > 0) return yield* new LeaseBroken({ branches: stale.map(pushedBranch) })
+            return yield* new GitCommandFailed({ args, exitCode, stderr: [...rejected, stderr.trim()].join("\n") })
+          }),
           setBranch: Effect.fnUntraced(function*(move) {
             const ref = `refs/heads/${move.branch}`
             const tip = yield* run(["rev-parse", "--verify", "--quiet", ref]).pipe(

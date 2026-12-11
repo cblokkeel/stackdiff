@@ -235,31 +235,36 @@ review; Cancel drops your edits. Comments and approvals never go with the PRs.
   the PRs stay. The shipped chunks stay in the review, marked "in #1290".
 - **More later**: approve more chunks and the button reads **Ship 2 more**; they
   go on top of the last PR (`#1293 → #1292`) and `HEAD` moves up to the new top.
-- **Push #1290** shows when a chunk in it changed since its last push: it pushes
-  one new commit on top (never a force push), moves the PR's local branch to it
-  and, when you are on that branch, resets the index to it, so `git status`
-  stays true.
-- **Restack #1291** shows when the PR under it merged: stackdiff merges the
-  base into it (`git merge-tree`, no checkout) and points the PR at the base. On
-  the branch you are on, it first needs the base in your files (see below).
+- **Every PR is one commit**: the commit below it plus exactly its chunk's lines,
+  the same commit Ship builds.
+- **Push #1290** shows when a chunk in it changed since its last push. It
+  rebuilds #1290 and every open PR above it, one commit each on the one below,
+  and pushes them all in one `git push --atomic`, each branch with
+  `--force-with-lease` on the commit stackdiff last pushed there. If someone
+  pushed to any of them on GitHub, nothing is pushed and the error names the
+  branch. Then it moves the PRs' local branches (one that is no longer where
+  stackdiff left it stays put; the branch you are on moves from wherever it is,
+  since your files hold its new commit) and resets the index, so `git status`
+  stays true. PRs pushed before, with several commits, become one commit on
+  their next push.
+- **Restack #1291** shows when the PR under it merged: stackdiff fetches the
+  base, rebuilds #1291 and the open PRs above it on it, pushes them the same
+  way and points #1291 at the base. A chunk whose lines don't apply to the new
+  base is refused with the files that conflict.
 
 ### When a PR below yours merges
 
-Say #1290 (01) merged and you are on #1291's branch with 03 and 04 still local.
+Say #1290 (01) merged and you are on #1292's branch with 04 and up still local.
+Press **Restack #1291**: #1291 and #1292 move onto `main` and #1291 points at
+it. Your branch moves too, so the review now diffs against the new `main`: 01
+leaves the rail (its lines are in `main`), 02 and up stay.
 
-1. `git pull --no-rebase origin main` brings the merged work into your branch.
-   Git refuses if it would overwrite files you changed; then `git stash -u`,
-   pull, `git stash pop`.
-2. The review now diffs against the new merge base: 01 leaves the rail (its
-   lines are in `main`), 02–04 stay.
-3. Press **Restack #1291**. It pushes the restacked commit and points the PR at
-   `main`. Your local branch keeps your merge commit (same files); stackdiff only
-   moves a local branch that is still where it last pushed it.
-
-Pressing Restack before step 1 refuses with "run git pull origin main … then
-Restack", since moving your branch would make `git status` show main's changes as
-undone. Push refuses the same way when the PR holds commits your files don't
-(someone pushed to it on GitHub): pull them first.
+If `main` also has other people's changes, your files don't hold them yet, and
+moving your branch would make `git status` show them as undone. Restack then
+refuses with "main has changes your files don't: run git pull origin main, then
+Restack". Pull (`git stash -u` first and `git stash pop` after if git refuses
+because of your edits), then press Restack again: your merge commit goes away
+when the branch moves, and the files stay as they are.
 
 Every action runs only when you press it. The status of each PR (Draft,
 Published, Waiting for changes · 3, Approved, Merged, Closed) is read from GitHub
@@ -274,7 +279,11 @@ Auto picks Graphite (`gt`) when it is installed and the repo has
 `.git/.graphite_repo_config`, `gh stack` when the extension is installed and the
 repo has `.git/gh-stack`, else git + `gh`. `stackdiff stack-tool` prints the one
 in use; `stackdiff stack-tool auto|graphite|gh-stack|git` sets it for the repo,
-like the dialog's picker. All three need `gh` signed in.
+like the dialog's picker. All three need `gh` signed in. The tool opens PRs;
+Push and Restack push with git whatever the tool, and point a PR at its new base
+with `gh pr edit --base`. With Graphite, `gt` takes the moved branches as they
+are (each sits on its parent's tip), and Restack runs `gt track <branch>
+--parent <base>` so `gt` knows the PR's new parent.
 
 ## Options
 

@@ -208,7 +208,6 @@ describe("Store", () => {
         commit: CommitSha.make("a1c9e2f"),
         onto: "main",
         on: CommitSha.make("5b0d1aa"),
-        built: CommitSha.make("a1c9e2f"),
         hashes: []
       }
       const urlsAfterMigrating = (tool: ShipSettings["tool"]) =>

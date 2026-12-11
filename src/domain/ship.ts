@@ -23,7 +23,6 @@ export const Pushed = Schema.Struct({
   commit: CommitSha,
   onto: Schema.String,
   on: CommitSha,
-  built: CommitSha,
   hashes: Schema.Array(ChunkAt)
 })
 export type Pushed = typeof Pushed.Type
@@ -291,6 +290,31 @@ export const shipPlan = <C extends Shippable>(input: {
   }
 }
 
+export interface Level {
+  readonly number: PrNumber
+  readonly branch: string
+  readonly chunk: ChunkId
+  readonly below: ReadonlyArray<ChunkId>
+  readonly lease: CommitSha
+}
+
+export const rebuildFrom = (prs: ReadonlyArray<PrView>, number: PrNumber, onto: string) => {
+  const index = prs.findIndex((pr) => pr.number === number)
+  if (index === -1) return { on: null, levels: [] }
+  const under = prsUnder(prs.slice(0, index), onto)
+  const chain = prs.slice(index).filter((pr) => !isFinished(pr))
+  return {
+    on: lastUnmerged(under) ?? null,
+    levels: chain.map((pr, at): Level => ({
+      number: pr.number,
+      branch: pr.head,
+      chunk: pr.chunk,
+      below: [...under, ...chain.slice(0, at)].map((below) => below.chunk),
+      lease: pr.commit
+    }))
+  }
+}
+
 export const prText = (chunk: {
   readonly title: string
   readonly summary: string | null
@@ -299,6 +323,11 @@ export const prText = (chunk: {
   title: chunk.title,
   body: chunk.summary ?? `Changes ${chunk.files.map((file) => `\`${file.path}\``).join(", ")}.`
 })
+
+export const commitMessage = (chunk: Parameters<typeof prText>[0]) => {
+  const { title, body } = prText(chunk)
+  return `${title}\n\n${body}`
+}
 
 export const shipBlocked = (view: {
   readonly branch: string | null

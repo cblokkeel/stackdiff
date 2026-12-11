@@ -5,7 +5,7 @@ import { delimiter, join } from "node:path"
 import type { CommitSha } from "../../domain/ids"
 import { PrNumber } from "../../domain/ids"
 import { type BranchName, type GitHubPr, graphiteLink, PrActionFailed, toolChoices, type ToolChoices } from "../../domain/ship"
-import { Git } from "../git/Git"
+import { type BranchMove, Git } from "../git/Git"
 import { Store } from "../store/Store"
 
 export interface NewPr {
@@ -23,14 +23,9 @@ interface OpenedPr {
   readonly url: string
 }
 
-export interface PushTo {
-  readonly branch: string
-  readonly commit: CommitSha
-  readonly lease: CommitSha
-}
-
-export interface Retarget extends PushTo {
+export interface Retarget {
   readonly number: PrNumber
+  readonly branch: string
   readonly onto: string
 }
 
@@ -68,7 +63,7 @@ const graphite = ["--no-interactive", "--no-edit", "--no-ai"]
 export class StackTool extends Context.Service<StackTool, {
   readonly choices: Effect.Effect<ToolChoices>
   readonly open: (pr: NewPr) => Effect.Effect<OpenedPr, PrActionFailed>
-  readonly push: (push: PushTo) => Effect.Effect<void, PrActionFailed>
+  readonly push: (moves: ReadonlyArray<BranchMove>) => Effect.Effect<void, PrActionFailed>
   readonly retarget: (move: Retarget) => Effect.Effect<void, PrActionFailed>
   readonly status: (numbers: ReadonlyArray<PrNumber>) => Effect.Effect<ReadonlyArray<GitHubPr>, PrActionFailed>
 }>()("stackdiff/services/StackTool") {
@@ -102,6 +97,18 @@ export class StackTool extends Context.Service<StackTool, {
       const gitFailed = (action: Action) =>
         Effect.mapError((error: { readonly _tag: string; readonly message: string; readonly stderr?: string }) =>
           new PrActionFailed({ action, reason: error.stderr ?? error.message })
+        )
+
+      const pushed = (moves: ReadonlyArray<BranchMove>, action: Action) =>
+        git.push(moves).pipe(
+          Effect.catchTag("LeaseBroken", ({ branches }) =>
+            Effect.fail(
+              new PrActionFailed({
+                action,
+                reason: `${branches.join(", ")} changed on GitHub since stackdiff last pushed: nothing was pushed`
+              })
+            )),
+          gitFailed(action)
         )
 
       const exists = (name: string) => fs.exists(join(commonDir, name)).pipe(Effect.orElseSucceed(() => false))
@@ -152,7 +159,7 @@ export class StackTool extends Context.Service<StackTool, {
         )
 
       const createWithGh = Effect.fnUntraced(function*(pr: NewPr) {
-        yield* git.push({ branch: pr.branch, commit: pr.commit, lease: null }).pipe(gitFailed("open"))
+        yield* pushed([{ branch: pr.branch, commit: pr.commit, lease: null }], "open")
         const opened = yield* openPrOf(pr.branch)
         if (opened !== undefined) return opened
         const out = yield* run("open")("gh", [
@@ -190,14 +197,6 @@ export class StackTool extends Context.Service<StackTool, {
             Effect.catch((failure) => Effect.logWarning("stackdiff could not link the PRs as a stack", failure.reason))
           )
 
-      const pushWithGit = (action: Action) => (push: PushTo) => git.push(push).pipe(gitFailed(action))
-
-      const submitWithGraphite = (action: Action) => (push: PushTo) =>
-        git.setBranch(push).pipe(
-          gitFailed(action),
-          Effect.andThen(run(action)("gt", ["submit", "--branch", push.branch, ...graphite, "--update-only"]))
-        )
-
       return StackTool.of({
         choices,
         open: Effect.fn("StackTool.open")(function*(pr) {
@@ -213,17 +212,11 @@ export class StackTool extends Context.Service<StackTool, {
               return yield* openWithGraphite(pr)
           }
         }),
-        push: Effect.fn("StackTool.push")(function*(push) {
-          if ((yield* tool) === "graphite") return yield* submitWithGraphite("push")(push)
-          yield* pushWithGit("push")(push)
-        }),
+        push: (moves) => pushed(moves, "push"),
         retarget: Effect.fn("StackTool.retarget")(function*(move) {
           if ((yield* tool) === "graphite") {
-            yield* git.setBranch(move).pipe(gitFailed("retarget"))
             yield* run("retarget")("gt", ["track", move.branch, "--parent", move.onto, "--no-interactive"])
-            return yield* submitWithGraphite("retarget")(move)
           }
-          yield* pushWithGit("retarget")(move)
           yield* run("retarget")("gh", ["pr", "edit", String(move.number), "--base", move.onto])
         }),
         status: (numbers) =>

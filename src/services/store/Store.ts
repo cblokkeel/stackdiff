@@ -346,7 +346,7 @@ export class Store extends Context.Service<Store, {
   readonly setDiffSettings: (settings: DiffSettings) => Effect.Effect<void>
   readonly visit: (change: Change, page: Page) => Effect.Effect<void>
   readonly ship: (change: Change, shipped: Shipped, pushed: Pushed, at: number) => Effect.Effect<void>
-  readonly pushed: (pushed: Pushed, at: number) => Effect.Effect<void>
+  readonly pushed: (pushes: ReadonlyArray<Pushed>, at: number) => Effect.Effect<void>
   readonly stackTool: Effect.Effect<StackToolSetting>
   readonly setStackTool: (tool: StackToolSetting) => Effect.Effect<void>
   readonly shipSettings: (change: Change) => Effect.Effect<ShipSettings>
@@ -473,7 +473,7 @@ export class Store extends Context.Service<Store, {
       execute: ({ branch, base }) =>
         sql`
           SELECT pr_pushes.id, pr_pushes.pr, pr_pushes.commit_sha AS "commit", pr_pushes.onto, pr_pushes.on_commit AS "on",
-            pr_pushes.built, pr_pushes.hashes
+            pr_pushes.hashes
           FROM pr_pushes JOIN prs ON prs.id = pr_pushes.pr
           WHERE prs.branch = ${branch} AND prs.base = ${base} ORDER BY pr_pushes.rowid
         `
@@ -488,7 +488,6 @@ export class Store extends Context.Service<Store, {
           commit_sha: pushed.commit,
           onto: pushed.onto,
           on_commit: pushed.on,
-          built: pushed.built,
           hashes: yield* Schema.encodeEffect(HashesJson)(pushed.hashes),
           created_at: at
         })
@@ -726,7 +725,8 @@ export class Store extends Context.Service<Store, {
           `
           yield* insertPush(pushed, at)
         }).pipe(sql.withTransaction, Effect.orDie),
-      pushed: (pushed, at) => insertPush(pushed, at).pipe(Effect.orDie),
+      pushed: (pushes, at) =>
+        Effect.forEach(pushes, (pushed) => insertPush(pushed, at), { discard: true }).pipe(sql.withTransaction, Effect.orDie),
       stackTool: Effect.map(repoShipSettings, (settings) => settings.tool),
       setStackTool: (tool) =>
         repoShipSettings.pipe(Effect.flatMap((settings) => saveShipSettings({ ...settings, tool })), Effect.orDie),

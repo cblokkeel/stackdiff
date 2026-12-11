@@ -68,8 +68,12 @@ is built with git plumbing from the merge base plus exactly the lines of its chu
 branch, index and working tree never move while it builds them; its branch comes from the repo's branch name template
 (then `{branch}-{chunk}` by default with `{ticket}` and `{branch}`; since feature 7 only `{chunk}` and `{n}`), parsed once into a `BranchTemplate` and
 rendered by `branchNames`, which refuses an invalid ref, two PRs on one branch, the current or base branch, or a
-missing ticket. Branch names are facts at ship time: open PRs keep theirs. Chunks approved later ship on top ("Ship 2 more"). Push sends one new commit when a shipped
-chunk changed (S-21), Restack merges the base into a PR whose lower PR merged and retargets it. Opened PRs (one
+missing ticket. Branch names are facts at ship time: open PRs keep theirs. Chunks approved later ship on top ("Ship 2 more"). Every PR is one commit, the commit below it plus its
+chunk, built by `buildLevel` (a three-way `merge-tree` of the slices without and with the chunk onto the parent, so
+it adds exactly the chunk's lines to whatever the parent holds). Push (S-21) rebuilds the changed PR and every open PR
+above it (`rebuildFrom`) and Restack (S-22) does the same on the fetched base, then retargets; both push every branch
+in one `git push --atomic` with a `--force-with-lease` per branch on its last pushed commit, so a PR someone else
+pushed to refuses the lot. Opened PRs (one
 chunk each) and pushes are facts with the chunk hashes they carried; a retried ship keeps the PRs that opened and
 opens the rest. GitHub status is read with `gh` every minute while a page is open and kept in memory (S-23); the
 review turns read-only once every chunk is in a merged or closed PR (S-19, §13). One `StackTool` service hides
@@ -96,7 +100,8 @@ template kept per review (`ship_templates`) and offered from the repo's last one
 refused. After a ship, stackdiff checks the files are the top PR plus the unshipped chunks (`sliceTree` against the
 PR's tree), points HEAD at the top PR's local branch and resets the index to it (`git reset --mixed`), so `git status`
 shows only what was not shipped. Each shipped PR gets a local branch; Push and Restack move it when it is still at the
-last push, reset the index when HEAD is on it, and refuse on HEAD's branch when the files would not match. The review
+last push (HEAD's branch from wherever it is), reset the index when HEAD is on it, and refuse before pushing
+anything when HEAD's branch would not match the files. The review
 follows HEAD through a `review_moves` fact: the Store resolves a (branch, base) to the review it moved from, so every
 fact stays keyed by the first change and nothing is copied.
 
@@ -163,9 +168,12 @@ state never know which tool ran.
 - §12 "chunk splits in two / two chunks merge" only happen through a new plan; approvals follow the id.
 - PR comment count is issue comments plus reviews that commented or asked for changes; inline review comments
   need the GitHub API and are not counted.
-- After a rebase onto a newer base, the lowest PR must be pushed (it merges the new base in) before the next one opens.
+- After a rebase onto a newer base, the lowest PR must be pushed (it moves onto the new base) before the next one opens.
 - Graphite: `gt track` takes the built branches (checked with gt 1.7.14), but `gt submit` wants each branch on its
   parent's tip, so it refuses once local `main` moves past the branch's merge base; the error shows in the dialog.
+  Push and Restack never run `gt submit`: `gt` accepts branches moved by git while each sits on its parent's tip
+  (gt 1.7.14 updates its metadata on the next `gt log`), and a branch moved off its parent reads "diverged" until
+  `gt track`, which Restack runs. Graphite's site learns the new base from GitHub (`gh pr edit --base`).
   `gh stack link` is checked against its README only; a failed link keeps the PR and is logged.
 - A retried ship rebuilds the same commit only when commits are not GPG-signed (a signature carries a time).
 - Shipping one PR per chunk dropped the facts of PRs that held several chunks or the whole branch (migration
@@ -182,9 +190,14 @@ state never know which tool ran.
 - "Addressed in 04" covers everything that changed between the comment's handing (or the agent's previous fix) and
   the reply: an agent that fixes two comments before replying to either shows both fixes on the second reply.
   Fixes from before `--fixed` (old `--commit` replies) point nowhere.
-- Restack on the branch you are on needs the base in your files first (`git pull origin main`); your branch then
-  keeps your merge commit while the PR gets stackdiff's (same files). Push refuses on your branch when the PR holds
+- Restack needs the base in your files when the base has changes besides the merged PRs (`git pull origin main`);
+  the merge commit goes away when Restack moves your branch. Push refuses the same way when the PR below holds
   commits your files don't.
+- Push of a PR that sits on the base needs HEAD on the stack: from elsewhere stackdiff can't tell which base it
+  goes on and refuses.
+- If GitHub refuses the retarget after Restack pushed, the push counts and Restack stays to retarget again.
+- A PR above that sits on a closed PR is rebuilt on the PR below the closed one, but its GitHub base stays the
+  closed PR's branch.
 - When HEAD can't move after a ship (the files don't add up), the PRs stay open and HEAD stays; the next Open moves it.
 - The interdiff note still says "the commit you approved" for a snapshot.
 - Comments can't be edited or deleted yet.

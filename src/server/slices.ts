@@ -16,11 +16,6 @@ interface Slice {
   readonly head: CommitSha
 }
 
-interface SliceCommit extends Slice {
-  readonly parents: ReadonlyArray<CommitSha>
-  readonly message: string
-}
-
 const removed = (path: FilePath | null): ReadonlyArray<TreeChange> => path === null ? [] : [{ path, entry: null }]
 
 const changesFor = Effect.fnUntraced(function*(file: SliceFile, slice: Slice) {
@@ -49,34 +44,16 @@ export const sliceTree = Effect.fnUntraced(function*(slice: Slice) {
   return yield* git.writeTree(slice.base, changes.flat())
 })
 
-export const buildSlice = Effect.fnUntraced(function*(slice: SliceCommit) {
-  const git = yield* Git
-  return yield* git.commitTree({ tree: yield* sliceTree(slice), parents: slice.parents, message: slice.message })
-})
-
-interface Landed {
-  readonly commit: CommitSha
-  readonly built: CommitSha
-}
-
-export const keepingWhatLanded = Effect.fnUntraced(function*(fresh: CommitSha, landed: ReadonlyArray<Landed>, message: string) {
-  const git = yield* Git
-  let commit = fresh
-  for (const under of landed) {
-    if (under.built === under.commit) continue
-    const tree = yield* git.mergeTree({ base: under.built, ours: under.commit, theirs: commit })
-    commit = yield* git.commitTree({ tree, parents: yield* git.parentsOf(fresh), message })
-  }
-  return commit
-})
-
-export const restackOnto = Effect.fnUntraced(function*(restack: {
-  readonly below: CommitSha
-  readonly onto: CommitSha
-  readonly top: CommitSha
+export const buildLevel = Effect.fnUntraced(function*(level: Omit<Slice, "chunks"> & {
+  readonly below: ReadonlyArray<ChunkId>
+  readonly chunk: ChunkId
+  readonly parent: CommitSha
   readonly message: string
 }) {
   const git = yield* Git
-  const tree = yield* git.mergeTree({ base: restack.below, ours: restack.onto, theirs: restack.top })
-  return yield* git.commitTree({ tree, parents: [restack.top, restack.onto], message: restack.message })
+  const { below, chunk, parent, message } = level
+  const sliceOf = (chunks: ReadonlyArray<ChunkId>) =>
+    sliceTree({ ...level, chunks }).pipe(Effect.flatMap((tree) => git.commitTree({ tree, parents: [level.base], message })))
+  const tree = yield* git.mergeTree({ base: yield* sliceOf(below), ours: parent, theirs: yield* sliceOf([...below, chunk]) })
+  return yield* git.commitTree({ tree, parents: [parent], message })
 })
