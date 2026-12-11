@@ -171,12 +171,16 @@ describe("ChatPanel (S-10, aB1sCrO3GJ)", () => {
         .expect(box).toHaveValue("")
     }))
 
-  it.effect("shows the lines a message asked about above its text", () =>
+  it.effect("shows the lines a message asked about above its text, linked to them in the chunk", () =>
     Effect.gen(function*() {
       const quote = { ...asking.lines, commit: picked, lines: ["throw new VersionConflict()"] }
       const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
       s.loaded("change", viewWith({ _tag: "Waiting" }, [{ ...question, quote }]))
         .expect(Locator.inside(yours, Locator.className("chat-quote"))).toHaveText("commit.ts L145–156")
+        .expect(Locator.inside(yours, Locator.className("chat-quote"))).toHaveAttribute(
+          "href",
+          "/chunk/commit-draft?file=src%2Fframes%2Fcommit.ts&side=new&lines=145-156"
+        )
     }))
 
   it.effect("turns the input off with the reason without a session, and keeps past messages after it ends", () =>

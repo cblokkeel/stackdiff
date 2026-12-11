@@ -4,6 +4,7 @@ import { AsyncResult } from "effect/reactivity"
 import { Component, Mount, UiSchema, type View } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import {
+  Anchor,
   type CommentView,
   LineRange,
   linesIn,
@@ -24,7 +25,7 @@ import { ApiClient } from "../services/ApiClient"
 import { PickedLines } from "./AskInChat"
 import { chatOff } from "./ChatPanel"
 import "./ChunkDiff.css"
-import { CommentComposer } from "./CommentComposer"
+import { CommentComposer, nextFrame } from "./CommentComposer"
 import { CommentThread } from "./CommentThread"
 import { toPatch } from "./patch"
 import { syntaxTheme } from "./syntaxTheme"
@@ -36,7 +37,12 @@ const pierreSide = (side: Side) => side === "new" ? "additions" : "deletions"
 
 const Annotation = Schema.Struct({ side: PierreSide, lineNumber: Schema.Int })
 
-const optionsFor = (layout: typeof Layout.Type, onSelected: (range: SelectedLineRange | null) => void) => ({
+interface DiffEvents {
+  readonly onLineSelectionEnd: (range: SelectedLineRange | null) => void
+  readonly onPostRender: () => void
+}
+
+const optionsFor = (layout: typeof Layout.Type, events: DiffEvents) => ({
   theme: syntaxTheme,
   themeType: "dark" as const,
   diffStyle: layout,
@@ -44,7 +50,7 @@ const optionsFor = (layout: typeof Layout.Type, onSelected: (range: SelectedLine
   hunkSeparators: "metadata" as const,
   disableFileHeader: true,
   enableLineSelection: true,
-  onLineSelectionEnd: onSelected
+  ...events
 })
 
 const selectedRange = (range: SelectedLineRange | null): LineRange | null => {
@@ -65,22 +71,38 @@ export const RenderDiff = Mount.makeStream(
       patch: Schema.String,
       layout: Layout,
       annotations: Schema.Array(Annotation),
-      selection: Schema.NullOr(LineRange)
+      selection: Schema.NullOr(LineRange),
+      reveal: Schema.NullOr(LineRange)
     }
   },
   (node: HTMLElement, _args, changes) =>
     Stream.callback<LineRange>(Effect.fnUntraced(function*(queue) {
-      const onSelected = (range: SelectedLineRange | null) => {
-        const picked = selectedRange(range)
-        if (picked !== null) Queue.offerUnsafe(queue, picked)
+      let revealed: LineRange | null = null
+      let revealing = false
+      const revealSelection = () => {
+        const line = node.shadowRoot?.querySelector("[data-selected-line]")
+        if (!revealing || line == null) return
+        revealing = false
+        line.scrollIntoView({ block: "center" })
+      }
+      const events: DiffEvents = {
+        onLineSelectionEnd: (range) => {
+          const picked = selectedRange(range)
+          if (picked !== null) Queue.offerUnsafe(queue, picked)
+        },
+        onPostRender: revealSelection
       }
       const view = yield* Effect.acquireRelease(
-        Effect.sync(() => new DiffView(optionsFor("unified", onSelected))),
+        Effect.sync(() => new DiffView(optionsFor("unified", events))),
         (view) => Effect.sync(() => view.cleanUp())
       )
-      yield* Stream.runForEach(changes, ({ patch, layout, annotations, selection }) =>
+      yield* Stream.runForEach(changes, ({ patch, layout, annotations, selection, reveal }) =>
         Effect.sync(() => {
-          view.setOptions(optionsFor(layout, onSelected))
+          if (reveal !== null && !sameRange(reveal, revealed)) {
+            revealed = reveal
+            revealing = true
+          }
+          view.setOptions(optionsFor(layout, events))
           view.render({
             fileDiff: getSingularPatch(patch),
             fileContainer: node,
@@ -90,9 +112,12 @@ export const RenderDiff = Mount.makeStream(
           view.setSelectedLines(
             selection === null ? null : { start: selection.start, end: selection.end, side: pierreSide(selection.side) }
           )
-        })).pipe(Effect.forkScoped)
+        }).pipe(Effect.andThen(nextFrame), Effect.andThen(Effect.sync(revealSelection)))).pipe(Effect.forkScoped)
     }))
 )
+
+const sameRange = (range: LineRange, other: LineRange | null) =>
+  other !== null && range.side === other.side && range.start === other.start && range.end === other.end
 
 const DiffsContainer = Html.customElement({ tag: "diffs-container" })
 
@@ -140,6 +165,7 @@ const File = <M, R>(h: Html.H<M>, input: {
   readonly layout: typeof Layout.Type
   readonly inline: ReadonlyArray<Inline<M, R>>
   readonly selection: LineRange | null
+  readonly reveal: LineRange | null
   readonly selected: (range: LineRange) => M
 }) => {
   const slots = slotsOf(input.inline)
@@ -157,7 +183,8 @@ const File = <M, R>(h: Html.H<M>, input: {
           patch: toPatch(input.file),
           layout: input.layout,
           annotations: slots.map((slot) => ({ side: pierreSide(slot.side), lineNumber: slot.line })),
-          selection: input.selection
+          selection: input.selection,
+          reveal: input.reveal
         }).pipe(Mount.map(input.selected))
       )
       .children(
@@ -180,6 +207,7 @@ const ChunkDiffProps = Schema.Struct({
   hash: ContentHash,
   head: CommitSha,
   since: Schema.NullOr(CommitSha),
+  shown: Schema.NullOr(Anchor),
   ...DiffSettings.fields
 })
 
@@ -250,6 +278,8 @@ export const ChunkDiffNoDeps = Html.component({
           files.map((file, index) => {
             const { composer } = model
             const composing = composer !== null && pathOnSide(file, composer.range.side) === composer.path
+            const { shown } = h.props
+            const reveal = !composing && shown !== null && pathOnSide(file, shown.range.side) === shown.path ? shown.range : null
             return File(h, {
               file,
               untracked: view?.untracked.includes(file.path) ?? false,
@@ -278,7 +308,8 @@ export const ChunkDiffNoDeps = Html.component({
                   }] :
                   [])
               ],
-              selection: composing ? composer.range : null,
+              selection: composing ? composer.range : reveal,
+              reveal,
               selected: (range) =>
                 ChunkDiffMessage.SelectedLines({ path: pathOnSide(file, range.side) ?? file.path, range })
             })

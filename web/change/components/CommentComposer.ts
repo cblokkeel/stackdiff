@@ -50,7 +50,7 @@ export const NewCommentId = Command.make(
   () => Effect.sync(() => CommentComposerMessage.MadeDraftId({ id: CommentId.make(crypto.randomUUID()) }))
 )
 
-const nextFrame = Effect.callback<void>((resume) => {
+export const nextFrame = Effect.callback<void>((resume) => {
   const frame = requestAnimationFrame(() => resume(Effect.void))
   return Effect.sync(() => cancelAnimationFrame(frame))
 })

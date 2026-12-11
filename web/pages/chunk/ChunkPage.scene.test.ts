@@ -53,7 +53,7 @@ const change = { branch: "feature", base: "main", head: view.head }
 const approvalOf = (target: ChunkSummary) => ({ write: { change, chunk: target.id, hash: target.hash } })
 
 const opened = (id: ChunkId, shown: ChangeView) =>
-  Effect.map(HtmlScene.make(ChunkPageNoDeps, { id }), (s) =>
+  Effect.map(HtmlScene.make(ChunkPageNoDeps, { id, shown: null }), (s) =>
     s.loaded("change", shown)
       .expectExact(RecordVisit.make({ write: { change: changeAt(shown), page: { _tag: "Chunk", id } } }))
       .resolve(RecordVisit, Component.noop))

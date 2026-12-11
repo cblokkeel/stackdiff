@@ -11,7 +11,7 @@ import { EmptyState } from "./components/EmptyState"
 import { ChunkPage } from "./pages/chunk/ChunkPage"
 import { IndexPage } from "./pages/IndexPage"
 import { OverviewPage } from "./pages/overview/OverviewPage"
-import { AppRoute } from "./routes"
+import { AppRoute, linesShown } from "./routes"
 
 const elsewhere: RailAt = { _tag: "Elsewhere" }
 
@@ -60,7 +60,8 @@ const AppNoDeps = Html.component({
           AppRoute.match(route, {
             Index: (route) => IndexPage(h, { key: AppRoute.printPath(route) }),
             Overview: (route) => OverviewPage(h, { key: AppRoute.printPath(route) }),
-            Chunk: (route) => ChunkPage(h, { key: AppRoute.printPath(route), props: { id: route.params.id } }),
+            Chunk: (route) =>
+              ChunkPage(h, { key: AppRoute.printPath(route), props: { id: route.params.id, shown: linesShown(route) } }),
             NotFound: () =>
               EmptyState(h, {
                 title: "Page not found",

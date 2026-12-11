@@ -3,6 +3,7 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Head, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { WriteApproval, WriteUnapproval } from "../../../src/api/Api"
+import { Anchor } from "../../../src/domain/comments"
 import { ChunkId } from "../../../src/domain/ids"
 import { ChangeAt, type ChunkReview, nextToApprove } from "../../../src/domain/review"
 import { changeAt, type ChangeView, type ChunkSummary, neighbour, readOnly } from "../../../src/domain/view"
@@ -172,7 +173,7 @@ const Actions = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary, onAppro
 
 export const ChunkPageNoDeps = Html.component({
   name: "ChunkPage",
-  props: Schema.Struct({ id: ChunkId }),
+  props: Schema.Struct({ id: ChunkId, shown: Schema.NullOr(Anchor) }),
   model: Schema.Struct({ failed: Schema.NullOr(WriteFailure), showing: Showing, visited: Schema.Boolean }),
   message: ChunkPageMessage,
   queries: {
@@ -236,6 +237,7 @@ export const ChunkPageNoDeps = Html.component({
               hash: chunk.hash,
               head: view.head,
               since: sinceFor(chunk, model.showing),
+              shown: h.props.shown,
               ...view.settings
             }
           }),

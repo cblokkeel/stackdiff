@@ -10,6 +10,7 @@ import { changeAt, type ChangeView, type ChatLine, chatOn, listeningAgent } from
 import { CodeText } from "../../components/CodeText"
 import { ChatInput } from "../../kit/ChatInput"
 import { ChatMessage } from "../../kit/ChatMessage"
+import { linesHref } from "../../routes"
 import { twoDigits } from "../../kit/ChunkRow"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient, settleWrite, WriteFailure } from "../services/ApiClient"
@@ -87,13 +88,16 @@ const fromNote = (from: Page | null) => {
   return from._tag === "Overview" ? " · from the Overview" : ` · from removed chunk ${from.id}`
 }
 
-const QuoteChip = <M>(h: Html.H<M>, quote: Quote) =>
-  h.span.class("chat-quote").attr("title", quote.path).children(linesLabel(quote))
+const QuoteChip = <M>(h: Html.H<M>, line: ChatLine, quote: Quote) =>
+  line.on._tag === "Chunk" && line.from === null
+    ? h.a.class("chat-quote").attr("href", linesHref(line.on.id, quote)).attr("title", `Show ${quote.path} ${rangeLabel(quote.range)}`)
+      .children(linesLabel(quote))
+    : h.span.class("chat-quote").attr("title", quote.path).children(linesLabel(quote))
 
 const Line = <M>(h: Html.H<M>, line: ChatLine) => {
   const time = `${clockTime(line.createdAt)}${fromNote(line.from)}`
   const body = [
-    line.quote !== null && QuoteChip(h, line.quote),
+    line.quote !== null && QuoteChip(h, line, line.quote),
     ...line.body.split(/\n\s*\n/).map((paragraph) => h.p(CodeText(h, paragraph)))
   ]
   return line.author._tag === "You"

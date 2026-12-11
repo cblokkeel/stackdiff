@@ -16,6 +16,7 @@ const props = {
   hash: ContentHash.make("hash-a"),
   head: CommitSha.make("a1c9e2f"),
   since: null,
+  shown: null,
   layout: "unified",
   whitespace: "hide"
 } as const
@@ -61,9 +62,10 @@ const onCommit = { ...props, chunk: commitChunk, whitespace: "show" } as const
 
 const rendered = (
   annotations: ReadonlyArray<{ side: "additions" | "deletions"; lineNumber: number }>,
-  selection: LineRange | null = null
+  selection: LineRange | null = null,
+  reveal: LineRange | null = null
 ) =>
-  RenderDiff({ patch: toPatch(file), layout: "unified", annotations, selection })
+  RenderDiff({ patch: toPatch(file), layout: "unified", annotations, selection, reveal })
 
 const childKeys = (node: Locator.Node) =>
   (node.children ?? []).flatMap((child) => "key" in child && typeof child.key === "string" ? [child.key] : [])
@@ -153,6 +155,17 @@ describe("ChunkDiff", () => {
         .expectMount(rendered([{ side: "additions", lineNumber: 3 }], range))
         .childEmit(CommentComposer, "composer", CommentComposerEvents.Closed())
         .expectMount(rendered([]))
+    }))
+
+  it.effect("selects and reveals the lines a chat message links to, until you select others", () =>
+    Effect.gen(function*() {
+      const range = { side: "new", start: 2, end: 3 } as const
+      const picked = { side: "old", start: 2, end: 2 } as const
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, { ...onCommit, shown: { path: commitPath, range } })
+      s.loaded("files", [file]).loaded("change", viewWith([]))
+        .expectMount(rendered([], range, range))
+        .mounted(RenderDiff, picked)
+        .expectMount(rendered([{ side: "deletions", lineNumber: 2 }], picked))
     }))
 
   it.effect("lists an outdated comment written in this chunk below the files, collapsed", () =>
