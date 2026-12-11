@@ -10,6 +10,7 @@ import {
   branchNames,
   type Fetched,
   type GitHubPr,
+  graphiteLink,
   type NextStep,
   numberRanges,
   isBranchName,
@@ -618,5 +619,25 @@ describe("toolFor (the setting picks the tool; Auto follows detection)", () => {
       const used = toolFor(setting, choices)
       assert.deepStrictEqual([used.tool, used.readiness._tag], [tool, readiness])
     })
+  }
+})
+
+describe("graphiteLink (a PR Graphite opened links to Graphite's page)", () => {
+  const cases: ReadonlyArray<readonly [string, string, string]> = [
+    [
+      "a GitHub PR",
+      "https://github.com/acme/frames/pull/30218",
+      "https://app.graphite.com/github/pr/acme/frames/30218"
+    ],
+    [
+      "a link already on Graphite",
+      "https://app.graphite.com/github/pr/acme/frames/30218",
+      "https://app.graphite.com/github/pr/acme/frames/30218"
+    ],
+    ["a GitHub Enterprise host", "https://git.acme.dev/acme/frames/pull/7", "https://git.acme.dev/acme/frames/pull/7"],
+    ["a page under the PR", "https://github.com/acme/frames/pull/7/files", "https://github.com/acme/frames/pull/7/files"]
+  ]
+  for (const [name, url, expected] of cases) {
+    it(name, () => assert.strictEqual(graphiteLink(url), expected))
   }
 })

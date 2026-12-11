@@ -29,7 +29,7 @@ esac
 const fakeGt = `#!/bin/bash
 printf '%s\\0' gt "$@" >> "$FAKE_DIR/calls"; printf '\\n' >> "$FAKE_DIR/calls"
 if [ "$1" = "submit" ]; then
-  echo "{\\"number\\":1290,\\"url\\":\\"https://github.invalid/acme/frames/pull/1290\\"}" > "$FAKE_DIR/head-$3"
+  echo "{\\"number\\":1290,\\"url\\":\\"https://github.com/acme/frames/pull/1290\\"}" > "$FAKE_DIR/head-$3"
 fi
 `
 
@@ -258,7 +258,7 @@ describe("StackTool with gh stack", () => {
 })
 
 describe("StackTool with Graphite", () => {
-  it.effect("is picked in a Graphite repo; tracks the built branch on its parent and submits it", () =>
+  it.effect("is picked in a Graphite repo; tracks the built branch on its parent, submits it and links to Graphite", () =>
     Effect.gen(function*() {
       reset()
       writeFileSync(join(repo, ".git", ".graphite_repo_config"), "{\"trunk\":\"main\"}")
@@ -267,9 +267,9 @@ describe("StackTool with Graphite", () => {
       const opened = yield* tool.open({ ...pr, branch: branch("feature-g"), commit: headCommit() })
       yield* tool.push({ branch: "feature-g", commit: baseCommit(), lease: headCommit() })
 
-      assert.deepStrictEqual([picked, opened.number, git("rev-parse", "refs/heads/feature-g"), calls()], [
+      assert.deepStrictEqual([picked, opened, git("rev-parse", "refs/heads/feature-g"), calls()], [
         "graphite",
-        PrNumber.make(1290),
+        { number: PrNumber.make(1290), url: "https://app.graphite.com/github/pr/acme/frames/1290" },
         baseCommit(),
         [
           ["gt", "track", "feature-g", "--parent", "main", "--no-interactive"],

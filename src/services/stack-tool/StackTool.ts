@@ -4,7 +4,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { delimiter, join } from "node:path"
 import type { CommitSha } from "../../domain/ids"
 import { PrNumber } from "../../domain/ids"
-import { type BranchName, type GitHubPr, PrActionFailed, toolChoices, type ToolChoices } from "../../domain/ship"
+import { type BranchName, type GitHubPr, graphiteLink, PrActionFailed, toolChoices, type ToolChoices } from "../../domain/ship"
 import { Git } from "../git/Git"
 import { Store } from "../store/Store"
 
@@ -180,7 +180,7 @@ export class StackTool extends Context.Service<StackTool, {
           return yield* new PrActionFailed({ action: "open", reason: `gt submit opened no PR for ${pr.branch}` })
         }
         yield* run("open")("gh", ["pr", "edit", String(opened.number), "--title", pr.title, "--body", pr.body])
-        return opened
+        return { number: opened.number, url: graphiteLink(opened.url) }
       })
 
       const linkStack = (pr: NewPr, opened: OpenedPr) =>

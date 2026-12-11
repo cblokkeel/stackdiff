@@ -431,6 +431,13 @@ export const toolFor = (setting: StackToolSetting, choices: ToolChoices) => {
   return { tool, readiness: choices.readiness[tool] }
 }
 
+const githubPr = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)$/
+
+export const graphiteLink = (githubUrl: string) => {
+  const match = githubPr.exec(githubUrl)
+  return match === null ? githubUrl : `https://app.graphite.com/github/pr/${match[1]}/${match[2]}/${match[3]}`
+}
+
 export class PrActionFailed extends Schema.TaggedError<PrActionFailed>()("PrActionFailed", {
   action: Schema.Literals(["open", "push", "retarget", "status"]),
   reason: Schema.String

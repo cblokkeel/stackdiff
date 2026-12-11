@@ -15,14 +15,17 @@ import {
   FilePath,
   MessageId,
   PlanId,
+  PrNumber,
+  PushId,
   ReplyId,
   SendId,
-  SessionId
+  SessionId,
+  ShipId
 } from "../../domain/ids"
 import type { PlanFact } from "../../domain/plan"
 import { type Approval, type Change, defaultDiffSettings, type Send } from "../../domain/review"
 import { type SessionEvent, SessionEventJson } from "../../domain/session"
-import { BranchTemplate, defaultShipSettings } from "../../domain/ship"
+import { BranchTemplate, defaultShipSettings, type Pushed, type ShipSettings, type Shipped } from "../../domain/ship"
 import { Store, type Telling } from "./Store"
 
 const approvalsOf = (store: Store["Service"], change: Change) =>
@@ -185,6 +188,52 @@ describe("Store", () => {
       const fromGhStack = yield* shipSettings
 
       assert.deepStrictEqual([fromDetect, fromGhStack], [defaultShipSettings, { ...defaultShipSettings, tool: "gh-stack" }])
+    }).pipe(Effect.scoped))
+
+  it.effect("links PRs shipped before links followed the tool to Graphite when the repo ships with Graphite", () =>
+    Effect.gen(function*() {
+      const directory = mkdtempSync(join(tmpdir(), "stackdiff-store-"))
+      const filename = join(directory, "review.db")
+      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(directory, { recursive: true, force: true })))
+      const shipped: Shipped = {
+        id: ShipId.make("ship-batch"),
+        number: PrNumber.make(30218),
+        url: "https://github.com/acme/frames/pull/30218",
+        head: "feature-batch",
+        chunk: batch
+      }
+      const pushed: Pushed = {
+        id: PushId.make("push-batch"),
+        pr: shipped.id,
+        commit: CommitSha.make("a1c9e2f"),
+        onto: "main",
+        on: CommitSha.make("5b0d1aa"),
+        built: CommitSha.make("a1c9e2f"),
+        hashes: []
+      }
+      const urlsAfterMigrating = (tool: ShipSettings["tool"]) =>
+        Effect.gen(function*() {
+          yield* Effect.flatMap(Store, (store) =>
+            Effect.all([
+              store.ship(feature, shipped, pushed, 1),
+              store.setShipSettings(feature, { ...defaultShipSettings, tool })
+            ])).pipe(Effect.provide(Store.layerAt(filename)))
+          const db = new Database(filename)
+          db.run("UPDATE prs SET url = ?", [shipped.url])
+          db.run("DELETE FROM effect_sql_migrations WHERE migration_id >= 16")
+          db.close()
+          const facts = yield* Effect.flatMap(Store, (store) => store.facts(feature)).pipe(Effect.provide(Store.layerAt(filename)))
+          return facts.shipped.map((pr) => pr.url)
+        })
+
+      assert.deepStrictEqual(
+        [yield* urlsAfterMigrating("git"), yield* urlsAfterMigrating("auto"), yield* urlsAfterMigrating("graphite")],
+        [
+          ["https://github.com/acme/frames/pull/30218"],
+          ["https://github.com/acme/frames/pull/30218"],
+          ["https://app.graphite.com/github/pr/acme/frames/30218"]
+        ]
+      )
     }).pipe(Effect.scoped))
 
   it.effect("follows a review to the branch HEAD moved to: reads and writes land on the first change", () =>

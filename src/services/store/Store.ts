@@ -8,7 +8,16 @@ import { type ChunkId, CommentId, type CommitSha, type EventId, SessionId } from
 import { PlanFact, PlanJson } from "../../domain/plan"
 import { Approval, type Change, defaultDiffSettings, DiffSettings, Page, type ReviewFacts, type Send } from "../../domain/review"
 import { type SessionEvent, SessionEventJson } from "../../domain/session"
-import { BranchTemplate, ChunkAt, defaultShipSettings, Pushed, ShipSettings, Shipped, type StackToolSetting } from "../../domain/ship"
+import {
+  BranchTemplate,
+  ChunkAt,
+  defaultShipSettings,
+  graphiteLink,
+  Pushed,
+  ShipSettings,
+  Shipped,
+  type StackToolSetting
+} from "../../domain/ship"
 import { Git } from "../git/Git"
 
 const migrations = SqliteMigrator.layer({
@@ -247,6 +256,14 @@ const migrations = SqliteMigrator.layer({
       const sql = yield* SqlClient.SqlClient
       yield* sql`UPDATE chat_messages SET message = json_set(message, '$.quote', NULL) WHERE json_extract(message, '$._tag') = 'Asked'`
       yield* sql`UPDATE session_events SET event = json_set(event, '$.quote', NULL) WHERE json_extract(event, '$.type') = 'chat'`
+    }),
+    "0016_graphite_pr_links": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const openedWithGraphite = yield* sql<{ readonly id: string; readonly url: string }>`
+        SELECT id, url FROM prs
+        WHERE EXISTS (SELECT 1 FROM settings WHERE name = 'ship' AND json_extract(value, '$.tool') = 'graphite')
+      `
+      yield* Effect.forEach(openedWithGraphite, (pr) => sql`UPDATE prs SET url = ${graphiteLink(pr.url)} WHERE id = ${pr.id}`)
     })
   })
 })
