@@ -51,6 +51,7 @@ const question: ChatEntry = {
   id: MessageId.make("m1"),
   on: commitDraft,
   author: { _tag: "You" },
+  quote: null,
   body: "Why throw on L53–55 instead of rebasing?",
   createdAt: 0
 }
@@ -59,6 +60,7 @@ const answer: ChatEntry = {
   id: MessageId.make("a1"),
   on: commitDraft,
   author: { _tag: "Agent", name: "Claude Code" },
+  quote: null,
   body: "Rebasing needs both versions' edit history, which `commitDraft` doesn't load.\n\nSo a viewer's save is retried, not lost.",
   createdAt: 0
 }
@@ -94,7 +96,7 @@ describe("ChatPanel (S-10, aB1sCrO3GJ)", () => {
         .keydown(box, "Enter")
         .expectExact(NewMessageId.make())
         .resolve(NewMessageId, ChatPanelMessage.MadeMessageId({ id }))
-        .expectExact(SendChat.make({ write: { change, id, on: commitDraft, body: "Why a transaction?" } }))
+        .expectExact(SendChat.make({ write: { change, id, on: commitDraft, about: null, body: "Why a transaction?" } }))
         .resolve(SendChat, ChatPanelMessage.SucceededSend())
         .expect(box).toHaveValue("")
     }))
@@ -114,7 +116,7 @@ describe("ChatPanel (S-10, aB1sCrO3GJ)", () => {
   it.effect("keeps the message and says so when sending fails, and the retry keeps its id", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
-      const send = SendChat.make({ write: { change, id, on: commitDraft, body: "Why?" } })
+      const send = SendChat.make({ write: { change, id, on: commitDraft, about: null, body: "Why?" } })
       s.loaded("change", viewWith({ _tag: "Working", comments: 0, messages: 1, since: 0 }))
         .type(box, "Why?")
         .keydown(box, "Enter")

@@ -32,9 +32,7 @@ export class ChangeMoved extends Schema.TaggedError<ChangeMoved>()("ChangeMoved"
   current: Change
 }, { httpApiStatus: 409 }) {}
 
-export class RangeNotInChunk extends Schema.TaggedError<RangeNotInChunk>()("RangeNotInChunk", {
-  chunk: ChunkId
-}, { httpApiStatus: 400 }) {}
+export class RangeNotInChunk extends Schema.TaggedError<RangeNotInChunk>()("RangeNotInChunk", {}, { httpApiStatus: 400 }) {}
 
 export class CommentNotFound extends Schema.TaggedError<CommentNotFound>()("CommentNotFound", {
   comment: CommentId
@@ -102,7 +100,7 @@ export type WaitForEvents = typeof WaitForEvents.Type
 export const WriteAgentReply = Schema.Struct({ change: Change, id: ReplyId, body: Text, kind: ReplyKind })
 export type WriteAgentReply = typeof WriteAgentReply.Type
 
-export const WriteChat = Schema.Struct({ change: ChangeAt, id: MessageId, on: Page, body: Text })
+export const WriteChat = Schema.Struct({ change: ChangeAt, id: MessageId, on: Page, about: Schema.NullOr(Anchor), body: Text })
 export type WriteChat = typeof WriteChat.Type
 
 export const WriteChatAnswer = Schema.Struct({ change: Change, id: MessageId, body: Text })
@@ -172,7 +170,7 @@ class ChangeGroup extends HttpApiGroup.make("change")
       payload: WriteToAgent,
       error: [ChangeMoved, CommentNotFound, SessionEnded]
     }),
-    HttpApiEndpoint.post("chat", "/chat", { payload: WriteChat, error: [ChangeMoved, SessionEnded] })
+    HttpApiEndpoint.post("chat", "/chat", { payload: WriteChat, error: [ChangeMoved, SessionEnded, RangeNotInChunk] })
   )
 {}
 

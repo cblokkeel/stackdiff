@@ -5,6 +5,7 @@ import { HttpApiTest } from "effect/http-api"
 import { TestClock } from "effect/testing"
 import packageJson from "../../package.json" with { type: "json" }
 import { Api, PlanRefused, type WriteAgentReply } from "../api/Api"
+import type { Anchor } from "../domain/comments"
 import { Added, Deleted, type FileDiff, Modified } from "../domain/diff"
 import { Plan } from "../domain/plan"
 import { ChunkId, CommentId, CommitSha, EventId, FilePath, MessageId, PlanId, ReplyId, SendId } from "../domain/ids"
@@ -894,9 +895,11 @@ describe("Agent sessions over the api (section 11)", () => {
     ))
 })
 
-const ask = (id: string, on: Page, change = changeAt(written.head)) =>
+const ask = (id: string, on: Page, change = changeAt(written.head), about: Anchor | null = null) =>
   Effect.flatMap(client, (api) =>
-    api.change.chat({ payload: { change, id: MessageId.make(id), on, body: "Why throw instead of rebasing?" } }))
+    api.change.chat({ payload: { change, id: MessageId.make(id), on, about, body: "Why throw instead of rebasing?" } }))
+
+const throwing: Anchor = { path: FilePath.make("commit.ts"), range: { side: "new", start: 2, end: 3 } }
 
 const answer = (id: string, message: string) =>
   Effect.flatMap(client, (api) =>
@@ -926,6 +929,7 @@ describe("Chat over the api (S-10, R07)", () => {
           session,
           message: MessageId.make("m1"),
           chunk: chunk!.id,
+          quote: null,
           body: "Why throw instead of rebasing?"
         }])
         assert.deepStrictEqual(working, { _tag: "Working", comments: 0, messages: 1, since: 0 })
@@ -934,6 +938,56 @@ describe("Chat over the api (S-10, R07)", () => {
           [MessageId.make("a1"), on, { _tag: "Agent", name: "Claude Code" }, "Rebasing needs the edit history"]
         ])
         assert.deepStrictEqual([view.comments, view.unsent], [[], 0])
+      })
+    ))
+
+  it.effect("a message about selected lines carries them to the agent with their code, and keeps them as picked", () =>
+    withCommentRepo((repo) =>
+      Effect.gen(function*() {
+        const { session } = yield* opened()
+        const [chunk] = (yield* latestView).chunks
+        const on: Page = { _tag: "Chunk", id: chunk!.id }
+        yield* commit(repo, shifted)
+        yield* ask("m1", on, changeAt(written.head), throwing)
+        const { events } = yield* waitFor()
+        const [entry] = (yield* latestView).chat
+
+        assert.deepStrictEqual(events, [{
+          type: "chat",
+          id: EventId.make("m1"),
+          session,
+          message: MessageId.make("m1"),
+          chunk: chunk!.id,
+          quote: {
+            file: FilePath.make("commit.ts"),
+            side: "new",
+            lines: { start: 2, end: 3 },
+            code: ["if (stale) {", "  throw new VersionConflict()"]
+          },
+          body: "Why throw instead of rebasing?"
+        }])
+        assert.deepStrictEqual(entry?.quote, {
+          ...throwing,
+          commit: written.head,
+          lines: ["if (stale) {", "  throw new VersionConflict()"]
+        })
+      })
+    ))
+
+  it.effect("refuses lines outside the chunk, or on the Overview, and sends nothing", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        yield* opened()
+        const [chunk] = (yield* latestView).chunks
+        const outside = { ...throwing, range: { side: "new" as const, start: 3, end: 9 } }
+        const tooFar = yield* Effect.flip(ask("m1", { _tag: "Chunk", id: chunk!.id }, changeAt(written.head), outside))
+        const onOverview = yield* Effect.flip(ask("m2", { _tag: "Overview" }, changeAt(written.head), throwing))
+
+        assert.deepStrictEqual([tooFar._tag, onOverview._tag, (yield* latestView).chat], [
+          "RangeNotInChunk",
+          "RangeNotInChunk",
+          []
+        ])
       })
     ))
 

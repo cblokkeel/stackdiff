@@ -242,6 +242,11 @@ const migrations = SqliteMigrator.layer({
           PRIMARY KEY (branch, base)
         )
       `
+    }),
+    "0015_chat_quotes": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE chat_messages SET message = json_set(message, '$.quote', NULL) WHERE json_extract(message, '$._tag') = 'Asked'`
+      yield* sql`UPDATE session_events SET event = json_set(event, '$.quote', NULL) WHERE json_extract(event, '$.type') = 'chat'`
     })
   })
 })

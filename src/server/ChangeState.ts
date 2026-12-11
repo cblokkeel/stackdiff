@@ -34,6 +34,7 @@ import {
 } from "../api/Api"
 import {
   type AgentReply,
+  type Anchor,
   chunksChangedBy,
   type Comment,
   type CommentView,
@@ -43,9 +44,11 @@ import {
   type Placement,
   placeComment,
   placeOf,
+  type Quote,
   type Reply,
   type Side
 } from "../domain/comments"
+import { quotedCommits } from "../domain/chat"
 import { type Diff, type FileDiff, lineCounts, pathsOf } from "../domain/diff"
 import {
   type ChunkId,
@@ -76,6 +79,7 @@ import {
   commentCounts,
   ended,
   eventComment,
+  eventQuote,
   pending,
   type Presence,
   type Returned,
@@ -163,7 +167,7 @@ export class ChangeState extends Context.Service<ChangeState, {
     comment: CommentId,
     write: WriteToAgent
   ) => Effect.Effect<void, ChangeMoved | CommentNotFound | SessionEnded>
-  readonly chat: (write: WriteChat) => Effect.Effect<void, ChangeMoved | SessionEnded>
+  readonly chat: (write: WriteChat) => Effect.Effect<void, ChangeMoved | SessionEnded | RangeNotInChunk>
   readonly answerChat: (
     message: MessageId,
     write: WriteChatAnswer
@@ -293,7 +297,9 @@ export class ChangeState extends Context.Service<ChangeState, {
           const { position, stack } = seen
           const change = changeOf(seen)
           const facts = yield* store.facts(change)
-          yield* git.keep([...commitsIn(facts), ...(seen.plan === null ? [] : [seen.plan.head, seen.plan.base])]).pipe(
+          const chat = yield* store.chatMessages(change)
+          const plan = seen.plan === null ? [] : [seen.plan.head, seen.plan.base]
+          yield* git.keep([...commitsIn(facts), ...quotedCommits(chat), ...plan]).pipe(
             Effect.catch((error) => Effect.logWarning("stackdiff could not keep the review's commits", error))
           )
           const interdiffs = new Map(
@@ -317,7 +323,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             stack,
             plan: seen.plan?.plan ?? null,
             facts: { ...facts, outdated: [...facts.outdated, ...goneNow] },
-            chat: yield* store.chatMessages(change),
+            chat,
             interdiffs,
             places: new Map([...lastPlaces(last), ...placed]),
             fixes: yield* fixesIn(seen, facts.replies),
@@ -391,6 +397,14 @@ export class ChangeState extends Context.Service<ChangeState, {
           const seen = shown(current).find((candidate) => candidate.position.head === change.head)
           if (seen === undefined) return yield* new ChangeMoved({ current: changeOf(current.current) })
           return { current, seen }
+        })
+
+        const quoteAt = Effect.fnUntraced(function*(change: ChangeAt, chunk: ChunkId, anchor: Anchor) {
+          const { seen } = yield* seenAt(change)
+          const found = seen.stack.chunks.find((candidate) => candidate.id === chunk)
+          const lines = found === undefined ? null : linesIn(found.files, anchor)
+          if (lines === null) return yield* new RangeNotInChunk()
+          return { ...anchor, commit: versionOf(seen.position, anchor.range.side), lines } satisfies Quote
         })
 
         const onComment = Effect.fnUntraced(function*(comment: CommentId, change: Change) {
@@ -708,20 +722,8 @@ export class ChangeState extends Context.Service<ChangeState, {
             yield* refresh
           }),
           comment: Effect.fn("ChangeState.comment")(function*(write) {
-            const { seen } = yield* seenAt(write.change)
-            const anchor = { path: write.path, range: write.range }
-            const chunk = seen.stack.chunks.find((candidate) => candidate.id === write.chunk)
-            const lines = chunk === undefined ? null : linesIn(chunk.files, anchor)
-            if (lines === null) return yield* new RangeNotInChunk({ chunk: write.chunk })
-            yield* store.comment(write.change, {
-              id: write.id,
-              chunk: write.chunk,
-              ...anchor,
-              commit: versionOf(seen.position, write.range.side),
-              lines,
-              body: write.body,
-              createdAt: yield* now
-            })
+            const quote = yield* quoteAt(write.change, write.chunk, { path: write.path, range: write.range })
+            yield* store.comment(write.change, { id: write.id, chunk: write.chunk, ...quote, body: write.body, createdAt: yield* now })
             yield* refresh
           }),
           reply: Effect.fn("ChangeState.reply")(function*(comment, write) {
@@ -786,16 +788,22 @@ export class ChangeState extends Context.Service<ChangeState, {
           }),
           chat: Effect.fn("ChangeState.chat")(function*(write) {
             const session = yield* liveSession(yield* against(write.change))
-            const { id, on, body } = write
+            const { id, on, about, body } = write
+            const quote = about === null
+              ? null
+              : on._tag === "Chunk"
+              ? yield* quoteAt(write.change, on.id, about)
+              : yield* new RangeNotInChunk()
             yield* store.chat(
               write.change,
-              { _tag: "Asked", id, on, body, createdAt: yield* now },
+              { _tag: "Asked", id, on, quote, body, createdAt: yield* now },
               yield* toAgent({
                 type: "chat",
                 id: EventId.make(id),
                 session: session.id,
                 message: id,
                 chunk: on._tag === "Chunk" ? on.id : null,
+                quote: quote === null ? null : eventQuote(quote),
                 body
               }, [])
             )

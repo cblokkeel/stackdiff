@@ -6,6 +6,7 @@ import {
   commentCounts,
   type AgentStatus,
   eventComment,
+  eventQuote,
   type LoggedEvent,
   type Presence,
   pending,
@@ -14,7 +15,7 @@ import {
   type SessionFacts,
   upTo
 } from "./session"
-import type { CommentView } from "./comments"
+import type { CommentView, Quote } from "./comments"
 
 const session = SessionId.make("s_7f3a")
 const id = (name: string) => EventId.make(name)
@@ -45,12 +46,13 @@ const sent = (name: string, comments = 2): SessionEvent => ({
   comments: Array.from({ length: comments }, () => eventComment(comment, null))
 })
 const one = (name: string): SessionEvent => ({ type: "comment", id: id(name), session, comment: eventComment(comment, null) })
-const chat = (name: string, chunk: ChunkId | null = ChunkId.make("commit-draft")): SessionEvent => ({
+const chat = (name: string, chunk: ChunkId | null = ChunkId.make("commit-draft"), quote: Quote | null = null): SessionEvent => ({
   type: "chat",
   id: id(name),
   session,
   message: MessageId.make(name),
   chunk,
+  quote: quote === null ? null : eventQuote(quote),
   body: "Why throw here?"
 })
 const approved = (name: string): SessionEvent => ({ type: "approved", id: id(name), session, head: CommitSha.make("c2e4f11") })
@@ -127,10 +129,26 @@ describe("events on the wire", () => {
     })
   })
 
-  it("prints a chat message with its chunk, or null for the Overview, and its text", () => {
-    assert.deepStrictEqual([chat("m1"), chat("m2", null)].map((event) => JSON.parse(Schema.encodeSync(SessionEventJson)(event))), [
-      { type: "chat", id: "m1", session: "s_7f3a", message: "m1", chunk: "commit-draft", body: "Why throw here?" },
-      { type: "chat", id: "m2", session: "s_7f3a", message: "m2", chunk: null, body: "Why throw here?" }
+  it("prints a chat message with its chunk, or null for the Overview, the lines it asks about, and its text", () => {
+    const quote: Quote = {
+      path: FilePath.make("src/frames/commit.ts"),
+      range: { side: "new", start: 53, end: 55 },
+      commit: CommitSha.make("a1c9e2f"),
+      lines: ["x", "y", "z"]
+    }
+    const events = [chat("m1"), chat("m2", null), chat("m3", ChunkId.make("commit-draft"), quote)]
+    assert.deepStrictEqual(events.map((event) => JSON.parse(Schema.encodeSync(SessionEventJson)(event))), [
+      { type: "chat", id: "m1", session: "s_7f3a", message: "m1", chunk: "commit-draft", quote: null, body: "Why throw here?" },
+      { type: "chat", id: "m2", session: "s_7f3a", message: "m2", chunk: null, quote: null, body: "Why throw here?" },
+      {
+        type: "chat",
+        id: "m3",
+        session: "s_7f3a",
+        message: "m3",
+        chunk: "commit-draft",
+        quote: { file: "src/frames/commit.ts", side: "new", lines: "53-55", code: ["x", "y", "z"] },
+        body: "Why throw here?"
+      }
     ])
   })
 

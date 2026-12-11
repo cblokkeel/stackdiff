@@ -1,10 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Database } from "bun:sqlite"
-import { Effect, Option } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Comment, Reply } from "../../domain/comments"
+import { ChatMessage } from "../../domain/chat"
+import type { Comment, Quote, Reply } from "../../domain/comments"
 import {
   ChunkId,
   CommentId,
@@ -12,6 +13,7 @@ import {
   ContentHash,
   EventId,
   FilePath,
+  MessageId,
   PlanId,
   ReplyId,
   SendId,
@@ -19,7 +21,7 @@ import {
 } from "../../domain/ids"
 import type { PlanFact } from "../../domain/plan"
 import { type Approval, type Change, defaultDiffSettings, type Send } from "../../domain/review"
-import type { SessionEvent } from "../../domain/session"
+import { type SessionEvent, SessionEventJson } from "../../domain/session"
 import { BranchTemplate, defaultShipSettings } from "../../domain/ship"
 import { Store, type Telling } from "./Store"
 
@@ -266,6 +268,66 @@ describe("Store", () => {
         null
       ])
     }).pipe(Effect.provide(Store.layerMemory)))
+
+  describe("chat", () => {
+    const session = SessionId.make("s_7f3a")
+    const asked = (quote: Quote | null): ChatMessage => ({
+      _tag: "Asked",
+      id: MessageId.make("m1"),
+      on: { _tag: "Chunk", id: commit },
+      quote,
+      body: "Why throw here?",
+      createdAt: 1
+    })
+    const chatEvent: SessionEvent = {
+      type: "chat",
+      id: EventId.make("m1"),
+      session,
+      message: MessageId.make("m1"),
+      chunk: commit,
+      quote: null,
+      body: "Why throw here?"
+    }
+    const quoted: Quote = { path: nit.path, range: nit.range, commit: nit.commit, lines: nit.lines }
+
+    it.effect("keeps a question with the lines it quotes once, whatever the retries, and tells the agent with it", () =>
+      Effect.gen(function*() {
+        const store = yield* Store
+        yield* store.openSession(feature, { id: session, agent: "Claude Code", createdAt: 1 })
+        const telling: Telling = { event: chatEvent, handed: [], createdAt: 2 }
+        yield* store.chat(feature, asked(quoted), telling)
+        yield* store.chat(feature, asked(quoted), telling)
+
+        assert.deepStrictEqual(
+          [yield* store.chatMessages(feature), yield* store.chatMessages(other), (yield* store.facts(feature)).session?.log],
+          [[asked(quoted)], [], [{ event: chatEvent, delivered: false }]]
+        )
+      }).pipe(Effect.provide(Store.layerMemory)))
+
+    it.effect("reads chat written before quotes existed as quoting no lines", () =>
+      Effect.gen(function*() {
+        const directory = mkdtempSync(join(tmpdir(), "stackdiff-store-"))
+        const filename = join(directory, "review.db")
+        yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(directory, { recursive: true, force: true })))
+        const read = Effect.flatMap(Store, (store) =>
+          Effect.all([store.chatMessages(feature), Effect.map(store.facts(feature), (facts) => facts.session?.log)])).pipe(
+            Effect.provide(Store.layerAt(filename))
+          )
+        yield* Effect.flatMap(Store, (store) => store.openSession(feature, { id: session, agent: "Claude Code", createdAt: 1 })).pipe(
+          Effect.provide(Store.layerAt(filename))
+        )
+        const db = new Database(filename)
+        const withoutQuote = (json: string) => JSON.stringify({ ...JSON.parse(json), quote: undefined })
+        const before = withoutQuote(Schema.encodeSync(Schema.fromJsonString(ChatMessage))(asked(null)))
+        const eventBefore = withoutQuote(Schema.encodeSync(SessionEventJson)(chatEvent))
+        db.run("INSERT INTO chat_messages (id, branch, base, message) VALUES ('m1', 'feature', 'main', ?)", [before])
+        db.run("INSERT INTO session_events (id, session, event, created_at) VALUES ('m1', ?, ?, 2)", [session, eventBefore])
+        db.run("DELETE FROM effect_sql_migrations WHERE migration_id >= 15")
+        db.close()
+
+        assert.deepStrictEqual(yield* read, [[asked(null)], [{ event: chatEvent, delivered: false }]])
+      }).pipe(Effect.scoped))
+  })
 
   describe("agent sessions", () => {
     const session = SessionId.make("s_7f3a")

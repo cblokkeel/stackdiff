@@ -209,7 +209,7 @@ describe("the agent loop (section 11)", () => {
 })
 
 describe("chat (S-10)", () => {
-  it("wait prints a chat message, chat answers it into the chunk's chat, and an unknown message exits 6", async () => {
+  it("wait prints a chat message with the lines it asks about, chat answers it into the chunk's chat, and an unknown message exits 6", async () => {
     const opened = stackdiff("open", "--no-browser", "--plan", writePlan("chat.json", planOwning(["a.ts", "b.ts"])))
     const session = opened.stdout.split(" ")[1]
     const { head } = statusJson()
@@ -219,6 +219,7 @@ describe("chat (S-10)", () => {
       change: { branch: "feature", base: "main", head },
       id: "m-chat",
       on: { _tag: "Chunk", id: "greeting" },
+      about: { path: "a.ts", range: { side: "new", start: 1, end: 1 } },
       body: "Why a const?"
     })
 
@@ -229,6 +230,7 @@ describe("chat (S-10)", () => {
       session,
       message: "m-chat",
       chunk: "greeting",
+      quote: { file: "a.ts", side: "new", lines: "1", code: ["export const a = 2"] },
       body: "Why a const?"
     }])
     const answered = stackdiff("chat", "m-chat", "It never changes")

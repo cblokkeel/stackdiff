@@ -1,18 +1,18 @@
 import { Schema } from "effect"
-import { type CommentView, placeOf, Side } from "./comments"
+import { type CommentView, type LineRange, placeOf, type Quote, Side } from "./comments"
 import { ChunkId, CommentId, CommitSha, EventId, FilePath, MessageId, SessionId } from "./ids"
 import { LineSpan } from "./plan"
 
 const EventReply = Schema.Struct({ from: Schema.Literals(["you", "agent"]), body: Schema.String })
 
+const EventCode = Schema.Struct({ file: FilePath, side: Side, lines: LineSpan, code: Schema.Array(Schema.String) })
+type EventCode = typeof EventCode.Type
+
 const EventComment = Schema.Struct({
   id: CommentId,
   chunk: ChunkId,
-  file: FilePath,
-  side: Side,
-  lines: LineSpan,
+  ...EventCode.fields,
   body: Schema.String,
-  code: Schema.Array(Schema.String),
   replies: Schema.Array(EventReply)
 })
 type EventComment = typeof EventComment.Type
@@ -33,6 +33,7 @@ export const SessionEvent = Schema.Union([
     ...sent,
     message: MessageId,
     chunk: Schema.NullOr(ChunkId),
+    quote: Schema.NullOr(EventCode),
     body: Schema.String
   }),
   Schema.Struct({ type: Schema.Literal("approved"), ...sent, head: CommitSha }),
@@ -116,17 +117,22 @@ export const sessionView = (session: SessionFacts, presence: Presence): SessionV
   status: agentStatus(session, presence)
 })
 
+const eventCode = (file: FilePath, { side, start, end }: LineRange, code: ReadonlyArray<string>): EventCode => ({
+  file,
+  side,
+  lines: { start, end },
+  code
+})
+
+export const eventQuote = (quote: Quote): EventCode => eventCode(quote.path, quote.range, quote.lines)
+
 export const eventComment = (comment: CommentView, code: ReadonlyArray<string> | null): EventComment => {
   const place = placeOf(comment.state)
-  const { side, start, end } = place?.range ?? comment.range
   return {
     id: comment.id,
     chunk: place?.chunk ?? comment.chunk,
-    file: place?.path ?? comment.path,
-    side,
-    lines: { start, end },
+    ...eventCode(place?.path ?? comment.path, place?.range ?? comment.range, code ?? comment.lines),
     body: comment.body,
-    code: code ?? comment.lines,
     replies: comment.replies.map((reply) => ({ from: reply.author._tag === "You" ? "you" : "agent", body: reply.body }))
   }
 }

@@ -299,6 +299,7 @@ describe("chatOn (S-10, §12 removed chunks)", () => {
     id: MessageId.make(id),
     on,
     author: { _tag: "You" },
+    quote: null,
     body: id,
     createdAt: 0
   })

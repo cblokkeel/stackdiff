@@ -18,12 +18,13 @@ export type Anchor = typeof Anchor.Type
 export const Place = Schema.Struct({ chunk: ChunkId, ...Anchor.fields })
 export type Place = typeof Place.Type
 
+export const Quote = Schema.Struct({ ...Anchor.fields, commit: CommitSha, lines: Schema.Array(Schema.String) })
+export type Quote = typeof Quote.Type
+
 export const Comment = Schema.Struct({
   id: CommentId,
   chunk: ChunkId,
-  ...Anchor.fields,
-  commit: CommitSha,
-  lines: Schema.Array(Schema.String),
+  ...Quote.fields,
   body: Schema.String,
   createdAt: Schema.Int
 })

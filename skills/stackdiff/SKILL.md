@@ -128,7 +128,7 @@ listening. The same event can come twice: skip an `id` you already handled.
 {"type":"review_comments","id":"…","session":"s_7f3a09c1","summary":"two nits","comments":[{"id":"c-8f2","chunk":"commit-draft","file":"src/frames/commit.ts","side":"new","lines":"53-55","body":"VersionConflict should carry frameId","code":["…"],"replies":[{"from":"agent","body":"…"},{"from":"you","body":"…"}]}]}
 {"type":"comment","id":"…","session":"…","comment":{…same fields…}}
 {"type":"answer","id":"…","session":"…","comment":"c-8f2","body":"Keep the named type"}
-{"type":"chat","id":"…","session":"…","message":"m-41c","chunk":"commit-draft","body":"Why throw instead of rebasing?"}
+{"type":"chat","id":"…","session":"…","message":"m-41c","chunk":"commit-draft","quote":{"file":"src/frames/commit.ts","side":"new","lines":"53-55","code":["…"]},"body":"Why throw instead of rebasing?"}
 {"type":"approved","id":"…","session":"…","head":"3e1a9f0…"}
 {"type":"closed","id":"…","session":"…"}
 ```
@@ -144,8 +144,10 @@ listening. The same event can come twice: skip an `id` you already handled.
   `answer` event. `--fixed` and `--question` don't go together.
 - `answer`: finish that comment with the answer, as above.
 - `chat`: the user asks you about a chunk (`chunk` is its id, or `null` for the
-  Overview). It is a question, not a review comment: answer it with
-  `stackdiff chat <message> "<answer>"`; the answer shows in that chunk's chat.
+  Overview). `quote` is the lines they picked to ask about (`file`, `side`,
+  `lines`, `code` as in a comment), or `null`. It is a question, not a review
+  comment: answer it with `stackdiff chat <message> "<answer>"`; the answer
+  shows in that chunk's chat.
   Explain, don't change code unless they ask. Blank lines split paragraphs and
   backticks mark code. Exit 6: no such message; skip it.
 - `approved`: the user approved every chunk at `head` (a snapshot of the

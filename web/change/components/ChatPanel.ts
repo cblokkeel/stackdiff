@@ -120,7 +120,7 @@ export const ChatPanelNoDeps = Html.component({
     const send = (id: MessageId) =>
       ready === undefined
         ? $.evolve({ id })
-        : $.evolve({ id, failed: null }).run(SendChat.make({ write: { change: changeAt(ready), id, on: $.props.page, body } }))
+        : $.evolve({ id, failed: null }).run(SendChat.make({ write: { change: changeAt(ready), id, on: $.props.page, about: null, body } }))
     return ChatPanelMessage.match(message, {
       ChangedDraft: ({ text }) => $.evolve({ draft: text }),
       PressedSend: () => {
