@@ -309,7 +309,7 @@ const serve = Command.make(
   "serve",
   {
     base,
-    port: Flag.Int("port").pipe(Flag.withDescription("Port to listen on (default: a free one)"), Flag.optional)
+    port: Flag.Int("port").pipe(Flag.withDescription("Port to listen on, or a free one when it is taken"), Flag.optional)
   },
   Effect.fnUntraced(function*({ base, port }) {
     const server = yield* serveForeground({

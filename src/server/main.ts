@@ -30,7 +30,9 @@ const serverLayer = (options: { readonly baseRef: string; readonly port: number 
 export const serve = Effect.fn("serve")(function*(options: ServeOptions) {
   const git = yield* Git
   const baseRef = options.baseRef ?? (yield* git.defaultBase)
-  const services = yield* Layer.build(serverLayer({ baseRef, port: options.port ?? 0 }))
+  const services = yield* Layer.build(serverLayer({ baseRef, port: options.port ?? 0 })).pipe(
+    Effect.catchCause(() => Layer.build(serverLayer({ baseRef, port: 0 })))
+  )
   const { address } = Context.get(services, HttpServer.HttpServer)
   if (!("port" in address)) return yield* Effect.die("stackdiff only listens on TCP")
   yield* registerServer({ pid: process.pid, port: address.port, base: baseRef })

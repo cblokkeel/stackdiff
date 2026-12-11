@@ -115,7 +115,7 @@ const terminate = Effect.fnUntraced(function*(pid: number) {
 const removeInfo = (files: ServerFiles) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) => fs.remove(files.info, { force: true }))
 
-const spawnServer = Effect.fnUntraced(function*(files: ServerFiles, base: string) {
+const spawnServer = Effect.fnUntraced(function*(files: ServerFiles, base: string, port: Option.Option<number>) {
   const fs = yield* FileSystem.FileSystem
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   yield* fs.makeDirectory(dirname(files.log), { recursive: true })
@@ -124,7 +124,7 @@ const spawnServer = Effect.fnUntraced(function*(files: ServerFiles, base: string
     (fd) => Effect.sync(() => closeSync(fd))
   )
   const handle = yield* spawner.spawn(
-    selfCommand(["serve", "--base", base], {
+    selfCommand(["serve", "--base", base, ...Option.match(port, { onNone: () => [], onSome: (port) => ["--port", String(port)] })], {
       cwd: files.worktree,
       detached: true,
       stdin: "ignore",
@@ -206,7 +206,7 @@ export const ensureServer = Effect.fnUntraced(function*(requestedBase: Option.Op
     if (now._tag === "Restart") yield* terminate(now.server.pid)
     yield* removeInfo(files)
     yield* removeOldLogs(files)
-    yield* spawnServer(files, base)
+    yield* spawnServer(files, base, now._tag === "Restart" ? Option.some(now.server.port) : Option.none())
     return yield* waitUntilServing(files, wanted)
   }))
 })
