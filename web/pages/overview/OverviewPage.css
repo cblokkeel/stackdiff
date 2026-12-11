@@ -1,6 +1,3 @@
-.overview {
-  max-width: 760px;
-}
 .overview-label {
   font: var(--text-xs) / 1.5 var(--font-mono);
   color: var(--color-ink-faint);
@@ -33,7 +30,6 @@
   align-items: baseline;
   justify-content: space-between;
   margin-bottom: 12px;
-  max-width: 720px;
 }
 .overview-section > .overview-label {
   margin-bottom: 12px;

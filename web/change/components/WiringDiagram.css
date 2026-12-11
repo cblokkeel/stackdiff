@@ -9,7 +9,6 @@
   --pele-accent: var(--color-accent);
   --pele-font: var(--font-mono);
   --pele-radius: 0px;
-  max-width: 720px;
 }
 .wiring .pele-label {
   fill: var(--color-ink-muted);
@@ -35,4 +34,8 @@
 .wiring .pele-node.removed .pele-label tspan[font-weight] {
   fill: var(--color-del);
   text-decoration: line-through;
+}
+.wiring > svg {
+  display: block;
+  margin-inline: auto;
 }
