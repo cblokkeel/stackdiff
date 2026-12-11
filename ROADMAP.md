@@ -54,7 +54,12 @@ same ChangeView push; the pill counts chat messages beside comments while the ag
 are facts in the Store keyed by id (an answer points at its question, so it shows on the question's page), carry
 the change like every write and never reach GitHub or a PR (R07). Without a live session the input is off and
 says why; past messages stay. Chat from a chunk that left the stack shows on the Overview (chunk 01 without one),
-marked "from removed chunk".
+marked "from removed chunk". Ask in chat in the comment box moves the selected lines and the typed text to the
+chat input, where a chip names them ("Chunk 04 · writer.ts L145–156") until the next message takes them or you drop
+them; the lines travel through an app-wide `AskInChat` provider, not the DOM. The question stores them as a `Quote`
+(path, range, the commit they were picked at and their text, the same type a comment's anchor is made of, migration
+`0015_chat_quotes`), the agent's `chat` event carries them as `quote`, and the chip on the message links to the chunk
+with the lines in the URL, where the diff selects and scrolls to them.
 
 **6. PR management** — Shipping makes a stack of PRs, one per chunk (S-20, S-22): Ship (`shipPlan`) takes the
 approved prefix (01..k all approved, no gap: `approvedPrefix`) minus what is already in an open or merged PR, and
@@ -148,9 +153,11 @@ state never know which tool ran.
 - Compiling needs Bun 1.3 or later (1.2's bundler breaks on the `ws` re-export in `@effect/platform-node-shared`).
 - Comments from removed chunks show in a list on the Overview (on chunk 01 without one), not inside the Overview
   chat; chat from removed chunks shows in that chat, marked "from removed chunk".
-- Chat: the composer chip names the chunk only, not a selected range (S-10's "Chunk 04 · L53-55"); there is no
-  `@` file reference, answers don't link other chunks, and a failed send keeps the text with an inline error
-  but no Retry button (Enter retries with the same id).
+- Chat: there is no `@` file reference, answers don't link other chunks, and a failed send keeps the text with an
+  inline error but no Retry button (Enter retries with the same id).
+- A chat quote keeps the line numbers it was picked at: after edits above them, its chip jumps to where they were,
+  not where they moved (comments follow their lines; quotes don't). Lines picked two snapshots ago can't be sent
+  (409); drop the chip or pick them again.
 - R11 (the Overview follows the stack) is the agent's job: a new plan replaces the Overview. Nodes whose chunk
   left the rail read "not in the stack".
 - §12 "chunk splits in two / two chunks merge" only happen through a new plan; approvals follow the id.

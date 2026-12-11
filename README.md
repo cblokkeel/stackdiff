@@ -184,6 +184,13 @@ stay. Chat lives in `review.db` with the chunk's id and never reaches GitHub or
 a PR (R07). Chat from a chunk that left the stack shows on the Overview (on chunk
 01 without one), marked "from removed chunk".
 
+To ask about some lines, select them and press **Ask in chat** in the comment
+box. The lines and anything you typed move to the chat input, where a chip names
+them (`Chunk 04 · writer.ts L145–156`; × drops it). The next message takes them:
+the agent's `chat` event carries `quote` with the file, side, lines and their
+code, as a comment does. The message shows the chip, and clicking it selects
+those lines in the chunk's diff and scrolls to them.
+
 ## Pull requests
 
 stackdiff ships a stack: one draft PR per chunk, each on the PR of the chunk
