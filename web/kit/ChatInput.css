@@ -68,7 +68,12 @@
 }
 .ci-send {
   flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+}
+.ci-send .btn {
+  position: relative;
+}
+.ci-send .btn::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
 }

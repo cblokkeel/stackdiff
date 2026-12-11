@@ -5,6 +5,7 @@ type ButtonProps = {
   readonly tone: "primary" | "secondary" | "ghost"
   readonly label: string
   readonly kbd?: string
+  readonly keyshortcuts?: string
 }
 
 const content = <M>(h: Html.H<M>, props: ButtonProps) => [
@@ -14,7 +15,7 @@ const content = <M>(h: Html.H<M>, props: ButtonProps) => [
 
 export const Button = <M>(h: Html.H<M>, props: ButtonProps & { readonly onClick: M; readonly disabled?: string }) =>
   h.button.class("btn").attr("type", "button").attr("data-tone", props.tone)
-    .attr("aria-keyshortcuts", props.kbd)
+    .attr("aria-keyshortcuts", props.keyshortcuts ?? props.kbd)
     .attr("aria-disabled", props.disabled === undefined ? undefined : "true")
     .attr("title", props.disabled)
     .on("click", props.onClick)

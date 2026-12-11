@@ -175,7 +175,7 @@ starts no session.
 ## Chat
 
 Each chunk and the Overview has a chat panel on the right. Type a question and
-press Enter: it goes to the agent at once as a `chat` event, separate from your
+press Send (or Enter): it goes to the agent at once as a `chat` event, separate from your
 comments, sends and approvals. The agent answers with `stackdiff chat <message>
 "<text>"` and the answer shows in that chat, live. stackdiff has no model of its
 own: chat is a line to the agent that wrote the change. Without a session (a

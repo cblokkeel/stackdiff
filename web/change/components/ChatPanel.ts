@@ -57,7 +57,7 @@ export const NewMessageId = Command.make(
 
 const failureNote = {
   ChangeMoved: "The branch changed before this was sent. Nothing was sent.",
-  Unsaved: "Couldn't send. Press Enter to try again.",
+  Unsaved: "Couldn't send. Try again.",
   RangeNotInChunk: "These lines aren't all in this chunk. Drop them, or pick lines inside one hunk."
 } satisfies Record<ChatFailure, string>
 

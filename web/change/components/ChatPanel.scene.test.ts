@@ -72,6 +72,7 @@ const agents = Locator.attr("data-role", "assistant")
 
 const box = HtmlLocator.role("textbox", { name: "Ask about this chunk…" })
 const id = MessageId.make("m-new")
+const sendButton = HtmlLocator.role("button", { name: "Send" })
 
 describe("ChatPanel (S-10, aB1sCrO3GJ)", () => {
   it.effect("shows the chunk's chat in order, your question then the agent's answer in paragraphs", () =>
@@ -103,6 +104,21 @@ describe("ChatPanel (S-10, aB1sCrO3GJ)", () => {
         .expect(box).toHaveValue("")
     }))
 
+  it.effect("sends when you press Send, with no keyboard needed", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
+      s.loaded("change", viewWith({ _tag: "Waiting" }))
+        .expect(sendButton).toHaveAttribute("aria-disabled", "true")
+        .expect(sendButton).toHaveAttribute("title", "Write a message first.")
+        .type(box, "Why a transaction?")
+        .expect(sendButton).toHaveAttribute("aria-keyshortcuts", "Enter")
+        .click(sendButton)
+        .resolve(NewMessageId, ChatPanelMessage.MadeMessageId({ id }))
+        .expectExact(SendChat.make({ write: { change, id, on: commitDraft, about: null, body: "Why a transaction?" } }))
+        .resolve(SendChat, ChatPanelMessage.SucceededSend())
+        .expect(box).toHaveValue("")
+    }))
+
   it.effect("Shift+Enter and an empty message send nothing", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
@@ -125,7 +141,7 @@ describe("ChatPanel (S-10, aB1sCrO3GJ)", () => {
         .resolve(NewMessageId, ChatPanelMessage.MadeMessageId({ id }))
         .expectExact(send)
         .resolve(SendChat, ChatPanelMessage.FailedSend({ failure: "Unsaved" }))
-        .expect(HtmlLocator.role("alert")).toHaveText("Couldn't send. Press Enter to try again.")
+        .expect(HtmlLocator.role("alert")).toHaveText("Couldn't send. Try again.")
         .expect(box).toHaveValue("Why?")
         .keydown(box, "Enter")
         .expectExact(send)
@@ -189,6 +205,10 @@ describe("ChatPanel (S-10, aB1sCrO3GJ)", () => {
       none.loaded("change", viewWith(null))
         .expect(box).toHaveAttribute("disabled", "")
         .expect(Locator.className("ci-hint")).toHaveText(
+          "Chat goes to the coding agent. It's off until an agent opens this review with a plan."
+        )
+        .expect(sendButton).toHaveAttribute(
+          "title",
           "Chat goes to the coding agent. It's off until an agent opens this review with a plan."
         )
       const ended = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })

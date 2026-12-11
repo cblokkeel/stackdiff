@@ -47,7 +47,7 @@ your reply reopens a thread for the next send, and a thread the agent is in stay
 its lines. The agent pill (waiting, working, offline, ended) is derived from the log and the waits open right
 now (S-34–S-42, R13, R15).
 
-**5. Chat per chunk** — each chunk and the Overview has a chat panel (S-10). Enter sends the message to the
+**5. Chat per chunk** — each chunk and the Overview has a chat panel (S-10). Send (or Enter) sends the message to the
 agent at once as a `chat` event in the session log, like Send to agent on a thread; it touches no comment or
 review state. The agent answers with `stackdiff chat <message> "<text>"` and the answer shows in that chat over the
 same ChangeView push; the pill counts chat messages beside comments while the agent works. Questions and answers
@@ -154,7 +154,7 @@ state never know which tool ran.
 - Comments from removed chunks show in a list on the Overview (on chunk 01 without one), not inside the Overview
   chat; chat from removed chunks shows in that chat, marked "from removed chunk".
 - Chat: there is no `@` file reference, answers don't link other chunks, and a failed send keeps the text with an
-  inline error but no Retry button (Enter retries with the same id).
+  inline error and Send retries it with the same id.
 - A chat quote keeps the line numbers it was picked at: after edits above them, its chip jumps to where they were,
   not where they moved (comments follow their lines; quotes don't). Lines picked two snapshots ago can't be sent
   (409); drop the chip or pick them again.

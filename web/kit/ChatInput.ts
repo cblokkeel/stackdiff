@@ -1,7 +1,12 @@
 import type { Renderer } from "effect/ui"
 import type { Html } from "effect/ui/html"
-import { Kbd } from "./Kbd"
+import { Button } from "./Button"
 import "./ChatInput.css"
+
+const sendOff = (props: { readonly off: boolean; readonly hint: string; readonly value: string }) => {
+  if (props.off) return { disabled: props.hint }
+  return props.value.trim() === "" ? { disabled: "Write a message first." } : {}
+}
 
 export const ChatInput = <M>(h: Html.H<M>, props: {
   readonly context: string
@@ -33,6 +38,8 @@ export const ChatInput = <M>(h: Html.H<M>, props: {
       ),
     h.div.class("ci-foot").children(
       h.span.class("ci-hint").children(props.hint),
-      !props.off && h.span.class("ci-send").children(Kbd(h, "Enter"), " send")
+      h.span.class("ci-send").children(
+        Button(h, { tone: "primary", label: "Send", keyshortcuts: "Enter", onClick: props.onSend, ...sendOff(props) })
+      )
     )
   )
