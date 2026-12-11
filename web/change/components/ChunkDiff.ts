@@ -99,7 +99,8 @@ type Composer = typeof Composer.Type
 
 const ChunkDiffMessage = UiSchema.TaggedEnum({
   SelectedLines: { path: FilePath, range: LineRange },
-  ClosedComposer: {}
+  ClosedComposer: {},
+  ToggledFile: { path: FilePath }
 })
 
 const shownPath = (file: FileDiff) => file._tag === "Renamed" ? `${file.from} → ${file.path}` : file.path
@@ -135,6 +136,8 @@ const slotsOf = <M, R>(inline: ReadonlyArray<Inline<M, R>>): ReadonlyArray<Slot<
 const File = <M, R>(h: Html.H<M>, input: {
   readonly file: FileDiff
   readonly untracked: boolean
+  readonly collapsed: boolean
+  readonly toggled: M
   readonly layout: typeof Layout.Type
   readonly inline: ReadonlyArray<Inline<M, R>>
   readonly selection: LineRange | null
@@ -142,8 +145,14 @@ const File = <M, R>(h: Html.H<M>, input: {
 }) => {
   const slots = slotsOf(input.inline)
   return h.section.key(input.file.path).class("chunk-file").children(
-    FileHeader(h, { path: shownPath(input.file), ...lineCounts([input.file]), untracked: input.untracked }),
-    DiffsContainer(h).class("chunk-file-diff")
+    FileHeader(h, {
+      path: shownPath(input.file),
+      ...lineCounts([input.file]),
+      untracked: input.untracked,
+      collapsed: input.collapsed,
+      onToggle: input.toggled
+    }),
+    !input.collapsed && DiffsContainer(h).class("chunk-file-diff")
       .onMount(
         RenderDiff({
           patch: toPatch(input.file),
@@ -188,7 +197,7 @@ const Thread = <M>(h: Html.H<M>, comment: CommentView, change: ChangeAt, agent: 
 export const ChunkDiffNoDeps = Html.component({
   name: "ChunkDiff",
   props: ChunkDiffProps,
-  model: Schema.Struct({ composer: Schema.NullOr(Composer) }),
+  model: Schema.Struct({ composer: Schema.NullOr(Composer), collapsed: Schema.Array(FilePath) }),
   message: ChunkDiffMessage,
   queries: {
     files: {
@@ -203,13 +212,19 @@ export const ChunkDiffNoDeps = Html.component({
     change: { query: LiveChange, args: () => ({}) }
   }
 }).make({
-  init: () => ({ composer: null }),
+  init: () => ({ composer: null, collapsed: [] }),
   update: {
     SelectedLines: ($, composer) => {
       if (composer.range.side === "old" && $.props.since !== null) return $.model
       return $.evolve({ composer: { path: composer.path, range: composer.range, head: $.props.head } })
     },
-    ClosedComposer: ($) => $.evolve({ composer: null })
+    ClosedComposer: ($) => $.evolve({ composer: null }),
+    ToggledFile: ($, { path }) =>
+      $.evolve({
+        collapsed: $.model.collapsed.includes(path)
+          ? $.model.collapsed.filter((collapsed) => collapsed !== path)
+          : [...$.model.collapsed, path]
+      })
   },
   subscriptions: ({ model }) =>
     model.composer === null ? [] : [HtmlSubscription.shortcuts([{ key: "Escape", message: ChunkDiffMessage.ClosedComposer() }])],
@@ -238,6 +253,8 @@ export const ChunkDiffNoDeps = Html.component({
             return File(h, {
               file,
               untracked: view?.untracked.includes(file.path) ?? false,
+              collapsed: model.collapsed.includes(file.path),
+              toggled: ChunkDiffMessage.ToggledFile({ path: file.path }),
               layout: h.props.layout,
               inline: change === null ? [] : [
                 ...(placed[index] ?? []).map(({ comment, place }) => ({

@@ -91,6 +91,20 @@ describe("ChunkDiff", () => {
         .expect(Locator.className("tag")).toHaveText("untracked")
     }))
 
+  it.effect("hides a file's diff when you click its header, and shows it on the next click", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
+      const header = HtmlLocator.role("button", { name: new RegExp(commitPath) })
+      s.loaded("files", [file]).loaded("change", viewWith([]))
+        .expectMount(rendered([]))
+        .click(header)
+        .expect(Locator.className("chunk-file-diff")).toHaveCount(0)
+        .expect(header).toHaveAttribute("aria-expanded", "false")
+        .click(header)
+        .expectMount(rendered([]))
+        .expect(header).toHaveAttribute("aria-expanded", "true")
+    }))
+
   it.effect("shows an open comment under the last line of its range, in pierre's slot for that line", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)

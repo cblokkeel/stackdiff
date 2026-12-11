@@ -7,8 +7,24 @@
   background: var(--color-surface-raised);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-base);
+  width: 100%;
   font: var(--text-sm) / 1 var(--font-mono);
   color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+}
+.fh:hover {
+  border-color: var(--color-line-strong);
+}
+.fh-chev {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: var(--color-ink-muted);
+  mask: url(./icons/chevron-down.svg) center / contain no-repeat;
+}
+.fh[aria-expanded="false"] .fh-chev {
+  transform: rotate(-90deg);
 }
 .fh-path {
   min-width: 0;
