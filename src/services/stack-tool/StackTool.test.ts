@@ -1,7 +1,7 @@
 import { BunServices } from "@effect/platform-bun"
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CommitSha, PrNumber } from "../../domain/ids"
@@ -356,19 +356,22 @@ describe("StackTool choices (what each tool needs here, and what Auto picks)", (
       mkdirSync(ghOnly, { recursive: true })
       copyFileSync(join(root, "bin", "gh"), join(ghOnly, "gh"))
       chmodSync(join(ghOnly, "gh"), 0o755)
+      const gitOnly = join(root, "git-only")
+      mkdirSync(gitOnly, { recursive: true })
+      symlinkSync(Bun.which("git")!, join(gitOnly, "git"))
       const tool = yield* StackTool
       const reasons = Effect.map(tool.choices, ({ readiness, auto }) => [
         ...Object.values(readiness).map((ready) => ready._tag === "Ready" ? "ready" : ready.reason),
         auto
       ])
 
-      const noGt = yield* withPath(`${ghOnly}:/bin`, reasons)
+      const noGt = yield* withPath(`${ghOnly}:${gitOnly}`, reasons)
       const noInit = yield* reasons
       writeFileSync(join(fake, "extensions"), "gh stack\tgithub/gh-stack\tv1.0.0\n")
       const extension = yield* reasons
       writeFileSync(join(repo, ".git", ".graphite_repo_config"), "{\"trunk\":\"main\"}")
       const graphite = yield* reasons
-      const noGh = yield* withPath("/bin", reasons)
+      const noGh = yield* withPath(gitOnly, reasons)
 
       assert.deepStrictEqual([noGt, noInit, extension, graphite, noGh], [
         ["gt not installed", "gh stack extension not installed", "ready", "git"],
