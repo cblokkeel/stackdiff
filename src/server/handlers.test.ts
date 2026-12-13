@@ -192,6 +192,31 @@ describe("Api handlers", () => {
       })
     ))
 
+  it.effect("reads a chunk's files once per head and whitespace setting, and never serves one head's files for another", () =>
+    withRepo((repo) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const withText = (text: string) => new Map([[FilePath.make("a.ts"), text]])
+        yield* Ref.set(repo, { ...first, files: withText("read at one") })
+        const { hash } = (yield* latestView).chunks[0]!
+        const newText = (head: CommitSha, whitespace: "show" | "hide") =>
+          api.change.chunk({ params: { hash }, query: { head, whitespace } }).pipe(Effect.map((files) => files[0]?.newText))
+
+        const firstRead = yield* newText(first.head, "show")
+        yield* Ref.update(repo, (current) => ({ ...current, files: withText("read later") }))
+        const sameHead = yield* newText(first.head, "show")
+        const otherWhitespace = yield* newText(first.head, "hide")
+        yield* commit(repo, { ...first, head: CommitSha.make("one-again"), files: withText("read at one-again") })
+        const sameHashNewHead = yield* newText(CommitSha.make("one-again"), "show")
+        const oldHead = yield* newText(first.head, "show")
+
+        assert.deepStrictEqual(
+          [firstRead, sameHead, otherWhitespace, sameHashNewHead, oldHead],
+          ["read at one", "read at one", "read later", "read at one-again", "read at one"]
+        )
+      })
+    ))
+
   it.effect("serves what changed in a chunk since the head it was approved at", () =>
     withRepo((repo) =>
       Effect.gen(function*() {

@@ -1,4 +1,4 @@
-import { Clock, Context, Duration, Effect, Layer, Option, Ref, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect"
+import { Cache, Clock, Context, Duration, Effect, Layer, Option, Ref, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect"
 import {
   BadSelection,
   ChangeMoved,
@@ -125,6 +125,7 @@ import { changeView, type ChangeView, type ChunkSummary, type FixedBy } from "..
 import { type BranchMove, Git, type GitError, type MergeConflict } from "../services/git/Git"
 import { StackTool } from "../services/stack-tool/StackTool"
 import { type Handing, Store } from "../services/store/Store"
+import { type ChunkFilesKey, chunkFilesKey, diffCacheCapacity, type FixFilesKey, keepSuccesses } from "./diffCache"
 import { buildLevel, type SliceDoesNotApply, sliceTree } from "./slices"
 
 interface Position {
@@ -808,32 +809,47 @@ export class ChangeState extends Context.Service<ChangeState, {
 
         const withTexts = (from: CommitSha, to: CommitSha, files: ReadonlyArray<FileDiff>) =>
           Effect.forEach(files, (file) =>
-            Effect.all({ oldText: textAt(from, file, "old"), newText: textAt(to, file, "new") }).pipe(
+            Effect.all({ oldText: textAt(from, file, "old"), newText: textAt(to, file, "new") }, { concurrency: 2 }).pipe(
               Effect.map((texts): ChunkFile => ({ file, ...texts }))
-            ))
+            ), { concurrency: 8 })
+
+        const readChunkFiles = Effect.fnUntraced(function*(key: ChunkFilesKey) {
+          const found = findChunk(yield* SubscriptionRef.get(state), key.hash, key.head)
+          if (found === undefined || found.seen.position.base !== key.base) {
+            return yield* new ChunkNotFound({ hash: key.hash, head: key.head })
+          }
+          const { seen, chunk } = found
+          const from = key.since ?? seen.position.base
+          const to = seen.position.head
+          const rediffed = git.diff({ from, to, whitespace: key.whitespace, paths: pathsOf(chunk.files) }).pipe(
+            Effect.orDie,
+            Effect.map((diff) => clipToChunk(seen.stack, chunk, diff.files))
+          )
+          const files = key.whitespace === "show" && key.since === null ? chunk.files : yield* rediffed
+          return yield* withTexts(from, to, files)
+        })
+
+        const readFixFiles = Effect.fnUntraced(function*({ since, commit }: FixFilesKey) {
+          const diff = yield* git.diff({ from: since, to: commit, whitespace: "show" }).pipe(Effect.orDie)
+          return yield* withTexts(since, commit, diff.files)
+        })
+
+        const cachedChunkFiles = yield* Cache.makeWith(readChunkFiles, { capacity: diffCacheCapacity, timeToLive: keepSuccesses })
+        const cachedFixFiles = yield* Cache.makeWith(readFixFiles, { capacity: diffCacheCapacity, timeToLive: keepSuccesses })
 
         return ChangeState.of({
           views: Stream.unwrap(watched.pipe(Effect.as(SubscriptionRef.changes(state).pipe(Stream.map((current) => current.view))))),
           chunkFiles: Effect.fn("ChangeState.chunkFiles")(function*(hash, query) {
             const found = findChunk(yield* SubscriptionRef.get(state), hash, query.head)
             if (found === undefined) return yield* new ChunkNotFound({ hash, head: query.head })
-            const { seen, chunk } = found
-            const from = query.since ?? seen.position.base
-            const to = seen.position.head
-            const rediffed = git.diff({ from, to, whitespace: query.whitespace, paths: pathsOf(chunk.files) }).pipe(
-              Effect.orDie,
-              Effect.map((diff) => clipToChunk(seen.stack, chunk, diff.files))
-            )
-            const files = query.whitespace === "show" && query.since === undefined ? chunk.files : yield* rediffed
-            return yield* withTexts(from, to, files)
+            return yield* Cache.get(cachedChunkFiles, chunkFilesKey(hash, found.seen.position.base, query))
           }),
           fixFiles: Effect.fn("ChangeState.fixFiles")(function*(reply) {
             const { view } = yield* SubscriptionRef.get(state)
             const found = view.comments.flatMap((comment) => comment.replies).find((candidate) => candidate.id === reply)
             const fix = found === undefined ? null : fixOf(found)
             if (fix === null) return yield* new FixNotFound({ reply })
-            const diff = yield* git.diff({ from: fix.since, to: fix.commit, whitespace: "show" }).pipe(Effect.orDie)
-            return yield* withTexts(fix.since, fix.commit, diff.files)
+            return yield* Cache.get(cachedFixFiles, { since: fix.since, commit: fix.commit })
           }),
           approve: Effect.fn("ChangeState.approve")(function*({ change, chunk, hash }) {
             const current = yield* against(change)
