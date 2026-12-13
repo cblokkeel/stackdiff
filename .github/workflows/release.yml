@@ -3,22 +3,42 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   release:
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@v7.0.1
+      - uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version: 1.3.11
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
+      - name: Give the tests a git identity
+        run: |
+          git config --global user.name stackdiff-ci
+          git config --global user.email ci@stackdiff.invalid
       - run: bun run test
+      - name: Check the tag matches package.json
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(jq -r .version package.json)"
       - run: bun run build
-      - run: gh release create "$GITHUB_REF_NAME" dist/bin/* --title "$GITHUB_REF_NAME" --generate-notes
+      - run: dist/bin/stackdiff-linux-x64 --version
+      - run: sha256sum stackdiff-* > checksums.txt
+        working-directory: dist/bin
+      - name: Upload the files (dry run)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: stackdiff-release
+          path: dist/bin/
+          if-no-files-found: error
+      - name: Publish the release
+        if: github.event_name == 'push'
+        run: gh release create "$GITHUB_REF_NAME" dist/bin/* --title "$GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
