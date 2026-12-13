@@ -1,9 +1,9 @@
 import { getSharedHighlighter, getSingularPatch, renderDiffWithHighlighter } from "@pierre/diffs"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Added, Deleted, type FileDiff, type Hunk, lineCounts, Modified, Renamed } from "../../../src/domain/diff"
+import { Added, Deleted, type FileDiff, type Hunk, lineCounts, Modified, Renamed, textLines } from "../../../src/domain/diff"
 import { FilePath } from "../../../src/domain/ids"
-import { toPatch, toPierreDiff } from "./patch"
+import { alignOld, toPatch, toPierreDiff } from "./patch"
 import { syntaxTheme } from "./syntaxTheme"
 
 const hunk = (oldStart: number, newStart: number, section: string, lines: Hunk["lines"]): Hunk => ({
@@ -126,4 +126,32 @@ describe("toPierreDiff", () => {
 
       assert.include(colorOf("if", ifLine), "syntax-keyword")
     }), 30_000)
+})
+
+describe("alignOld", () => {
+  const numbered = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`)
+  const textOf = (lines: ReadonlyArray<string>) => `${lines.join("\n")}\n`
+  const base = numbered("b", 12)
+  const head = [...base.slice(0, 2), "n3", ...base.slice(3, 6), "x1", "x2", ...base.slice(6, 9), "n12", ...base.slice(10)]
+  const changeAt = (oldStart: number, newStart: number) =>
+    hunk(oldStart, newStart, "", [{ kind: "del", text: base[oldStart - 1]! }, { kind: "add", text: head[newStart - 1]! }])
+  const path = FilePath.make("src/a.ts")
+
+  it("keeps the old text as it is when every gap has the same length on both sides", () => {
+    const whole = { file: Modified.make({ path, hunks: [changeAt(3, 3)] }), oldText: textOf(base), newText: textOf(base.toSpliced(2, 1, "n3")) }
+    const aligned = alignOld(whole)
+
+    assert.deepStrictEqual([aligned.chunkFile, aligned.filled, aligned.pierreLineOf.get(10)], [whole, false, 10])
+  })
+
+  it("fills a gap another chunk changed with the new lines, so both sides of every gap have one length, and maps the old lines it kept", () => {
+    const split = { file: Modified.make({ path, hunks: [changeAt(3, 3), changeAt(10, 12)] }), oldText: textOf(base), newText: textOf(head) }
+    const aligned = alignOld(split)
+    const diff = toPierreDiff(aligned.chunkFile)
+
+    assert.deepStrictEqual(textLines(aligned.chunkFile.oldText), ["b1", "b2", "b3", ...head.slice(3, 11), "b10", "b11", "b12"])
+    assert.deepStrictEqual(aligned.chunkFile.file.hunks.map((at) => at.oldStart), [3, 12])
+    assert.deepStrictEqual([...aligned.baseLineOf], [[1, 1], [2, 2], [3, 3], [12, 10], [13, 11], [14, 12]])
+    assert.deepStrictEqual([diff.hunks[1]?.collapsedBefore, diff.deletionLines[11]?.trim()], [8, "b10"])
+  })
 })

@@ -27,9 +27,10 @@ import { chatOff } from "./ChatPanel"
 import "./ChunkDiff.css"
 import { CommentComposer, nextFrame } from "./CommentComposer"
 import { CommentThread } from "./CommentThread"
-import { expansionFor, type FileLine, revealedLines } from "./hiddenLines"
+import { expansionFor, type FileLine, linesFrom, revealedLines } from "./hiddenLines"
 import hiddenLinesCss from "./hiddenLines.css?inline"
-import { toPierreDiff } from "./patch"
+import oldNumbersCss from "./oldNumbers.css?inline"
+import { type AlignedFile, alignOld, toPierreDiff } from "./patch"
 import { ScrollIntoView } from "./Rail"
 import { syntaxTheme } from "./syntaxTheme"
 
@@ -46,7 +47,15 @@ interface DiffEvents {
   readonly onPostRender: () => void
 }
 
-const optionsFor = (layout: typeof Layout.Type, selectable: boolean, events: DiffEvents) => ({
+const baseNumbersCss = ({ filled, chunkFile, baseLineOf }: AlignedFile) => {
+  if (!filled) return ""
+  const relabeled = chunkFile.file.hunks.flatMap((hunk) => linesFrom(hunk.oldStart, hunk.oldLines)).map((line) =>
+    `[data-column-number="${line}"]:is([data-line-type="change-deletion"], [data-deletions] *) [data-line-number-content]::after { content: "${baseLineOf.get(line)}" }`
+  )
+  return [oldNumbersCss, ...relabeled].join("\n")
+}
+
+const optionsFor = (layout: typeof Layout.Type, selectable: boolean, events: DiffEvents, numbersCss = "") => ({
   theme: syntaxTheme,
   themeType: "dark" as const,
   diffStyle: layout,
@@ -54,7 +63,7 @@ const optionsFor = (layout: typeof Layout.Type, selectable: boolean, events: Dif
   hunkSeparators: "line-info" as const,
   expansionLineCount: 20,
   collapsedContextThreshold: 0,
-  unsafeCSS: hiddenLinesCss,
+  unsafeCSS: `${hiddenLinesCss}\n${numbersCss}`,
   disableFileHeader: true,
   enableLineSelection: selectable,
   ...events
@@ -75,9 +84,14 @@ class ExpandableDiff extends DiffView {
 }
 
 const linesOf = (range: LineRange | null): ReadonlyArray<FileLine> =>
-  range === null
-    ? []
-    : Array.from({ length: range.end - range.start + 1 }, (_, offset) => ({ side: range.side, line: range.start + offset }))
+  range === null ? [] : linesFrom(range.start, range.end - range.start + 1).map((line) => ({ side: range.side, line }))
+
+const oldLinesVia = (lines: ReadonlyMap<number, number>, range: LineRange | null): LineRange | null => {
+  if (range === null || range.side === "new") return range
+  const start = lines.get(range.start)
+  const end = lines.get(range.end)
+  return start === undefined || end === undefined ? null : { ...range, start, end }
+}
 
 const selectedRange = (range: SelectedLineRange | null): LineRange | null => {
   if (range === null) return null
@@ -106,6 +120,7 @@ export const RenderDiff = Mount.makeStream(
     Stream.callback<LineRange>(Effect.fnUntraced(function*(queue) {
       let revealed: LineRange | null = null
       let revealing = false
+      let aligned: AlignedFile | null = null
       const revealSelection = () => {
         const line = node.shadowRoot?.querySelector("[data-selected-line]")
         if (!revealing || line == null) return
@@ -114,7 +129,7 @@ export const RenderDiff = Mount.makeStream(
       }
       const events: DiffEvents = {
         onLineSelectionEnd: (range) => {
-          const picked = selectedRange(range)
+          const picked = aligned === null ? null : oldLinesVia(aligned.baseLineOf, selectedRange(range))
           if (picked !== null) Queue.offerUnsafe(queue, picked)
         },
         onPostRender: revealSelection
@@ -132,20 +147,21 @@ export const RenderDiff = Mount.makeStream(
             revealed = reveal
             revealing = true
           }
-          view.setOptions(optionsFor(layout, selectable, events))
-          const fileDiff = toPierreDiff(file)
+          const current = alignOld(file)
+          aligned = current
+          view.setOptions(optionsFor(layout, selectable, events, baseNumbersCss(current)))
+          const fileDiff = toPierreDiff(current.chunkFile)
           const shown = view.fileDiff === undefined ? [] : revealedLines(view.fileDiff, view.expanded)
           const commented = annotations.map(({ side, lineNumber }) => ({ side: sideOf(side), line: lineNumber }))
-          view.expanded = expansionFor(fileDiff, [...shown, ...commented, ...linesOf(reveal)])
+          const picked = oldLinesVia(current.pierreLineOf, selection)
+          view.expanded = expansionFor(fileDiff, [...shown, ...commented, ...linesOf(oldLinesVia(current.pierreLineOf, reveal))])
           view.render({
             fileDiff,
             fileContainer: node,
             lineAnnotations: [...annotations],
             forceRender: true
           })
-          view.setSelectedLines(
-            selection === null ? null : { start: selection.start, end: selection.end, side: pierreSide(selection.side) }
-          )
+          view.setSelectedLines(picked === null ? null : { start: picked.start, end: picked.end, side: pierreSide(picked.side) })
         }).pipe(Effect.andThen(nextFrame), Effect.andThen(Effect.sync(revealSelection)))).pipe(Effect.forkScoped)
     }))
 )
@@ -163,9 +179,13 @@ const ChunkDiffMessage = UiSchema.TaggedEnum({
 
 export const shownPath = (file: FileDiff) => file._tag === "Renamed" ? `${file.from} → ${file.path}` : file.path
 
-const drawnIn = ({ oldText, newText }: ChunkFile, place: Place, since: CommitSha | null) =>
-  (place.range.side === "new" || since === null) &&
-  place.range.end <= textLines(place.range.side === "new" ? newText : oldText).length
+const drawnIn = ({ chunkFile, pierreLineOf }: AlignedFile, place: Place, since: CommitSha | null) =>
+  place.range.side === "new"
+    ? place.range.end <= textLines(chunkFile.newText).length
+    : since === null && pierreLineOf.has(place.range.end)
+
+const pierreLine = (pierreLineOf: ReadonlyMap<number, number>, range: LineRange) =>
+  range.side === "new" ? range.end : pierreLineOf.get(range.end) ?? range.end
 
 const slotOf = (side: Side, line: number) => `annotation-${pierreSide(side)}-${line}`
 
@@ -180,17 +200,22 @@ interface Slot<M, R> {
   readonly nodes: ReadonlyArray<View.Node<M, R>>
 }
 
-const slotsOf = <M, R>(inline: ReadonlyArray<Inline<M, R>>): ReadonlyArray<Slot<M, R>> => {
+const slotsOf = <M, R>(
+  inline: ReadonlyArray<Inline<M, R>>,
+  pierreLineOf: ReadonlyMap<number, number>
+): ReadonlyArray<Slot<M, R>> => {
   const slots = new Map<string, Slot<M, R>>()
   for (const { range, node } of inline) {
-    const name = slotOf(range.side, range.end)
-    slots.set(name, { side: range.side, line: range.end, nodes: [...(slots.get(name)?.nodes ?? []), node] })
+    const line = pierreLine(pierreLineOf, range)
+    const name = slotOf(range.side, line)
+    slots.set(name, { side: range.side, line, nodes: [...(slots.get(name)?.nodes ?? []), node] })
   }
   return [...slots.values()]
 }
 
 const File = <M, R>(h: Html.H<M>, input: {
   readonly chunkFile: ChunkFile
+  readonly pierreLineOf: ReadonlyMap<number, number>
   readonly untracked: boolean
   readonly collapsed: boolean
   readonly toggled: M
@@ -201,7 +226,7 @@ const File = <M, R>(h: Html.H<M>, input: {
   readonly selected: (range: LineRange) => M
 }) => {
   const { file } = input.chunkFile
-  const slots = slotsOf(input.inline)
+  const slots = slotsOf(input.inline, input.pierreLineOf)
   const header = FileHeader(h, {
     path: shownPath(file),
     ...lineCounts([file]),
@@ -231,10 +256,12 @@ const File = <M, R>(h: Html.H<M>, input: {
   )
 }
 
-const placedOn = (chunkFile: ChunkFile, comments: ReadonlyArray<CommentView>, since: CommitSha | null) =>
+const placedOn = (aligned: AlignedFile, comments: ReadonlyArray<CommentView>, since: CommitSha | null) =>
   comments.flatMap((comment) => {
     const place = placeOf(comment.state)
-    return place !== null && showsFile([chunkFile.file], place) && drawnIn(chunkFile, place, since) ? [{ comment, place }] : []
+    return place !== null && showsFile([aligned.chunkFile.file], place) && drawnIn(aligned, place, since)
+      ? [{ comment, place }]
+      : []
   })
 
 const ChunkDiffProps = Schema.Struct({
@@ -306,7 +333,8 @@ export const ChunkDiffNoDeps = Html.component({
         const agent = view === undefined ? null : listeningAgent(view)
         const off = view === undefined ? null : chatOff(view)
         const here = view?.comments.filter((comment) => shownIn(comment) === h.props.chunk) ?? []
-        const placed = chunkFiles.map((chunkFile) => placedOn(chunkFile, here, h.props.since))
+        const alignedFiles = chunkFiles.map(alignOld)
+        const placed = alignedFiles.map((aligned) => placedOn(aligned, here, h.props.since))
         const drawn = new Set(placed.flat().map(({ comment }) => comment.id))
         const offLines = here.filter((comment) => !drawn.has(comment.id))
         return h.div.class("chunk-files").children(
@@ -318,6 +346,7 @@ export const ChunkDiffNoDeps = Html.component({
             const reveal = !composing && shown !== null && pathOnSide(file, shown.range.side) === shown.path ? shown.range : null
             return File(h, {
               chunkFile,
+              pierreLineOf: alignedFiles[index]!.pierreLineOf,
               untracked: view?.untracked.includes(file.path) ?? false,
               collapsed: model.collapsed.includes(file.path),
               toggled: ChunkDiffMessage.ToggledFile({ path: file.path }),

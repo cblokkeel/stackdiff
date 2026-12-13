@@ -1,5 +1,5 @@
 import { processFile } from "@pierre/diffs"
-import type { ChunkFile, FileDiff, Hunk, Line } from "../../../src/domain/diff"
+import { type ChunkFile, type FileDiff, type Hunk, type Line, textLines } from "../../../src/domain/diff"
 
 const oldPath = (file: FileDiff) => file._tag === "Renamed" ? file.from : file.path
 
@@ -43,4 +43,53 @@ export const toPierreDiff = ({ file, oldText, newText }: ChunkFile) => {
   })
   if (diff === undefined) throw new Error(`The patch for ${file.path} has no file in it`)
   return diff
+}
+
+export const lastAbove = (start: number, count: number) => count === 0 ? start : start - 1
+
+export const lastIn = (start: number, count: number) => count === 0 ? start : start + count - 1
+
+export interface AlignedFile {
+  readonly chunkFile: ChunkFile
+  readonly filled: boolean
+  readonly baseLineOf: ReadonlyMap<number, number>
+  readonly pierreLineOf: ReadonlyMap<number, number>
+}
+
+export const alignOld = (chunkFile: ChunkFile): AlignedFile => {
+  const { file, oldText, newText } = chunkFile
+  const base = textLines(oldText)
+  const head = textLines(newText)
+  const lines: Array<string> = []
+  const baseLineOf = new Map<number, number>()
+  let filled = false
+  let oldEnd = 0
+  let newEnd = 0
+  const keep = (to: number) => {
+    for (let line = oldEnd + 1; line <= to; line++) {
+      lines.push(base[line - 1] ?? "")
+      baseLineOf.set(lines.length, line)
+    }
+  }
+  const gapUntil = (oldTo: number, newTo: number) => {
+    if (oldTo - oldEnd === newTo - newEnd) return keep(oldTo)
+    filled = true
+    for (let line = newEnd + 1; line <= newTo; line++) lines.push(head[line - 1] ?? "")
+  }
+  const hunks = file.hunks.map((hunk) => {
+    gapUntil(lastAbove(hunk.oldStart, hunk.oldLines), lastAbove(hunk.newStart, hunk.newLines))
+    const oldStart = hunk.oldLines === 0 ? lines.length : lines.length + 1
+    oldEnd = lastAbove(hunk.oldStart, hunk.oldLines)
+    keep(lastIn(hunk.oldStart, hunk.oldLines))
+    oldEnd = lastIn(hunk.oldStart, hunk.oldLines)
+    newEnd = lastIn(hunk.newStart, hunk.newLines)
+    return { ...hunk, oldStart }
+  })
+  gapUntil(base.length, head.length)
+  return {
+    chunkFile: filled ? { file: { ...file, hunks }, oldText: `${lines.join("\n")}\n`, newText } : chunkFile,
+    filled,
+    baseLineOf,
+    pierreLineOf: new Map([...baseLineOf].map(([line, at]) => [at, line]))
+  }
 }

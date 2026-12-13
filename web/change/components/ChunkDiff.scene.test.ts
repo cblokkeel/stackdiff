@@ -209,6 +209,42 @@ describe("ChunkDiff", () => {
       )
     }))
 
+  it.effect("puts an old-side comment in pierre's slot for that line when another chunk's lines above it change the gap", () =>
+    Effect.gen(function*() {
+      const base = Array.from({ length: 12 }, (_, index) => `b${index + 1}`)
+      const head = [...base.slice(0, 2), "n3", ...base.slice(3, 6), "x1", "x2", ...base.slice(6, 9), "n12", ...base.slice(10)]
+      const changeAt = (oldStart: number, newStart: number) => ({
+        oldStart,
+        oldLines: 1,
+        newStart,
+        newLines: 1,
+        section: "",
+        lines: [{ kind: "del", text: base[oldStart - 1]! }, { kind: "add", text: head[newStart - 1]! }] as const
+      })
+      const split = {
+        file: Modified.make({ path: commitPath, hunks: [changeAt(3, 3), changeAt(10, 12)] }),
+        oldText: `${base.join("\n")}\n`,
+        newText: `${head.join("\n")}\n`
+      }
+      const onOld = commentAt("old", {
+        _tag: "Open",
+        place: { chunk: commitChunk, path: commitPath, range: { side: "old", start: 10, end: 10 } }
+      }, { side: "old", start: 10, end: 10 })
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
+      s.loaded("files", [split]).loaded("change", viewWith([onOld]))
+        .expectMount(
+          RenderDiff({
+            file: split,
+            layout: "unified",
+            selectable: true,
+            annotations: [{ side: "deletions", lineNumber: 12 }],
+            selection: null,
+            reveal: null
+          })
+        )
+      assert.deepStrictEqual(childKeys(s.get(Locator.attr("slot", "annotation-deletions-12"))), ["old"])
+    }))
+
   it.effect("keeps old-side selection off in the interdiff view", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, { ...onCommit, since: CommitSha.make("3e1a9f0") })

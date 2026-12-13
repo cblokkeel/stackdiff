@@ -1,5 +1,6 @@
 import type { ExpandedHunksMap, FileDiffMetadata, HunkExpansionRegion } from "@pierre/diffs"
 import type { Side } from "../../../src/domain/comments"
+import { lastAbove, lastIn } from "./patch"
 
 export interface FileLine {
   readonly side: Side
@@ -11,10 +12,6 @@ interface Gap {
   readonly size: number
   readonly last: Record<Side, number>
 }
-
-const lastAbove = (start: number, count: number) => count === 0 ? start : start - 1
-
-const lastIn = (start: number, count: number) => count === 0 ? start : start + count - 1
 
 const gapsOf = (diff: FileDiffMetadata): ReadonlyArray<Gap> => {
   const between = diff.hunks.map((hunk, index) => ({
@@ -31,7 +28,7 @@ const gapsOf = (diff: FileDiffMetadata): ReadonlyArray<Gap> => {
 
 const firstOf = (gap: Gap, side: Side) => gap.last[side] - gap.size + 1
 
-const run = (from: number, count: number) => Array.from({ length: Math.max(count, 0) }, (_, offset) => from + offset)
+export const linesFrom = (from: number, count: number) => Array.from({ length: Math.max(count, 0) }, (_, offset) => from + offset)
 
 export const revealedLines = (diff: FileDiffMetadata, expanded: ExpandedHunksMap): ReadonlyArray<FileLine> =>
   gapsOf(diff).flatMap((gap) => {
@@ -39,7 +36,7 @@ export const revealedLines = (diff: FileDiffMetadata, expanded: ExpandedHunksMap
     if (region === undefined) return []
     const top = Math.min(region.fromStart, gap.size)
     const bottom = Math.min(region.fromEnd, gap.size - top)
-    return [...run(firstOf(gap, "new"), top), ...run(gap.last.new - bottom + 1, bottom)].map((line) => ({ side: "new", line }))
+    return [...linesFrom(firstOf(gap, "new"), top), ...linesFrom(gap.last.new - bottom + 1, bottom)].map((line) => ({ side: "new", line }))
   })
 
 const regionFor = (size: number, rows: ReadonlySet<number>): HunkExpansionRegion => {

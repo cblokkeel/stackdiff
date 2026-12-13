@@ -1,0 +1,10 @@
+[data-deletions] [data-line-number-content],
+[data-line-type="change-deletion"] [data-line-number-content] {
+  visibility: hidden;
+}
+[data-deletions] [data-line-number-content]::after,
+[data-line-type="change-deletion"] [data-line-number-content]::after {
+  visibility: visible;
+  position: absolute;
+  inset-inline-end: 0;
+}
