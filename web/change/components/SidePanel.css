@@ -93,6 +93,9 @@ a.thread-row:focus-visible {
   font: var(--text-sm) / 1.4 var(--font-mono);
   color: var(--color-ink-muted);
 }
+.thread-row-changed {
+  color: var(--color-ink-faint);
+}
 .thread-row-state {
   font: var(--text-xs) / 1.4 var(--font-mono);
   color: var(--color-ink-faint);

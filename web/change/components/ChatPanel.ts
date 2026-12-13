@@ -16,7 +16,7 @@ import { LiveChange } from "../queries/LiveChange"
 import { ApiClient, settleWrite, WriteFailure } from "../services/ApiClient"
 import { AskInChat, AskInChatMessage, Asking, PickedLines } from "./AskInChat"
 import { clockTime, rangeLabel } from "./CommentThread"
-import { JumpToLines, JumpToLinesMessage } from "./JumpToLines"
+import { JumpTo, JumpToMessage } from "./JumpTo"
 import "./ChatPanel.css"
 
 const ChatFailure = Schema.Literals([...WriteFailure.literals, "RangeNotInChunk"])
@@ -183,7 +183,7 @@ export const ChatPanelNoDeps = Html.component({
           .send(AskInChat, AskInChatMessage.Took())
           .run(HtmlCommand.Focus.make({ ref: ChatField }).pipe(Command.asNoop)),
       DroppedLines: () => $.evolve({ lines: null, failed: null }),
-      PickedQuote: ({ place }) => $.send(JumpToLines, JumpToLinesMessage.Picked({ place })),
+      PickedQuote: ({ place }) => $.send(JumpTo, JumpToMessage.PickedLines({ place })),
       PressedSend: () => {
         if (ready === undefined || $.model.sending) return $.model
         return $.model.id === null ? $.evolve({ sending: true }).run(NewMessageId.make()) : send($.model.id)

@@ -10,7 +10,7 @@ import type { ChangeView } from "../../../src/domain/view"
 import { ChunkDiffNoDeps, RenderDiff, WatchFileAtTop } from "./ChunkDiff"
 import { CommentComposer, CommentComposerEvents } from "./CommentComposer"
 import { FileFocus, FileFocusMessage } from "./FileFocus"
-import { JumpToLines } from "./JumpToLines"
+import { JumpTo } from "./JumpTo"
 import { ScrollIntoView } from "./Rail"
 import { commentAt, commitChunk, commitPath, openAt } from "./testComments"
 
@@ -190,18 +190,18 @@ describe("ChunkDiff", () => {
     Effect.gen(function*() {
       const first = { side: "new", start: 2, end: 2 } as const
       const second = { side: "new", start: 3, end: 3 } as const
-      const jumpTo = (range: LineRange, count: number) => ({ place: { chunk: commitChunk, path: commitPath, range }, count })
+      const jumpTo = (range: LineRange, count: number) => ({ place: { chunk: commitChunk, path: commitPath, range }, count, thread: null })
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, { ...onCommit, shown: { path: commitPath, range: first } })
       s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
         .expectMount(WatchFileAtTop())
         .expectMount(rendered([], first, first))
-        .shared(JumpToLines, jumpTo(second, 1))
+        .shared(JumpTo, jumpTo(second, 1))
         .props((current) => ({ ...current, shown: { path: commitPath, range: second } }))
         .expectMount(rendered([], second, second, 1))
-        .shared(JumpToLines, jumpTo(first, 2))
+        .shared(JumpTo, jumpTo(first, 2))
         .props((current) => ({ ...current, shown: { path: commitPath, range: first } }))
         .expectMount(rendered([], first, first, 2))
-        .shared(JumpToLines, jumpTo(first, 3))
+        .shared(JumpTo, jumpTo(first, 3))
         .expectMount(rendered([], first, first, 3))
     }))
 
@@ -212,7 +212,7 @@ describe("ChunkDiff", () => {
       s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
         .expectMount(WatchFileAtTop())
         .expectMount(rendered([], range, range))
-        .shared(JumpToLines, { place: { chunk: props.chunk, path: commitPath, range }, count: 1 })
+        .shared(JumpTo, { place: { chunk: props.chunk, path: commitPath, range }, count: 1, thread: null })
         .expectMount(rendered([], range, range))
     }))
 
@@ -227,7 +227,7 @@ describe("ChunkDiff", () => {
         .click(header)
         .expectMount(ScrollIntoView())
         .expect(header).toHaveAttribute("aria-expanded", "false")
-        .shared(JumpToLines, { place: { chunk: commitChunk, path: commitPath, range }, count: 1 })
+        .shared(JumpTo, { place: { chunk: commitChunk, path: commitPath, range }, count: 1, thread: null })
         .expect(header).toHaveAttribute("aria-expanded", "true")
     }))
 

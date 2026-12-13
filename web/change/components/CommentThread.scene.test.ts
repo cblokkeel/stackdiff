@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
-import { ChunkId, CommitSha, EventId, ReplyId } from "../../../src/domain/ids"
+import { ChunkId, CommentId, CommitSha, EventId, ReplyId } from "../../../src/domain/ids"
 import { AppRoute } from "../../routes"
 import {
   CommentThreadMessage,
@@ -14,6 +14,8 @@ import {
   SendToAgent,
   SetResolution
 } from "./CommentThread"
+import { JumpTo, JumpToMessage } from "./JumpTo"
+import { ShowCard } from "./ShowCard"
 import { commentAt, openAt } from "./testComments"
 
 const change = { branch: "feature", base: "main", head: CommitSha.make("a1c9e2f") }
@@ -92,32 +94,61 @@ describe("CommentThread (S-25)", () => {
         .resolve(SetResolution, CommentThreadMessage.SucceededResolution())
     }))
 
-  it.effect("deletes an unsent comment once you confirm, and Cancel keeps it", () =>
+  it.effect("shows Delete in place of Resolve on a comment you can still delete, deletes at once, and is off while it runs", () =>
     Effect.gen(function*() {
       const unsent = { ...open, unsent: true, deletable: true }
       const deleteButton = HtmlLocator.role("button", { name: "Delete" })
       const s = yield* HtmlScene.make(CommentThreadNoDeps, { comment: unsent, change, agent: null })
-      s.click(deleteButton)
-        .expect(Locator.className("tf-hint")).toHaveText("Delete this comment? You can't undo it.")
-        .expect(HtmlLocator.role("button", { name: "Resolve" })).toHaveCount(0)
-        .expect(deleteButton).toHaveCount(1)
-        .click(HtmlLocator.role("button", { name: "Cancel" }))
-        .expect(HtmlLocator.role("button", { name: "Resolve" })).toExist()
-        .click(deleteButton)
+      s.expect(HtmlLocator.role("button", { name: "Resolve" })).toHaveCount(0)
         .click(deleteButton)
         .expectExact(DeleteComment.make({ comment: open.id, change }))
+        .keepPending(DeleteComment.make({ comment: open.id, change }))
+        .expect(deleteButton).toHaveAttribute("aria-busy", "true")
+        .click(deleteButton)
+        .expectIgnored()
         .resolve(DeleteComment, CommentThreadMessage.SucceededDelete())
     }))
 
-  it.effect("offers no Delete once the comment went to the agent, and says why when it went meanwhile", () =>
+  it.effect("keeps Resolve on a comment that went to the agent, and says why when it went meanwhile", () =>
     Effect.gen(function*() {
       const sent = yield* HtmlScene.make(CommentThreadNoDeps, { comment: open, change, agent: null })
       sent.expect(HtmlLocator.role("button", { name: "Delete" })).toHaveCount(0)
+        .expect(HtmlLocator.role("button", { name: "Resolve" })).toExist()
       const racing = yield* HtmlScene.make(CommentThreadNoDeps, { comment: { ...open, deletable: true }, change, agent: null })
       racing.click(HtmlLocator.role("button", { name: "Delete" }))
-        .click(HtmlLocator.role("button", { name: "Delete" }))
         .resolve(DeleteComment, CommentThreadMessage.FailedWrite({ failure: "CommentSent" }))
         .expect(HtmlLocator.role("alert")).toHaveText("It went to the agent, so you can't delete it now. Resolve it instead.")
+        .expect(Locator.attr("aria-busy")).toHaveCount(0)
+    }))
+
+  it.effect("keeps Unresolve on a resolved comment you could still delete", () =>
+    Effect.gen(function*() {
+      const resolved = { ...commentAt("c5", { _tag: "Resolved", place: placeOfOpen }), deletable: true }
+      const s = yield* HtmlScene.make(CommentThreadNoDeps, { comment: resolved, change, agent: null })
+      s.click(HtmlLocator.role("button", { name: /Resolved/ }))
+        .expect(HtmlLocator.role("button", { name: "Unresolve" })).toExist()
+        .expect(HtmlLocator.role("button", { name: "Delete" })).toHaveCount(0)
+    }))
+
+  it.effect("opens and shows its card when a thread row jumps to it, and stays open after", () =>
+    Effect.gen(function*() {
+      const resolved = commentAt("c6", { _tag: "Resolved", place: null })
+      const s = yield* HtmlScene.make(CommentThreadNoDeps, { comment: resolved, change, agent: null })
+      s.expect(Locator.className("cc")).toHaveCount(0)
+        .shared(JumpTo, { count: 1, place: null, thread: resolved.id })
+        .expectMount(ShowCard({ jump: 1 }))
+        .mounted(ShowCard, undefined)
+        .sent(JumpTo, JumpToMessage.ReachedThread({ thread: resolved.id }))
+        .shared(JumpTo, { count: 1, place: null, thread: null })
+        .expect(Locator.className("cc-body")).toHaveText("VersionConflict should carry frameId")
+    }))
+
+  it.effect("stays folded when a row jumps to another thread", () =>
+    Effect.gen(function*() {
+      const resolved = commentAt("c7", { _tag: "Resolved", place: null })
+      const s = yield* HtmlScene.make(CommentThreadNoDeps, { comment: resolved, change, agent: null })
+      s.shared(JumpTo, { count: 1, place: null, thread: CommentId.make("other") })
+        .expect(Locator.className("cc")).toHaveCount(0)
     }))
 
   it.effect("labels a comment with the lines it sits on now, after a commit moved them", () =>

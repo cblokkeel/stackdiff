@@ -1,5 +1,5 @@
 import { Effect, Layer, Schema } from "effect"
-import { Command, Component, UiSchema } from "effect/ui"
+import { Command, Component, Mount, UiSchema } from "effect/ui"
 import { Html, HtmlKeyboard } from "effect/ui/html"
 import { ChangeAt } from "../../../src/domain/review"
 import {
@@ -22,6 +22,8 @@ import { ThreadReply } from "../../kit/ThreadReply"
 import { AppRoute, fixHref } from "../../routes"
 import { ApiClient, settleWrite, WriteFailure } from "../services/ApiClient"
 import "./CommentThread.css"
+import { JumpTo, JumpToMessage } from "./JumpTo"
+import { ShowCard } from "./ShowCard"
 import { ThreadFix } from "./ThreadFix"
 
 export const rangeLabel = (range: LineRange) => {
@@ -52,10 +54,9 @@ export const CommentThreadMessage = UiSchema.TaggedEnum({
   SucceededReply: {},
   SucceededResolution: {},
   PressedDelete: {},
-  CancelledDelete: {},
-  ConfirmedDelete: {},
   SucceededDelete: {},
-  FailedWrite: { failure: ThreadFailure }
+  FailedWrite: { failure: ThreadFailure },
+  ReachedCard: {}
 })
 type CommentThreadMessage = typeof CommentThreadMessage.Type
 
@@ -257,7 +258,8 @@ export const CommentThreadNoDeps = Html.component({
     fixesOpened: Schema.Array(ReplyId),
     fixesShown: Schema.Array(ReplyId)
   }),
-  message: CommentThreadMessage
+  message: CommentThreadMessage,
+  reads: { jump: { provider: JumpTo, optional: true } }
 }).make({
   init: () => ({
     expanded: false,
@@ -305,18 +307,19 @@ export const CommentThreadNoDeps = Html.component({
     SucceededSendToAgent: ($) => $.evolve({ toAgentId: null }),
     SucceededReply: ($) => $.evolve({ replying: false, replyId: null, draft: "" }),
     SucceededResolution: ($) => $.evolve({ expanded: false }),
-    PressedDelete: ($) => $.evolve({ deleting: true, failed: null }),
-    CancelledDelete: ($) => $.evolve({ deleting: false }),
-    ConfirmedDelete: ($) =>
-      $.evolve({ failed: null }).run(DeleteComment.make({ comment: $.props.comment.id, change: $.props.change })),
+    PressedDelete: ($) =>
+      $.evolve({ deleting: true, failed: null }).run(DeleteComment.make({ comment: $.props.comment.id, change: $.props.change })),
     SucceededDelete: ($) => $.evolve({ deleting: false }),
-    FailedWrite: ($, { failure }) => $.evolve({ deleting: false, failed: failure })
+    FailedWrite: ($, { failure }) => $.evolve({ deleting: false, failed: failure }),
+    ReachedCard: ($) =>
+      $.evolve({ expanded: true }).send(JumpTo, JumpToMessage.ReachedThread({ thread: $.props.comment.id }))
   },
   view: (h, model) => {
     const { comment, agent } = h.props
     const status = footerOf(comment, agent)
     const range = rangeLabel(placeOf(comment.state)?.range ?? comment.range)
-    if (collapses(comment.state) && !model.expanded) {
+    const jump = h.reads.jump?.thread === comment.id ? h.reads.jump : undefined
+    if (collapses(comment.state) && !model.expanded && jump === undefined) {
       return h.button.class("thread-collapsed").attr("type", "button").attr("aria-expanded", "false")
         .on("click", CommentThreadMessage.PressedToggle())
         .children(
@@ -327,15 +330,17 @@ export const CommentThreadNoDeps = Html.component({
         )
     }
     const resolved = comment.state._tag === "Resolved"
-    const confirmingDelete = model.deleting && comment.deletable
-    return h.article.class("thread").attr("aria-label", `Comment on ${range}`).children(
+    const article = h.article.class("thread").attr("aria-label", `Comment on ${range}`)
+    const card = jump === undefined
+      ? article
+      : article.onMount(ShowCard({ jump: jump.count }).pipe(Mount.map(() => CommentThreadMessage.ReachedCard())))
+    return card.children(
       CommentCard(h, {
         initials: "Y",
         author: "You",
         time: clockTime(comment.createdAt),
         range,
-        body: comment.body,
-        onDelete: comment.deletable && !model.deleting ? CommentThreadMessage.PressedDelete() : undefined
+        body: comment.body
       }),
       comment.state._tag === "Outdated" &&
         h.div.class("thread-written").children(
@@ -358,23 +363,19 @@ export const CommentThreadNoDeps = Html.component({
         }),
       ThreadFooter(h, {
         ...status,
-        hint: confirmingDelete ? "Delete this comment? You can't undo it." : status.hint,
-        actions: confirmingDelete
-          ? [
-            Button(h, { tone: "ghost", label: "Cancel", onClick: CommentThreadMessage.CancelledDelete() }),
-            Button(h, { tone: "primary", label: "Delete", onClick: CommentThreadMessage.ConfirmedDelete() })
-          ]
-          : [
-            collapses(comment.state) && Button(h, { tone: "ghost", label: "Hide", onClick: CommentThreadMessage.PressedToggle() }),
-            !model.replying && Button(h, { tone: "ghost", label: "Reply", onClick: CommentThreadMessage.PressedReply() }),
-            agent !== null && comment.unsent &&
-              Button(h, { tone: "ghost", label: "Send to agent", onClick: CommentThreadMessage.PressedSendToAgent() }),
-            Button(h, {
+        actions: [
+          collapses(comment.state) && Button(h, { tone: "ghost", label: "Hide", onClick: CommentThreadMessage.PressedToggle() }),
+          !model.replying && Button(h, { tone: "ghost", label: "Reply", onClick: CommentThreadMessage.PressedReply() }),
+          agent !== null && comment.unsent &&
+            Button(h, { tone: "ghost", label: "Send to agent", onClick: CommentThreadMessage.PressedSendToAgent() }),
+          comment.deletable && !resolved
+            ? Button(h, { tone: "secondary", label: "Delete", busy: model.deleting, onClick: CommentThreadMessage.PressedDelete() })
+            : Button(h, {
               tone: "secondary",
               label: resolved ? "Unresolve" : "Resolve",
               onClick: CommentThreadMessage.PressedResolution({ resolution: resolved ? "unresolve" : "resolve" })
             })
-          ]
+        ]
       }),
       model.failed !== null && h.p.class("thread-error").attr("role", "alert").children(failureNote[model.failed])
     )

@@ -7,7 +7,7 @@ import { ChunkId, CommitSha, ContentHash } from "../../../src/domain/ids"
 import type { Page } from "../../../src/domain/review"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
 import { AppRoute, linesHref } from "../../routes"
-import { JumpToLines, JumpToLinesMessage } from "./JumpToLines"
+import { JumpTo, JumpToMessage } from "./JumpTo"
 import { SidePanelNoDeps } from "./SidePanel"
 import { commentAt, commitChunk, commitPath, openAt } from "./testComments"
 
@@ -81,17 +81,30 @@ describe("SidePanel", () => {
         .expect(HtmlLocator.role("link", { name: /outdated/ })).toHaveAttribute("href", AppRoute.Chunk.href({ params: { id: commitChunk } }))
     }))
 
-  it.effect("asks the diff to show a thread's lines on every click, even the same thread twice", () =>
+  it.effect("asks the page to show a thread's card on every click, even the same thread twice", () =>
     Effect.gen(function*() {
       const link = HtmlLocator.role("link", { name: /commit\.ts:41–43/ })
-      const picked = JumpToLinesMessage.Picked({ place: { chunk: commitChunk, path: commitPath, range: open.range } })
+      const picked = JumpToMessage.PickedThread({ thread: open.id, place: { chunk: commitChunk, path: commitPath, range: open.range } })
       const s = yield* HtmlScene.make(SidePanelNoDeps, { page })
       s.loaded("change", viewWith([open]))
         .click(threadsTab)
         .click(link)
-        .sent(JumpToLines, picked)
+        .sent(JumpTo, picked)
         .click(link)
-        .sent(JumpToLines, picked)
+        .sent(JumpTo, picked)
+    }))
+
+  it.effect("sends a thread whose code changed to its card too, and says the code changed", () =>
+    Effect.gen(function*() {
+      const link = HtmlLocator.role("link", { name: /commit\.ts:2–3/ })
+      const s = yield* HtmlScene.make(SidePanelNoDeps, { page })
+      s.loaded("change", viewWith([resolved]))
+        .click(threadsTab)
+        .click(HtmlLocator.role("button", { name: "1 resolved" }))
+        .expect(Locator.className("thread-row-changed")).toHaveText("· code changed")
+        .expect(link).toHaveAttribute("href", AppRoute.Chunk.href({ params: { id: commitChunk } }))
+        .click(link)
+        .sent(JumpTo, JumpToMessage.PickedThread({ thread: resolved.id, place: null }))
     }))
 
   it.effect("folds resolved threads under a toggle at the top, and shows them in their chunk when open", () =>
@@ -106,7 +119,7 @@ describe("SidePanel", () => {
         .click(toggle)
         .expect(Locator.className("threads")).toHaveText(/^1 resolved02/)
         .expect(Locator.className("threads-rows")).toHaveText(
-          "●commit.ts:41–43open“why not keep the enum check?”✓commit.ts:2–3resolved“VersionConflict should carry frameId”"
+          "●commit.ts:41–43open“why not keep the enum check?”✓commit.ts:2–3 · code changedresolved“VersionConflict should carry frameId”"
         )
     }))
 

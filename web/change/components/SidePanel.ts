@@ -3,12 +3,12 @@ import { AsyncResult } from "effect/reactivity"
 import { Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { type CommentView, type LineRange, Place, placeOf } from "../../../src/domain/comments"
-import type { FilePath } from "../../../src/domain/ids"
+import { CommentId, type FilePath } from "../../../src/domain/ids"
 import { Page } from "../../../src/domain/review"
 import {
   type ChangeView,
-  type ChunkSummary,
   openThreads,
+  removedHome,
   type ThreadGroup,
   threadGroups,
   threadLabel
@@ -19,7 +19,7 @@ import { AppRoute, linesHref } from "../../routes"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
 import { ChatPanel } from "./ChatPanel"
-import { JumpToLines, JumpToLinesMessage } from "./JumpToLines"
+import { JumpTo, JumpToMessage } from "./JumpTo"
 import "./SidePanel.css"
 
 const Tab = Schema.Literals(["chat", "threads"])
@@ -28,7 +28,7 @@ type Tab = typeof Tab.Type
 export const SidePanelMessage = UiSchema.TaggedEnum({
   ChoseTab: { tab: Tab },
   ToggledResolved: {},
-  PickedThread: { place: Place }
+  PickedThread: { thread: CommentId, place: Schema.NullOr(Place) }
 })
 
 const fileName = (path: FilePath) => path.slice(path.lastIndexOf("/") + 1)
@@ -36,29 +36,42 @@ const fileName = (path: FilePath) => path.slice(path.lastIndexOf("/") + 1)
 const lineSpan = ({ start, end, side }: LineRange) =>
   `${start === end ? start : `${start}–${end}`}${side === "old" ? " (old)" : ""}`
 
-type PickLines<M> = (place: Place) => M
+type PickThread<M> = (thread: CommentId, place: Place | null) => M
 
-const RowLink = <M>(h: Html.H<M>, place: Place | null, chunk: ChunkSummary | null, pick: PickLines<M>) => {
-  if (chunk === null) return h.div
-  if (place === null) return h.a.attr("href", AppRoute.Chunk.href({ params: { id: chunk.id } }))
-  return h.a.attr("href", linesHref(chunk.id, place)).on("click", pick(place))
+const pageHref = (page: Page | undefined) => {
+  if (page === undefined) return undefined
+  return page._tag === "Overview" ? AppRoute.Overview.href() : AppRoute.Chunk.href({ params: { id: page.id } })
 }
 
-const ThreadRow = <M>(h: Html.H<M>, comment: CommentView, group: ThreadGroup, pick: PickLines<M>) => {
+interface RowTarget<M> {
+  readonly home: string | undefined
+  readonly pick: PickThread<M>
+}
+
+const RowLink = <M>(h: Html.H<M>, comment: CommentView, group: ThreadGroup, target: RowTarget<M>) => {
+  if (target.home === undefined) return h.div
+  const place = group.chunk === null ? null : placeOf(comment.state)
+  return h.a.attr("href", place === null ? target.home : linesHref(place.chunk, place)).on("click", target.pick(comment.id, place))
+}
+
+const ThreadRow = <M>(h: Html.H<M>, comment: CommentView, group: ThreadGroup, target: RowTarget<M>) => {
   const label = threadLabel(comment)
   const place = placeOf(comment.state)
   const at = place ?? comment
   return h.li.key(comment.id).children(
-    RowLink(h, place, group.chunk, pick).class("thread-row").attr("data-state", label).children(
+    RowLink(h, comment, group, target).class("thread-row").attr("data-state", label).children(
       h.span.class("thread-row-mark").attr("aria-hidden", "true").children(label === "resolved" ? "✓" : "●"),
-      h.span.class("thread-row-at").children(`${fileName(at.path)}:${lineSpan(at.range)}`),
+      h.span.class("thread-row-at").children(
+        `${fileName(at.path)}:${lineSpan(at.range)}`,
+        place === null && label !== "outdated" && h.span.class("thread-row-changed").children(" · code changed")
+      ),
       h.span.class("thread-row-state").children(label),
       h.span.class("thread-row-body").children(`“${comment.body.split("\n")[0]}”`)
     )
   )
 }
 
-const Group = <M>(h: Html.H<M>, group: ThreadGroup, showResolved: boolean, current: Page, pick: PickLines<M>) => {
+const Group = <M>(h: Html.H<M>, group: ThreadGroup, showResolved: boolean, current: Page, target: RowTarget<M>) => {
   const rows = showResolved ? [...group.open, ...group.resolved] : group.open
   const isCurrent = group.chunk !== null && current._tag === "Chunk" && current.id === group.chunk.id
   return rows.length > 0 &&
@@ -68,14 +81,14 @@ const Group = <M>(h: Html.H<M>, group: ThreadGroup, showResolved: boolean, curre
           ? "Removed chunks"
           : [h.span.class("threads-num").children(twoDigits(group.chunk.num)), h.span.class("threads-title").children(group.chunk.title)]
       ),
-      h.ul.class("threads-rows").children(rows.map((comment) => ThreadRow(h, comment, group, pick)))
+      h.ul.class("threads-rows").children(rows.map((comment) => ThreadRow(h, comment, group, target)))
     )
 }
 
 const Threads = <M>(h: Html.H<M>, view: ChangeView, current: Page, options: {
   readonly showResolved: boolean
   readonly toggle: M
-  readonly pick: PickLines<M>
+  readonly pick: PickThread<M>
 }) => {
   const groups = threadGroups(view)
   const resolved = groups.reduce((sum, group) => sum + group.resolved.length, 0)
@@ -86,7 +99,12 @@ const Threads = <M>(h: Html.H<M>, view: ChangeView, current: Page, options: {
         .children(`${resolved} resolved`),
     groups.length === 0 &&
       h.p.class("threads-empty").children("No threads yet. Select lines in the diff to comment on them."),
-    groups.map((group) => Group(h, group, options.showResolved, current, options.pick))
+    groups.map((group) =>
+      Group(h, group, options.showResolved, current, {
+        home: pageHref(group.chunk === null ? removedHome(view) : { _tag: "Chunk", id: group.chunk.id }),
+        pick: options.pick
+      })
+    )
   )
 }
 
@@ -103,7 +121,7 @@ export const SidePanelNoDeps = Html.component({
   update: {
     ChoseTab: ($, { tab }) => $.evolve({ tab }),
     ToggledResolved: ($) => $.evolve({ showResolved: !$.model.showResolved }),
-    PickedThread: ($, { place }) => $.send(JumpToLines, JumpToLinesMessage.Picked({ place }))
+    PickedThread: ($, { thread, place }) => $.send(JumpTo, JumpToMessage.PickedThread({ thread, place }))
   },
   view: (h, model) => {
     const view = AsyncResult.isSuccess(h.queries.change) ? h.queries.change.value : undefined
@@ -131,7 +149,7 @@ export const SidePanelNoDeps = Html.component({
           Threads(h, view, page, {
             showResolved: model.showResolved,
             toggle: SidePanelMessage.ToggledResolved(),
-            pick: (place) => SidePanelMessage.PickedThread({ place })
+            pick: (thread, place) => SidePanelMessage.PickedThread({ thread, place })
           })
         )
     )

@@ -241,7 +241,8 @@ export const threadGroups = (view: ChangeView): ReadonlyArray<ThreadGroup> =>
     threadGroup(null, fromRemovedChunks(view))
   ].filter((group) => group.open.length + group.resolved.length > 0)
 
-export const openThreads = (view: ChangeView) => view.comments.filter((comment) => isOpen(comment.state)).length
+export const openThreads = (view: ChangeView) =>
+  threadGroups(view).flatMap((group) => group.open).filter((comment) => isOpen(comment.state)).length
 
 export type ThreadLabel = "unsent" | "open" | "sent" | "asked" | "addressed" | "outdated" | "resolved"
 
@@ -266,7 +267,7 @@ export const threadLabel = (comment: CommentView): ThreadLabel => {
 const samePage = (a: Page, b: Page) =>
   a._tag === "Overview" ? b._tag === "Overview" : b._tag === "Chunk" && b.id === a.id
 
-const removedHome = (view: ChangeView): Page | undefined => {
+export const removedHome = (view: ChangeView): Page | undefined => {
   const first = view.chunks[0]
   if (view.overview !== null) return { _tag: "Overview" }
   return first === undefined ? undefined : chunkPage(first.id)

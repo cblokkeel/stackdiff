@@ -28,7 +28,7 @@ import "./ChunkDiff.css"
 import { CommentComposer, nextFrame } from "./CommentComposer"
 import { CommentThread } from "./CommentThread"
 import { FileFocus, FileFocusMessage, FileInChunk } from "./FileFocus"
-import { JumpToLines } from "./JumpToLines"
+import { JumpTo } from "./JumpTo"
 import { expansionFor, type FileLine, linesFrom, revealedLines } from "./hiddenLines"
 import hiddenLinesCss from "./hiddenLines.css?inline"
 import oldNumbersCss from "./oldNumbers.css?inline"
@@ -359,8 +359,8 @@ export const ChunkDiffNoDeps = Html.component({
       provider: FileFocus,
       onChange: ({ jump }) => jump === null ? undefined : ChunkDiffMessage.GotJump({ file: jump })
     },
-    linesJump: {
-      provider: JumpToLines,
+    jump: {
+      provider: JumpTo,
       onChange: ({ place }) => place === null ? undefined : ChunkDiffMessage.JumpedToLines({ place })
     }
   }
@@ -417,8 +417,7 @@ export const ChunkDiffNoDeps = Html.component({
         const placed = alignedFiles.map((aligned) => placedOn(aligned, here, h.props.since))
         const drawn = new Set(placed.flat().map(({ comment }) => comment.id))
         const offLines = here.filter((comment) => !drawn.has(comment.id))
-        const { linesJump } = h.reads
-        const jump = linesJump.place?.chunk === h.props.chunk ? linesJump.count : 0
+        const jump = h.reads.jump.place?.chunk === h.props.chunk ? h.reads.jump.count : 0
         const list = h.div.class("chunk-files")
           .onMount(WatchFileAtTop().pipe(Mount.map((path) => ChunkDiffMessage.ReachedFile({ path }))))
         return list.children(
