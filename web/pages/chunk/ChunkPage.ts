@@ -232,7 +232,7 @@ export const ChunkPageNoDeps = Html.component({
           shownAsChanged(chunk.review, view.settings) &&
             ChangedBanner(h, chunk.review, model.showing, (showing) => ChunkPageMessage.ChoseShowing({ showing })),
           ChunkDiff(h, {
-            key: chunk.hash,
+            key: chunk.id,
             props: {
               chunk: chunk.id,
               hash: chunk.hash,

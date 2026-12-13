@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Component, Router } from "effect/ui"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
@@ -64,6 +64,16 @@ describe("ChunkPage", () => {
       const s = yield* opened(first.id, view)
       s.loaded("change", viewOf(first, third))
         .expect(Locator.className("chunk-num")).toHaveText("01/02")
+    }))
+
+  it.effect("keeps the same diff on screen when the chunk's code changes, so the page keeps its scroll", () =>
+    Effect.gen(function*() {
+      const edited = { ...first, hash: ContentHash.make("hash-edited") }
+      const s = yield* opened(first.id, view)
+      s.loaded("change", { ...viewOf(edited, approvedSecond, third), head: CommitSha.make("moved") })
+      const diff = s.get(Locator.tag("article")).children?.find((child) => "key" in child)
+      assert.deepInclude(diff, { key: first.id })
+      assert.strictEqual(diff?.props?.["hash"], edited.hash)
     }))
 
   it.effect("shows the plan's summary under the title and links what it relies on (S-09)", () =>
