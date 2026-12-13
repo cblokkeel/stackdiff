@@ -83,10 +83,42 @@
   display: inline-flex;
 }
 .op-failed {
-  max-width: 240px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font: var(--text-xs) / 1 var(--font-mono);
+  position: absolute;
+  top: 100%;
+  right: 16px;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: min(420px, calc(100% - 32px));
+  padding: 10px 12px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-top: none;
+}
+.op-failed-text {
+  min-width: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  font: var(--text-xs) / 16px var(--font-mono);
   color: var(--color-del);
+}
+.op-dismiss {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  padding: 0;
+  border: 0;
+  background: var(--color-ink-faint);
+  -webkit-mask: url("../../kit/icons/close.svg") center / contain no-repeat;
+  mask: url("../../kit/icons/close.svg") center / contain no-repeat;
+  cursor: pointer;
+}
+.op-dismiss:hover {
+  background: var(--color-ink);
+}
+.op-dismiss:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 2px;
 }

@@ -43,7 +43,8 @@ export const PrActionsMessage = UiSchema.TaggedEnum({
   Closed: {},
   MadeShipId: { id: ShipId },
   Opened: {},
-  Failed: { reason: Schema.String }
+  Failed: { reason: Schema.String },
+  Dismissed: {}
 })
 type PrActionsMessage = typeof PrActionsMessage.Type
 
@@ -158,7 +159,6 @@ const NextStep = (h: Html.H<PrActionsMessage>, pr: PrView, model: Model) => {
     ? `Rebuild #${pr.number} and the PRs above it on ${pr.next.onto}, one commit each`
     : `Rebuild #${pr.number} and the PRs above it, one commit each`
   return h.span.class("op").children(
-    model.failed !== null && !model.open && h.span.class("op-failed").attr("role", "alert").attr("title", model.failed).children(model.failed),
     h.span.class("op-next").attr("title", onto).children(
       Button(h, {
         tone: "secondary",
@@ -166,6 +166,11 @@ const NextStep = (h: Html.H<PrActionsMessage>, pr: PrView, model: Model) => {
         onClick: PrActionsMessage.PressedNext({ number: pr.number }),
         busy: model.sending
       })
+    ),
+    model.failed !== null && !model.open && h.span.class("op-failed").children(
+      h.span.class("op-failed-text").attr("role", "alert").children(model.failed),
+      h.button.class("op-dismiss").attr("type", "button").attr("aria-label", "Dismiss")
+        .on("click", PrActionsMessage.Dismissed())
     )
   )
 }
@@ -312,7 +317,8 @@ export const PrActionsNoDeps = Html.component({
       Closed: () => $.evolve({ open: false, ...closedDraft }),
       MadeShipId: ({ id }) => $.evolve({ shipId: id }),
       Opened: () => $.evolve({ open: false, sending: false, shipId: null, ...closedDraft }).run(NewShipId.make()),
-      Failed: ({ reason }) => $.evolve({ sending: false, failed: reason })
+      Failed: ({ reason }) => $.evolve({ sending: false, failed: reason }),
+      Dismissed: () => $.evolve({ failed: null })
     })
   },
   view: (h, model) => {

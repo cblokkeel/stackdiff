@@ -221,7 +221,7 @@ describe("PrActions (S-20 to S-22)", () => {
         .resolve(NewPushId, PrActionsMessage.MadePushId({ id: PushId.make("push-2") }))
     }))
 
-  it.effect("S-22: the PR under it merged: restack it onto main, and say why when that fails", () =>
+  it.effect("S-22: the PR under it merged: restack it onto main, and say why when that fails until you dismiss it", () =>
     Effect.gen(function*() {
       const s = yield* mounted
       s.loaded("change", viewOf(chunks(1, 2), [
@@ -238,6 +238,8 @@ describe("PrActions (S-20 to S-22)", () => {
         }))
         .resolve(UpdatePullRequest, PrActionsMessage.Failed({ reason: "Restack conflicts in src/frames/writer.ts" }))
         .expect(HtmlLocator.role("alert")).toHaveText("Restack conflicts in src/frames/writer.ts")
+        .click(HtmlLocator.role("button", { name: "Dismiss" }))
+        .expect(HtmlLocator.role("alert")).toHaveCount(0)
     }))
 
   it.effect("names each row's branch from the template as you type, and ships with the settings shown", () =>
