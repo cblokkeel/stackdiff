@@ -7,6 +7,8 @@ import {
   CommentView,
   type FixSite,
   fixOf,
+  fixPathsOf,
+  fixSize,
   isOpen,
   needsSend,
   openCommentsIn,
@@ -92,15 +94,20 @@ interface Numbered {
   readonly num: number
 }
 
+export interface FixedBy {
+  readonly chunks: ReadonlyArray<ChunkId>
+  readonly files: ReadonlyArray<FileDiff>
+}
+
 export const fixedElsewhere = (
   replies: ReadonlyArray<Reply>,
   home: ChunkId,
-  fixes: ReadonlyMap<ReplyId, ReadonlyArray<ChunkId>>,
+  fixes: ReadonlyMap<ReplyId, FixedBy>,
   chunks: ReadonlyArray<Numbered>
 ): ReadonlyArray<FixSite> =>
   replies.flatMap((reply) => {
     const fix = fixOf(reply)
-    const changed = fixes.get(reply.id) ?? []
+    const changed = fixes.get(reply.id)?.chunks ?? []
     const elsewhere = chunks.find((chunk) => chunk.id !== home && changed.includes(chunk.id))
     return fix === null || elsewhere === undefined ? [] : [{ commit: fix.commit, chunk: elsewhere.id, num: elsewhere.num }]
   })
@@ -116,7 +123,7 @@ export const changeView = (input: {
   readonly chat: ReadonlyArray<ChatMessage>
   readonly interdiffs: ReadonlyMap<ChunkId, Counts | null>
   readonly places: ReadonlyMap<CommentId, Placement>
-  readonly fixes: ReadonlyMap<ReplyId, ReadonlyArray<ChunkId>>
+  readonly fixes: ReadonlyMap<ReplyId, FixedBy>
   readonly presence: Presence
   readonly github: ReadonlyMap<PrNumber, Fetched>
   readonly settings: DiffSettings
@@ -147,13 +154,18 @@ export const changeView = (input: {
     }
     const state = commentState(thread)
     const home = placeOf(state)?.chunk ?? comment.chunk
+    const paths = fixPathsOf({ path: comment.path, state })
     return {
       ...comment,
       replies: thread.replies,
       state,
       unsent: needsSend(thread, state),
       deletable: canDelete(thread),
-      fixedIn: fixedElsewhere(thread.replies, home, input.fixes, chunks)
+      fixedIn: fixedElsewhere(thread.replies, home, input.fixes, chunks),
+      fixes: thread.replies.flatMap((reply) => {
+        const fixed = input.fixes.get(reply.id)
+        return fixed === undefined ? [] : [fixSize(reply.id, fixed.files, paths)]
+      })
     }
   })
   const { session } = facts

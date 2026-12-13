@@ -3,11 +3,12 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Head, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { WriteApproval, WriteUnapproval } from "../../../src/api/Api"
-import { Anchor } from "../../../src/domain/comments"
-import { ChunkId } from "../../../src/domain/ids"
+import { Anchor, type CommentView, type LineRange, placeOf } from "../../../src/domain/comments"
+import { ChunkId, ReplyId } from "../../../src/domain/ids"
 import { ChangeAt, type Changed, type ChunkReview, type DiffSettings, nextToApprove, onlyWhitespaceChanged } from "../../../src/domain/review"
 import { changeAt, type ChangeView, type ChunkSummary, neighbour, readOnly } from "../../../src/domain/view"
 import { ChunkDiff } from "../../change/components/ChunkDiff"
+import { FixDiff } from "../../change/components/FixDiff"
 import { RemovedChunkComments } from "../../change/components/RemovedChunkComments"
 import { SendButton } from "../../change/components/SendButton"
 import { LiveChange } from "../../change/queries/LiveChange"
@@ -177,9 +178,30 @@ const Actions = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary, onAppro
   )
 }
 
+const linesWord = (range: LineRange) => {
+  const lines = range.start === range.end ? `line ${range.start}` : `lines ${range.start}–${range.end}`
+  return range.side === "old" ? `old ${lines}` : lines
+}
+
+const rangeOf = (comment: CommentView) => placeOf(comment.state)?.range ?? comment.range
+
+const WholeFix = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary, reply: ReplyId) => {
+  const comment = view.comments.find((candidate) => candidate.replies.some((written) => written.id === reply))
+  return h.article.class("chunk").children(
+    h.div.class("fix-bar").attr("role", "status").children(
+      h.p.class("fix-bar-text").children(
+        comment === undefined ? "This fix is no longer in the review" : `Fix for your comment on ${linesWord(rangeOf(comment))}`
+      ),
+      h.span.class("fix-bar-dot").attr("aria-hidden", "true").children("·"),
+      h.a.class("fix-bar-back").attr("href", AppRoute.Chunk.href({ params: { id: chunk.id } })).children("Back to chunk")
+    ),
+    comment !== undefined && FixDiff(h, { key: `whole ${reply}`, props: { reply, only: null, layout: view.settings.layout } })
+  )
+}
+
 export const ChunkPageNoDeps = Html.component({
   name: "ChunkPage",
-  props: Schema.Struct({ id: ChunkId, shown: Schema.NullOr(Anchor) }),
+  props: Schema.Struct({ id: ChunkId, shown: Schema.NullOr(Anchor), fix: Schema.NullOr(ReplyId) }),
   model: Schema.Struct({ failed: Schema.NullOr(WriteFailure), showing: Showing, visited: Schema.Boolean }),
   message: ChunkPageMessage,
   queries: {
@@ -232,6 +254,7 @@ export const ChunkPageNoDeps = Html.component({
       onSuccess: ({ value: view }) => {
         const chunk = chunkOf(view, h.props.id)
         if (chunk === undefined) return Missing(h, view)
+        if (h.props.fix !== null) return WholeFix(h, view, chunk, h.props.fix)
         return h.article.class("chunk").children(
           ChunkHeading(h, view, chunk),
           chunk.review._tag === "Changed" &&

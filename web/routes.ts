@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { Route, Router } from "effect/ui"
 import { type Anchor, Side } from "../src/domain/comments"
-import { ChunkId, FilePath } from "../src/domain/ids"
+import { ChunkId, FilePath, ReplyId } from "../src/domain/ids"
 import { LineSpan } from "../src/domain/plan"
 
 export const AppRoute = Route.union({
@@ -9,7 +9,12 @@ export const AppRoute = Route.union({
   Overview: Route.make("/overview"),
   Chunk: Route.make("/chunk/:id", {
     params: { id: ChunkId },
-    search: { file: Schema.optional(FilePath), side: Schema.optional(Side), lines: Schema.optional(LineSpan) }
+    search: {
+      file: Schema.optional(FilePath),
+      side: Schema.optional(Side),
+      lines: Schema.optional(LineSpan),
+      fix: Schema.optional(ReplyId)
+    }
   }),
   NotFound: Route.make("/*")
 })
@@ -23,3 +28,5 @@ export const linesHref = (chunk: ChunkId, { path, range: { side, start, end } }:
 
 export const linesShown = ({ search: { file, side = "new", lines } }: ChunkRoute): Anchor | null =>
   file === undefined || lines === undefined ? null : { path: file, range: { side, ...lines } }
+
+export const fixHref = (chunk: ChunkId, reply: ReplyId) => AppRoute.Chunk.href({ params: { id: chunk }, search: { fix: reply } })

@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { type Diff, type FileDiff, type Hunk, textLines } from "./diff"
+import { type Diff, type FileDiff, type Hunk, lineCounts, pathsOf, textLines } from "./diff"
 import { ChunkId, CommentId, CommitSha, FilePath, ReplyId } from "./ids"
 
 export const Side = Schema.Literals(["old", "new"])
@@ -73,13 +73,23 @@ export type CommentState = typeof CommentState.Type
 export const FixSite = Schema.Struct({ commit: CommitSha, chunk: ChunkId, num: Schema.Int })
 export type FixSite = typeof FixSite.Type
 
+export const FixSize = Schema.Struct({
+  reply: ReplyId,
+  adds: Schema.Int,
+  dels: Schema.Int,
+  files: Schema.Int,
+  elsewhere: Schema.Int
+})
+export type FixSize = typeof FixSize.Type
+
 export const CommentView = Schema.Struct({
   ...Comment.fields,
   replies: Schema.Array(Reply),
   state: CommentState,
   unsent: Schema.Boolean,
   deletable: Schema.Boolean,
-  fixedIn: Schema.Array(FixSite)
+  fixedIn: Schema.Array(FixSite),
+  fixes: Schema.Array(FixSize)
 })
 export type CommentView = typeof CommentView.Type
 
@@ -222,6 +232,30 @@ export const fixedSince = (
   const sent = handing.toAgentAt
   const fixesSince = replies.filter((reply) => reply.createdAt >= sent).map(fixOf).filter((fix) => fix !== null)
   return fixesSince.at(-1)?.commit ?? handing.head
+}
+
+export const fixPathsOf = (comment: Pick<CommentView, "path" | "state">): ReadonlyArray<FilePath> => {
+  const place = placeOf(comment.state)
+  return place === null || place.path === comment.path ? [comment.path] : [comment.path, place.path]
+}
+
+export const isOnPaths = (file: FileDiff, paths: ReadonlyArray<FilePath>) =>
+  pathsOf([file]).some((path) => paths.includes(path))
+
+export const fixSize = (reply: ReplyId, files: ReadonlyArray<FileDiff>, paths: ReadonlyArray<FilePath>): FixSize => {
+  const here = files.filter((file) => isOnPaths(file, paths))
+  return { reply, ...lineCounts(here), files: files.length, elsewhere: files.length - here.length }
+}
+
+export type FixLink =
+  | { readonly _tag: "NoChange" }
+  | { readonly _tag: "InFile"; readonly adds: number; readonly dels: number; readonly whole: number | null }
+  | { readonly _tag: "Elsewhere"; readonly files: number }
+
+export const fixLink = (size: FixSize): FixLink => {
+  if (size.files === 0) return { _tag: "NoChange" }
+  if (size.adds + size.dels === 0) return { _tag: "Elsewhere", files: size.files }
+  return { _tag: "InFile", adds: size.adds, dels: size.dels, whole: size.elsewhere > 0 ? size.files : null }
 }
 
 export const unsentFrom = (comments: ReadonlyArray<CommentView>, chunk: ChunkId | null) =>

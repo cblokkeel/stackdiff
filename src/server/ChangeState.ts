@@ -8,6 +8,7 @@ import {
   CommentNotFound,
   CommentResolved,
   CommentSent,
+  FixNotFound,
   MessageNotFound,
   type OpenSession,
   PlanRefused,
@@ -64,6 +65,7 @@ import {
   type FilePath,
   type MessageId,
   type PrNumber,
+  type ReplyId,
   PushId,
   SessionId,
   ShipId
@@ -116,7 +118,7 @@ import {
   toolFor,
   trunkOf
 } from "../domain/ship"
-import { changeView, type ChangeView, type ChunkSummary } from "../domain/view"
+import { changeView, type ChangeView, type ChunkSummary, type FixedBy } from "../domain/view"
 import { type BranchMove, Git, type GitError, type MergeConflict } from "../services/git/Git"
 import { StackTool } from "../services/stack-tool/StackTool"
 import { type Handing, Store } from "../services/store/Store"
@@ -162,6 +164,7 @@ export class ChangeState extends Context.Service<ChangeState, {
     hash: ContentHash,
     query: ChunkDiffQuery
   ) => Effect.Effect<ReadonlyArray<ChunkFile>, ChunkNotFound>
+  readonly fixFiles: (reply: ReplyId) => Effect.Effect<ReadonlyArray<ChunkFile>, FixNotFound>
   readonly approve: (write: WriteApproval) => Effect.Effect<void, ChangeMoved | ReviewLocked>
   readonly unapprove: (write: WriteUnapproval) => Effect.Effect<void, ChangeMoved | ReviewLocked>
   readonly comment: (write: WriteComment) => Effect.Effect<void, ChangeMoved | RangeNotInChunk>
@@ -270,19 +273,22 @@ export class ChangeState extends Context.Service<ChangeState, {
           }))
         })
 
-        const chunksFixedBy = Effect.fnUntraced(function*(seen: Seen, fix: { readonly since: CommitSha; readonly commit: CommitSha }) {
+        const fixedBy = Effect.fnUntraced(function*(seen: Seen, fix: { readonly since: CommitSha; readonly commit: CommitSha }) {
           const { position, stack } = seen
           const changes = yield* git.diff({ from: fix.since, to: fix.commit, whitespace: "show" })
           const sinceFix = fix.commit === position.head
             ? null
             : yield* git.diff({ from: fix.commit, to: position.head, whitespace: "show" })
-          return chunksChangedBy(changes, sinceFix, stack.chunks)
-        }, (effect) => Effect.orElseSucceed(effect, () => []))
+          return { chunks: chunksChangedBy(changes, sinceFix, stack.chunks), files: changes.files } satisfies FixedBy
+        })
 
         const fixesIn = (seen: Seen, replies: ReadonlyArray<Reply>) =>
           Effect.forEach(replies, (reply) => {
             const fix = fixOf(reply)
-            return fix === null ? Effect.succeed([]) : Effect.map(chunksFixedBy(seen, fix), (chunks) => [[reply.id, chunks] as const])
+            return fix === null ? Effect.succeed([]) : fixedBy(seen, fix).pipe(
+              Effect.map((fixed) => [[reply.id, fixed] as const]),
+              Effect.orElseSucceed(() => [])
+            )
           }).pipe(Effect.map((fixes) => new Map(fixes.flat())))
 
         const lastPlaces = (view: ChangeView | null) =>
@@ -764,6 +770,17 @@ export class ChangeState extends Context.Service<ChangeState, {
           ({ settings, choices }) => ({ settings, ...choices })
         )
 
+        const textAt = (commit: CommitSha, file: FileDiff, side: Side) => {
+          const path = pathOnSide(file, side)
+          return path === null || file.hunks.length === 0 ? Effect.succeed("") : git.readFile(commit, path).pipe(Effect.orDie)
+        }
+
+        const withTexts = (from: CommitSha, to: CommitSha, files: ReadonlyArray<FileDiff>) =>
+          Effect.forEach(files, (file) =>
+            Effect.all({ oldText: textAt(from, file, "old"), newText: textAt(to, file, "new") }).pipe(
+              Effect.map((texts): ChunkFile => ({ file, ...texts }))
+            ))
+
         return ChangeState.of({
           views: Stream.unwrap(watched.pipe(Effect.as(SubscriptionRef.changes(state).pipe(Stream.map((current) => current.view))))),
           chunkFiles: Effect.fn("ChangeState.chunkFiles")(function*(hash, query) {
@@ -777,14 +794,15 @@ export class ChangeState extends Context.Service<ChangeState, {
               Effect.map((diff) => clipToChunk(seen.stack, chunk, diff.files))
             )
             const files = query.whitespace === "show" && query.since === undefined ? chunk.files : yield* rediffed
-            const textAt = (commit: CommitSha, file: FileDiff, side: Side) => {
-              const path = pathOnSide(file, side)
-              return path === null || file.hunks.length === 0 ? Effect.succeed("") : git.readFile(commit, path).pipe(Effect.orDie)
-            }
-            return yield* Effect.forEach(files, (file) =>
-              Effect.all({ oldText: textAt(from, file, "old"), newText: textAt(to, file, "new") }).pipe(
-                Effect.map((texts) => ({ file, ...texts }))
-              ))
+            return yield* withTexts(from, to, files)
+          }),
+          fixFiles: Effect.fn("ChangeState.fixFiles")(function*(reply) {
+            const { view } = yield* SubscriptionRef.get(state)
+            const found = view.comments.flatMap((comment) => comment.replies).find((candidate) => candidate.id === reply)
+            const fix = found === undefined ? null : fixOf(found)
+            if (fix === null) return yield* new FixNotFound({ reply })
+            const diff = yield* git.diff({ from: fix.since, to: fix.commit, whitespace: "show" }).pipe(Effect.orDie)
+            return yield* withTexts(fix.since, fix.commit, diff.files)
           }),
           approve: Effect.fn("ChangeState.approve")(function*({ change, chunk, hash }) {
             const current = yield* against(change)

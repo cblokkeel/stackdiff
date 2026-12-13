@@ -46,7 +46,7 @@ interface DiffEvents {
   readonly onPostRender: () => void
 }
 
-const optionsFor = (layout: typeof Layout.Type, events: DiffEvents) => ({
+const optionsFor = (layout: typeof Layout.Type, selectable: boolean, events: DiffEvents) => ({
   theme: syntaxTheme,
   themeType: "dark" as const,
   diffStyle: layout,
@@ -56,7 +56,7 @@ const optionsFor = (layout: typeof Layout.Type, events: DiffEvents) => ({
   collapsedContextThreshold: 0,
   unsafeCSS: hiddenLinesCss,
   disableFileHeader: true,
-  enableLineSelection: true,
+  enableLineSelection: selectable,
   ...events
 })
 
@@ -96,6 +96,7 @@ export const RenderDiff = Mount.makeStream(
     args: {
       file: ChunkFile,
       layout: Layout,
+      selectable: Schema.Boolean,
       annotations: Schema.Array(Annotation),
       selection: Schema.NullOr(LineRange),
       reveal: Schema.NullOr(LineRange)
@@ -121,17 +122,17 @@ export const RenderDiff = Mount.makeStream(
       const view = yield* Effect.acquireRelease(
         Effect.sync(() => {
           i18n.set({ messages: hiddenLineMessages })
-          return new ExpandableDiff(optionsFor("unified", events))
+          return new ExpandableDiff(optionsFor("unified", true, events))
         }),
         (view) => Effect.sync(() => view.cleanUp())
       )
-      yield* Stream.runForEach(changes, ({ file, layout, annotations, selection, reveal }) =>
+      yield* Stream.runForEach(changes, ({ file, layout, selectable, annotations, selection, reveal }) =>
         Effect.sync(() => {
           if (reveal !== null && !sameRange(reveal, revealed)) {
             revealed = reveal
             revealing = true
           }
-          view.setOptions(optionsFor(layout, events))
+          view.setOptions(optionsFor(layout, selectable, events))
           const fileDiff = toPierreDiff(file)
           const shown = view.fileDiff === undefined ? [] : revealedLines(view.fileDiff, view.expanded)
           const commented = annotations.map(({ side, lineNumber }) => ({ side: sideOf(side), line: lineNumber }))
@@ -152,7 +153,7 @@ export const RenderDiff = Mount.makeStream(
 const sameRange = (range: LineRange, other: LineRange | null) =>
   other !== null && range.side === other.side && range.start === other.start && range.end === other.end
 
-const DiffsContainer = Html.customElement({ tag: "diffs-container" })
+export const DiffsContainer = Html.customElement({ tag: "diffs-container" })
 
 const ChunkDiffMessage = UiSchema.TaggedEnum({
   SelectedLines: { path: FilePath, range: LineRange },
@@ -160,7 +161,7 @@ const ChunkDiffMessage = UiSchema.TaggedEnum({
   ToggledFile: { path: FilePath }
 })
 
-const shownPath = (file: FileDiff) => file._tag === "Renamed" ? `${file.from} → ${file.path}` : file.path
+export const shownPath = (file: FileDiff) => file._tag === "Renamed" ? `${file.from} → ${file.path}` : file.path
 
 const drawnIn = ({ oldText, newText }: ChunkFile, place: Place, since: CommitSha | null) =>
   (place.range.side === "new" || since === null) &&
@@ -215,6 +216,7 @@ const File = <M, R>(h: Html.H<M>, input: {
         RenderDiff({
           file: input.chunkFile,
           layout: input.layout,
+          selectable: true,
           annotations: slots.map((slot) => ({ side: pierreSide(slot.side), lineNumber: slot.line })),
           selection: input.selection,
           reveal: input.reveal

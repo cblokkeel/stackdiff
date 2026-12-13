@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
@@ -210,5 +210,63 @@ describe("CommentThread in an agent session (S-38–S-40)", () => {
       s.expect(Locator.className("tf-badge")).toHaveText("Agent asked")
         .expect(Locator.className("tf-hint")).toHaveText("Claude Code asked. Your reply goes to it at once.")
         .expect(Locator.className("tr-commit")).toHaveCount(0)
+    }))
+})
+
+describe("CommentThread: Show fix", () => {
+  const reply = ReplyId.make("r-fix")
+  const fixCommit = CommitSha.make("b7d1e00aaaa")
+  const fixReply = {
+    id: reply,
+    comment: open.id,
+    author: { _tag: "Agent" as const, name: "Claude Code", reply: { _tag: "Fix" as const, since: CommitSha.make("sent"), commit: fixCommit } },
+    body: "Kept the enum and added PowerUs",
+    createdAt: 0
+  }
+  const fixed = (size: { adds: number; dels: number; files: number; elsewhere: number }) => ({
+    ...open,
+    replies: [fixReply],
+    state: { _tag: "Addressed" as const, place: placeOfOpen, commit: fixCommit },
+    fixes: [{ reply, ...size }]
+  })
+  const showing = (size: Parameters<typeof fixed>[0]) =>
+    HtmlScene.make(CommentThreadNoDeps, { comment: fixed(size), change, agent: null })
+  const preview = Locator.className("thread-fix-diff")
+  const wholeHref = AppRoute.Chunk.href({ params: { id: open.chunk }, search: { fix: reply } })
+
+  it.effect("opens the fix's hunks in the comment's file under the reply, and hides them again", () =>
+    Effect.gen(function*() {
+      const s = yield* showing({ adds: 3, dels: 1, files: 1, elsewhere: 0 })
+      s.expect(HtmlLocator.role("button", { name: "Show fix +3 −1" })).toHaveAttribute("aria-expanded", "false")
+        .expect(preview).toHaveCount(0)
+        .click(HtmlLocator.role("button", { name: /Show fix/ }))
+        .expect(HtmlLocator.role("button", { name: "Hide fix +3 −1" })).toHaveAttribute("aria-expanded", "true")
+        .expect(preview).toExist()
+        .expect(HtmlLocator.role("link", { name: /Whole fix/ })).toHaveCount(0)
+        .click(HtmlLocator.role("button", { name: /Hide fix/ }))
+        .expect(preview).toHaveAttribute("hidden", "hidden")
+      const diff = s.get(preview).children?.find((child) => "key" in child)
+      assert.deepStrictEqual(diff?.props, { reply, only: [open.path], layout: "unified" })
+    }))
+
+  it.effect("offers the whole fix once it is open, when the fix touched other files too", () =>
+    Effect.gen(function*() {
+      const s = yield* showing({ adds: 3, dels: 1, files: 2, elsewhere: 1 })
+      s.click(HtmlLocator.role("button", { name: /Show fix/ }))
+        .expect(HtmlLocator.role("link", { name: "Whole fix · 2 files" })).toHaveAttribute("href", wholeHref)
+    }))
+
+  it.effect("links only the whole fix when the fix left the comment's file alone", () =>
+    Effect.gen(function*() {
+      const s = yield* showing({ adds: 0, dels: 0, files: 1, elsewhere: 1 })
+      s.expect(HtmlLocator.role("button", { name: /Show fix/ })).toHaveCount(0)
+        .expect(HtmlLocator.role("link", { name: "Whole fix · 1 file" })).toHaveAttribute("href", wholeHref)
+    }))
+
+  it.effect("says No code changed when the fix changed nothing", () =>
+    Effect.gen(function*() {
+      const s = yield* showing({ adds: 0, dels: 0, files: 0, elsewhere: 0 })
+      s.expect(Locator.className("thread-fix-none")).toHaveText("No code changed")
+        .expect(HtmlLocator.role("button", { name: /Show fix/ })).toHaveCount(0)
     }))
 })

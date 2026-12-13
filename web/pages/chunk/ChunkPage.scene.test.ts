@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Component, Router } from "effect/ui"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
-import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
+import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, ReplyId } from "../../../src/domain/ids"
 import type { ChunkReview } from "../../../src/domain/review"
 import { type ChangeView, changeAt, type ChunkSummary } from "../../../src/domain/view"
 import { commentAt } from "../../change/components/testComments"
@@ -52,8 +52,8 @@ const view = viewOf(first, approvedSecond, third)
 const change = { branch: "feature", base: "main", head: view.head }
 const approvalOf = (target: ChunkSummary) => ({ write: { change, chunk: target.id, hash: target.hash } })
 
-const opened = (id: ChunkId, shown: ChangeView) =>
-  Effect.map(HtmlScene.make(ChunkPageNoDeps, { id, shown: null }), (s) =>
+const opened = (id: ChunkId, shown: ChangeView, fix: ReplyId | null = null) =>
+  Effect.map(HtmlScene.make(ChunkPageNoDeps, { id, shown: null, fix }), (s) =>
     s.loaded("change", shown)
       .expectExact(RecordVisit.make({ write: { change: changeAt(shown), page: { _tag: "Chunk", id } } }))
       .resolve(RecordVisit, Component.noop))
@@ -74,6 +74,33 @@ describe("ChunkPage", () => {
       const diff = s.get(Locator.tag("article")).children?.find((child) => "key" in child)
       assert.deepInclude(diff, { key: first.id })
       assert.strictEqual(diff?.props?.["hash"], edited.hash)
+    }))
+
+  it.effect("Whole fix: shows every file of the fix under a bar that leads back to the chunk", () =>
+    Effect.gen(function*() {
+      const fixReply = ReplyId.make("r-fix")
+      const fixed = {
+        ...commentAt("c1", { _tag: "Addressed", place: null, commit: CommitSha.make("fix") }, { side: "new", start: 41, end: 41 }),
+        replies: [{
+          id: fixReply,
+          comment: CommentId.make("c1"),
+          author: { _tag: "Agent" as const, name: "Claude", reply: { _tag: "Fix" as const, since: CommitSha.make("sent"), commit: CommitSha.make("fix") } },
+          body: "Kept the enum",
+          createdAt: 0
+        }]
+      }
+      const s = yield* opened(first.id, { ...view, comments: [fixed] }, fixReply)
+      s.expect(HtmlLocator.role("status")).toHaveText("Fix for your comment on line 41·Back to chunk")
+        .expect(HtmlLocator.role("link", { name: "Back to chunk" })).toHaveAttribute("href", AppRoute.Chunk.href({ params: { id: first.id } }))
+        .expect(HtmlLocator.role("button", { name: /^Approve/ })).toHaveCount(0)
+      const diff = s.get(Locator.tag("article")).children?.find((child) => "key" in child && child.key === `whole ${fixReply}`)
+      assert.deepStrictEqual(diff?.props, { reply: fixReply, only: null, layout: "unified" })
+    }))
+
+  it.effect("Whole fix: says so when the fix is gone from the review", () =>
+    Effect.gen(function*() {
+      const s = yield* opened(first.id, view, ReplyId.make("gone"))
+      s.expect(HtmlLocator.role("status")).toHaveText("This fix is no longer in the review·Back to chunk")
     }))
 
   it.effect("offers to send this chunk's own comments next to Approve", () =>

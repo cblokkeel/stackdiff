@@ -10,6 +10,9 @@ import {
   type CommentState,
   type CommentView,
   fixedSince,
+  fixLink,
+  fixPathsOf,
+  fixSize,
   type Handed,
   LineRange,
   linesIn,
@@ -303,6 +306,33 @@ describe("fixedSince (§10: a fix covers what changed since the comment went to 
   }
 })
 
+describe("fixSize and fixLink (Show fix: what a fix changed in the comment's file, and elsewhere)", () => {
+  const reply = ReplyId.make("r1")
+  const other = FilePath.make("src/frames/other.ts")
+  const inFile = modified(hunk(41, 41, ["-if (chat.type !== ChatType.PowerUs) {", "+if ([...].includes(chat.type)) {", "+  keep()"]))
+  const elsewhere = Modified.make({ path: other, hunks: [hunk(1, 1, ["+x"])] })
+  const renamedHere = Renamed.make({ from: path, path: other, similarity: 90, hunks: [hunk(1, 1, ["-a", "+b"])] })
+  const cases: ReadonlyArray<readonly [string, ReadonlyArray<FileDiff>, ReturnType<typeof fixLink>]> = [
+    ["no files: no code changed", [], { _tag: "NoChange" }],
+    ["only the comment's file: its counts, no whole fix", [inFile], { _tag: "InFile", adds: 2, dels: 1, whole: null }],
+    ["the comment's file and another: its counts and the whole fix", [inFile, elsewhere], {
+      _tag: "InFile",
+      adds: 2,
+      dels: 1,
+      whole: 2
+    }],
+    ["only another file: the whole fix", [elsewhere], { _tag: "Elsewhere", files: 1 }],
+    ["the comment's file renamed: still its file", [renamedHere], { _tag: "InFile", adds: 1, dels: 1, whole: null }]
+  ]
+
+  for (const [name, files, expected] of cases) {
+    it(name, () => assert.deepStrictEqual(fixLink(fixSize(reply, files, [path])), expected))
+  }
+
+  it("counts the files of the whole fix and those outside the comment's file", () =>
+    assert.deepStrictEqual(fixSize(reply, [inFile, elsewhere], [path]), { reply, adds: 2, dels: 1, files: 2, elsewhere: 1 }))
+})
+
 const viewOf = (id: string, unsent: boolean, state: CommentState): CommentView => ({
   id: CommentId.make(id),
   chunk: ChunkId.make("a"),
@@ -316,13 +346,28 @@ const viewOf = (id: string, unsent: boolean, state: CommentState): CommentView =
   state,
   unsent,
   deletable: false,
-  fixedIn: []
+  fixedIn: [],
+  fixes: []
 })
 
 const placeIn = (chunk: string, file = path): Place => ({
   chunk: ChunkId.make(chunk),
   path: file,
   range: { side: "new", start: 1, end: 1 }
+})
+
+describe("fixPathsOf", () => {
+  it("is the path the comment was written on, and the path its lines moved to", () => {
+    const moved = FilePath.make("src/frames/moved.ts")
+    assert.deepStrictEqual(
+      [
+        fixPathsOf(viewOf("c1", false, { _tag: "Open", place: placeIn("a") })),
+        fixPathsOf(viewOf("c2", false, { _tag: "Open", place: placeIn("a", moved) })),
+        fixPathsOf(viewOf("c3", false, { _tag: "Outdated" }))
+      ],
+      [[path], [path, moved], [path]]
+    )
+  })
 })
 
 describe("unsentFrom (Send all, or Send from this chunk)", () => {

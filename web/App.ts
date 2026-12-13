@@ -62,7 +62,10 @@ const AppNoDeps = Html.component({
             Index: (route) => IndexPage(h, { key: AppRoute.printPath(route) }),
             Overview: (route) => OverviewPage(h, { key: AppRoute.printPath(route) }),
             Chunk: (route) =>
-              ChunkPage(h, { key: AppRoute.printPath(route), props: { id: route.params.id, shown: linesShown(route) } }),
+              ChunkPage(h, {
+                key: route.search.fix === undefined ? AppRoute.printPath(route) : `${AppRoute.printPath(route)} fix ${route.search.fix}`,
+                props: { id: route.params.id, shown: linesShown(route), fix: route.search.fix ?? null }
+              }),
             NotFound: () =>
               EmptyState(h, {
                 title: "Page not found",

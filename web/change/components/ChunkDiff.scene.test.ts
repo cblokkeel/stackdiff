@@ -71,7 +71,7 @@ const rendered = (
   selection: LineRange | null = null,
   reveal: LineRange | null = null
 ) =>
-  RenderDiff({ file: chunkFile, layout: "unified", annotations, selection, reveal })
+  RenderDiff({ file: chunkFile, layout: "unified", selectable: true, annotations, selection, reveal })
 
 const childKeys = (node: Locator.Node) =>
   (node.children ?? []).flatMap((child) => "key" in child && typeof child.key === "string" ? [child.key] : [])
@@ -196,6 +196,7 @@ describe("ChunkDiff", () => {
           RenderDiff({
             file: longer,
             layout: "unified",
+            selectable: true,
             annotations: [{ side: "additions", lineNumber: 21 }],
             selection: null,
             reveal: null

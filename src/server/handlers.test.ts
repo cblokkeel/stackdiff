@@ -839,6 +839,42 @@ describe("Agent sessions over the api (section 11)", () => {
       })
     ))
 
+  it.effect("Show fix: the view sizes each fix, and serves its files between the send and the fix", () =>
+    withCommentRepo((repo) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        yield* opened()
+        yield* writeNit()
+        yield* sendAll("s1")
+        yield* waitFor()
+        yield* Ref.set(repo, shifted)
+        yield* agentReply("r1", "fix")
+        const { fixes } = (yield* latestView).comments[0]!
+        const files = yield* api.change.fix({ params: { reply: ReplyId.make("r1") } })
+        const unknown = yield* Effect.flip(api.change.fix({ params: { reply: ReplyId.make("nope") } }))
+
+        assert.deepStrictEqual(fixes, [{ reply: ReplyId.make("r1"), adds: 1, dels: 0, files: 1, elsewhere: 0 }])
+        assert.deepStrictEqual(files, [untexted(lineAddedAbove)])
+        assert.strictEqual(unknown._tag, "FixNotFound")
+      })
+    ))
+
+  it.effect("Show fix: a fix that changed nothing has no files", () =>
+    withCommentRepo((repo) =>
+      Effect.gen(function*() {
+        yield* Ref.set(repo, { ...written, diffsSince: new Map([[written.head, { files: [] }]]) })
+        yield* opened()
+        yield* writeNit()
+        yield* sendAll("s1")
+        yield* waitFor()
+        yield* agentReply("r1", "fix")
+
+        assert.deepStrictEqual((yield* latestView).comments[0]?.fixes, [
+          { reply: ReplyId.make("r1"), adds: 0, dels: 0, files: 0, elsewhere: 0 }
+        ])
+      })
+    ))
+
   it.effect("the agent asks; your reply goes out at once as an answer (S-40)", () =>
     withCommentRepo(() =>
       Effect.gen(function*() {

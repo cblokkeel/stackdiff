@@ -36,7 +36,8 @@ const comment: CommentView = {
   },
   unsent: true,
   deletable: false,
-  fixedIn: []
+  fixedIn: [],
+  fixes: []
 }
 
 const sent = (name: string, comments = 2): SessionEvent => ({

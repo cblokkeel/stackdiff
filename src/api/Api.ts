@@ -64,6 +64,10 @@ export class PrNotFound extends Schema.TaggedError<PrNotFound>()("PrNotFound", {
   number: PrNumber
 }, { httpApiStatus: 404 }) {}
 
+export class FixNotFound extends Schema.TaggedError<FixNotFound>()("FixNotFound", {
+  reply: ReplyId
+}, { httpApiStatus: 404 }) {}
+
 export class BadSelection extends Schema.TaggedError<BadSelection>()("BadSelection", {}, { httpApiStatus: 400 }) {}
 
 export class ShipBlocked extends Schema.TaggedError<ShipBlocked>()("ShipBlocked", {
@@ -169,6 +173,11 @@ class ChangeGroup extends HttpApiGroup.make("change")
       query: ChunkDiffQuery.fields,
       success: Schema.Array(ChunkFile),
       error: ChunkNotFound
+    }),
+    HttpApiEndpoint.get("fix", "/fixes/:reply", {
+      params: { reply: ReplyId },
+      success: Schema.Array(ChunkFile),
+      error: FixNotFound
     }),
     HttpApiEndpoint.post("approve", "/review/approve", { payload: WriteApproval, error: [ChangeMoved, ReviewLocked] }),
     HttpApiEndpoint.post("unapprove", "/review/unapprove", { payload: WriteUnapproval, error: [ChangeMoved, ReviewLocked] }),

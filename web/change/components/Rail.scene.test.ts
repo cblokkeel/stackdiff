@@ -144,6 +144,7 @@ describe("Rail", () => {
         unsent: false,
         deletable: false,
         fixedIn: [],
+        fixes: [],
         state
       })
       const s = yield* HtmlScene.make(RailNoDeps, at(first))

@@ -12,6 +12,7 @@ const ChangeHandlers = HttpApiBuilder.group(
     return handlers.handleAll({
       view: () => Effect.succeed(state.views),
       chunk: ({ params, query }) => state.chunkFiles(params.hash, query),
+      fix: ({ params }) => state.fixFiles(params.reply),
       approve: ({ payload }) => state.approve(payload),
       unapprove: ({ payload }) => state.unapprove(payload),
       setDiffSettings: ({ payload }) => state.setDiffSettings(payload),

@@ -2,7 +2,16 @@ import { Effect, Layer, Schema } from "effect"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html, HtmlKeyboard } from "effect/ui/html"
 import { ChangeAt } from "../../../src/domain/review"
-import { type CommentState, CommentView, isOpen, type LineRange, placeOf, type Reply } from "../../../src/domain/comments"
+import {
+  type CommentState,
+  CommentView,
+  fixPathsOf,
+  isOpen,
+  type LineRange,
+  placeOf,
+  type Reply,
+  shownIn
+} from "../../../src/domain/comments"
 import { CommentId, type CommitSha, EventId, ReplyId } from "../../../src/domain/ids"
 import { Button } from "../../kit/Button"
 import { twoDigits } from "../../kit/ChunkRow"
@@ -10,9 +19,10 @@ import { CommentCard } from "../../kit/CommentCard"
 import { Tag } from "../../kit/Tag"
 import { ThreadFooter, type ThreadStatus } from "../../kit/ThreadFooter"
 import { ThreadReply } from "../../kit/ThreadReply"
-import { AppRoute } from "../../routes"
+import { AppRoute, fixHref } from "../../routes"
 import { ApiClient, settleWrite, WriteFailure } from "../services/ApiClient"
 import "./CommentThread.css"
+import { ThreadFix } from "./ThreadFix"
 
 export const rangeLabel = (range: LineRange) => {
   const lines = range.start === range.end ? `L${range.start}` : `L${range.start}–${range.end}`
@@ -29,6 +39,7 @@ type ThreadFailure = typeof ThreadFailure.Type
 
 export const CommentThreadMessage = UiSchema.TaggedEnum({
   PressedToggle: {},
+  ToggledFix: { reply: ReplyId },
   PressedReply: {},
   MadeReplyId: { id: ReplyId },
   ChangedDraft: { text: Schema.String },
@@ -183,6 +194,22 @@ const ReplyRow = <M>(h: Html.H<M>, comment: CommentView, reply: Reply) => {
   })
 }
 
+const FixUnder = (h: Html.H<CommentThreadMessage>, comment: CommentView, reply: Reply, fixes: {
+  readonly opened: ReadonlyArray<ReplyId>
+  readonly shown: ReadonlyArray<ReplyId>
+}) => {
+  const size = comment.fixes.find((candidate) => candidate.reply === reply.id)
+  return size !== undefined &&
+    ThreadFix(h, {
+      size,
+      paths: fixPathsOf(comment),
+      opened: fixes.opened.includes(reply.id),
+      shown: fixes.shown.includes(reply.id),
+      toggle: CommentThreadMessage.ToggledFix({ reply: reply.id }),
+      wholeHref: fixHref(shownIn(comment), reply.id)
+    })
+}
+
 const failureNote = {
   ChangeMoved: "The branch changed before this was saved. Nothing was saved.",
   Unsaved: "Couldn't save. Try again.",
@@ -226,13 +253,32 @@ export const CommentThreadNoDeps = Html.component({
     toAgentId: Schema.NullOr(EventId),
     draft: Schema.String,
     deleting: Schema.Boolean,
-    failed: Schema.NullOr(ThreadFailure)
+    failed: Schema.NullOr(ThreadFailure),
+    fixesOpened: Schema.Array(ReplyId),
+    fixesShown: Schema.Array(ReplyId)
   }),
   message: CommentThreadMessage
 }).make({
-  init: () => ({ expanded: false, replying: false, replyId: null, toAgentId: null, draft: "", deleting: false, failed: null }),
+  init: () => ({
+    expanded: false,
+    replying: false,
+    replyId: null,
+    toAgentId: null,
+    draft: "",
+    deleting: false,
+    failed: null,
+    fixesOpened: [],
+    fixesShown: []
+  }),
   update: {
     PressedToggle: ($) => $.evolve({ expanded: !$.model.expanded }),
+    ToggledFix: ($, { reply }) =>
+      $.evolve({
+        fixesOpened: $.model.fixesOpened.includes(reply) ? $.model.fixesOpened : [...$.model.fixesOpened, reply],
+        fixesShown: $.model.fixesShown.includes(reply)
+          ? $.model.fixesShown.filter((shown) => shown !== reply)
+          : [...$.model.fixesShown, reply]
+      }),
     PressedReply: ($) => $.evolve({ replying: true, failed: null }).run(NewReplyId.make()),
     MadeReplyId: ($, { id }) => $.evolve({ replyId: id }),
     ChangedDraft: ($, { text }) => $.evolve({ draft: text }),
@@ -298,7 +344,12 @@ export const CommentThreadNoDeps = Html.component({
           ),
           h.pre.class("thread-written-lines").children(comment.lines.join("\n"))
         ),
-      comment.replies.map((reply) => h.div.key(reply.id).children(ReplyRow(h, comment, reply))),
+      comment.replies.map((reply) =>
+        h.div.key(reply.id).children(
+          ReplyRow(h, comment, reply),
+          FixUnder(h, comment, reply, { opened: model.fixesOpened, shown: model.fixesShown })
+        )
+      ),
       model.replying &&
         ReplyBox(h, model.draft, {
           change: (text) => CommentThreadMessage.ChangedDraft({ text }),

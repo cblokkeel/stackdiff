@@ -294,7 +294,7 @@ describe("fixedElsewhere (§10: Addressed in 04 · a1c9e2f)", () => {
 
   for (const [name, replies, changed, expected] of cases) {
     it(name, () => {
-      assert.deepStrictEqual(fixedElsewhere(replies, retry!.id, new Map([[fixReply.id, changed]]), chunks), expected)
+      assert.deepStrictEqual(fixedElsewhere(replies, retry!.id, new Map([[fixReply.id, { chunks: changed, files: [] }]]), chunks), expected)
     })
   }
 })
@@ -355,7 +355,8 @@ describe("threadGroups (Threads tab)", () => {
     state,
     unsent,
     deletable: unsent,
-    fixedIn: []
+    fixedIn: [],
+    fixes: []
   })
   const commitId = commitChunk!.id
   const batchId = batchChunk!.id

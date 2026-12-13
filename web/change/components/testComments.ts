@@ -21,6 +21,7 @@ export const commentAt = (
   unsent: false,
   deletable: false,
   fixedIn: [],
+  fixes: [],
   state
 })
 
