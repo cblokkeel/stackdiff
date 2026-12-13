@@ -7,6 +7,7 @@ import { ChunkId, CommitSha, ContentHash } from "../../../src/domain/ids"
 import type { Page } from "../../../src/domain/review"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
 import { AppRoute, linesHref } from "../../routes"
+import { JumpToLines, JumpToLinesMessage } from "./JumpToLines"
 import { SidePanelNoDeps } from "./SidePanel"
 import { commentAt, commitChunk, commitPath, openAt } from "./testComments"
 
@@ -80,17 +81,33 @@ describe("SidePanel", () => {
         .expect(HtmlLocator.role("link", { name: /outdated/ })).toHaveAttribute("href", AppRoute.Chunk.href({ params: { id: commitChunk } }))
     }))
 
-  it.effect("folds resolved threads under a toggle", () =>
+  it.effect("asks the diff to show a thread's lines on every click, even the same thread twice", () =>
+    Effect.gen(function*() {
+      const link = HtmlLocator.role("link", { name: /commit\.ts:41–43/ })
+      const picked = JumpToLinesMessage.Picked({ place: { chunk: commitChunk, path: commitPath, range: open.range } })
+      const s = yield* HtmlScene.make(SidePanelNoDeps, { page })
+      s.loaded("change", viewWith([open]))
+        .click(threadsTab)
+        .click(link)
+        .sent(JumpToLines, picked)
+        .click(link)
+        .sent(JumpToLines, picked)
+    }))
+
+  it.effect("folds resolved threads under a toggle at the top, and shows them in their chunk when open", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(SidePanelNoDeps, { page })
       const toggle = HtmlLocator.role("button", { name: "1 resolved" })
       s.loaded("change", viewWith([open, resolved]))
         .click(threadsTab)
+        .expect(Locator.className("threads")).toHaveText(/^1 resolved02/)
         .expect(rows).toHaveCount(1)
         .expect(toggle).toHaveAttribute("aria-expanded", "false")
         .click(toggle)
-        .expect(rows).toHaveCount(2)
-        .expect(Locator.inside(Locator.attr("data-state", "resolved"), Locator.className("thread-row-at"))).toHaveText("commit.ts:2–3")
+        .expect(Locator.className("threads")).toHaveText(/^1 resolved02/)
+        .expect(Locator.className("threads-rows")).toHaveText(
+          "●commit.ts:41–43open“why not keep the enum check?”✓commit.ts:2–3resolved“VersionConflict should carry frameId”"
+        )
     }))
 
   it.effect("says how to start a thread when there is none", () =>

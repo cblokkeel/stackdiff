@@ -5,6 +5,7 @@ import "./App.css"
 import type { Page } from "../src/domain/review"
 import { AskInChat } from "./change/components/AskInChat"
 import { FileFocus } from "./change/components/FileFocus"
+import { JumpToLines } from "./change/components/JumpToLines"
 import { PushPreview } from "./change/components/PushPreview"
 import { Rail, type RailAt } from "./change/components/Rail"
 import { SidePanel } from "./change/components/SidePanel"
@@ -80,4 +81,4 @@ const AppNoDeps = Html.component({
   }
 })
 
-export const App = AppNoDeps.pipe(Component.provide([AskInChat, PushPreview, FileFocus]))
+export const App = AppNoDeps.pipe(Component.provide([AskInChat, PushPreview, FileFocus, JumpToLines]))

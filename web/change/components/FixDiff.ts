@@ -59,7 +59,7 @@ export const FixDiffNoDeps = Html.component({
                 onToggle: FixDiffMessage.ToggledFile({ path: file.path })
               }),
               DiffsContainer(h).class("chunk-file-diff").attr("hidden", collapsed ? "hidden" : undefined).onMount(
-                RenderDiff({ file: chunkFile, layout, selectable: false, annotations: [], selection: null, reveal: null })
+                RenderDiff({ file: chunkFile, layout, selectable: false, annotations: [], selection: null, reveal: null, jump: 0 })
                   .pipe(Mount.map(() => Component.noop))
               )
             )

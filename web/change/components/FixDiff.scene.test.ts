@@ -31,7 +31,7 @@ const changed = (path: FilePath) => ({
 })
 
 const drawn = (file: ReturnType<typeof changed>, layout: "unified" | "split" = "unified") =>
-  RenderDiff({ file, layout, selectable: false, annotations: [], selection: null, reveal: null })
+  RenderDiff({ file, layout, selectable: false, annotations: [], selection: null, reveal: null, jump: 0 })
 
 describe("FixDiff", () => {
   it.effect("in a thread, draws only the comment's file, without a header or line picking", () =>

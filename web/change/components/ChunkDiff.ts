@@ -7,7 +7,7 @@ import {
   Anchor,
   type CommentView,
   LineRange,
-  type Place,
+  Place,
   placeOf,
   pathOnSide,
   shownIn,
@@ -28,11 +28,13 @@ import "./ChunkDiff.css"
 import { CommentComposer, nextFrame } from "./CommentComposer"
 import { CommentThread } from "./CommentThread"
 import { FileFocus, FileFocusMessage, FileInChunk } from "./FileFocus"
+import { JumpToLines } from "./JumpToLines"
 import { expansionFor, type FileLine, linesFrom, revealedLines } from "./hiddenLines"
 import hiddenLinesCss from "./hiddenLines.css?inline"
 import oldNumbersCss from "./oldNumbers.css?inline"
 import { type AlignedFile, alignOld, toPierreDiff } from "./patch"
 import { ScrollIntoView } from "./Rail"
+import { nextReveal, type Revealed } from "./reveal"
 import { syntaxTheme } from "./syntaxTheme"
 
 const Layout = DiffSettings.fields.layout
@@ -114,12 +116,13 @@ export const RenderDiff = Mount.makeStream(
       selectable: Schema.Boolean,
       annotations: Schema.Array(Annotation),
       selection: Schema.NullOr(LineRange),
-      reveal: Schema.NullOr(LineRange)
+      reveal: Schema.NullOr(LineRange),
+      jump: Schema.Int
     }
   },
   (node: HTMLElement, _args, changes) =>
     Stream.callback<LineRange>(Effect.fnUntraced(function*(queue) {
-      let revealed: LineRange | null = null
+      let revealed: Revealed | null = null
       let revealing = false
       let aligned: AlignedFile | null = null
       const revealSelection = () => {
@@ -142,10 +145,11 @@ export const RenderDiff = Mount.makeStream(
         }),
         (view) => Effect.sync(() => view.cleanUp())
       )
-      yield* Stream.runForEach(changes, ({ file, layout, selectable, annotations, selection, reveal }) =>
+      yield* Stream.runForEach(changes, ({ file, layout, selectable, annotations, selection, reveal, jump }) =>
         Effect.sync(() => {
-          if (reveal !== null && !sameRange(reveal, revealed)) {
-            revealed = reveal
+          const next = nextReveal(revealed, reveal, jump)
+          if (next !== null) {
+            revealed = next
             revealing = true
           }
           const current = alignOld(file)
@@ -213,9 +217,6 @@ export const WatchFileAtTop = Mount.makeStream("WatchFileAtTop", {}, (node: HTML
 
 const ChunkFileSection = Html.ref("ChunkFileSection", "section")
 
-const sameRange = (range: LineRange, other: LineRange | null) =>
-  other !== null && range.side === other.side && range.start === other.start && range.end === other.end
-
 export const DiffsContainer = Html.customElement({ tag: "diffs-container" })
 
 const ChunkDiffMessage = UiSchema.TaggedEnum({
@@ -223,7 +224,8 @@ const ChunkDiffMessage = UiSchema.TaggedEnum({
   ClosedComposer: {},
   ToggledFile: { path: FilePath },
   ReachedFile: { path: FilePath },
-  GotJump: { file: FileInChunk }
+  GotJump: { file: FileInChunk },
+  JumpedToLines: { place: Place }
 })
 
 export const shownPath = (file: FileDiff) => file._tag === "Renamed" ? `${file.from} → ${file.path}` : file.path
@@ -272,6 +274,7 @@ const File = <M, R>(h: Html.H<M>, input: {
   readonly inline: ReadonlyArray<Inline<M, R>>
   readonly selection: LineRange | null
   readonly reveal: LineRange | null
+  readonly jump: number
   readonly selected: (range: LineRange) => M
 }) => {
   const { file } = input.chunkFile
@@ -294,7 +297,8 @@ const File = <M, R>(h: Html.H<M>, input: {
           selectable: true,
           annotations: slots.map((slot) => ({ side: pierreSide(slot.side), lineNumber: slot.line })),
           selection: input.selection,
-          reveal: input.reveal
+          reveal: input.reveal,
+          jump: input.jump
         }).pipe(Mount.map(input.selected))
       )
       .children(
@@ -354,6 +358,10 @@ export const ChunkDiffNoDeps = Html.component({
     focus: {
       provider: FileFocus,
       onChange: ({ jump }) => jump === null ? undefined : ChunkDiffMessage.GotJump({ file: jump })
+    },
+    linesJump: {
+      provider: JumpToLines,
+      onChange: ({ place }) => place === null ? undefined : ChunkDiffMessage.JumpedToLines({ place })
     }
   }
 }).make({
@@ -379,6 +387,12 @@ export const ChunkDiffNoDeps = Html.component({
           HtmlCommand.ScrollIntoView.make({ ref: ChunkFileSection.at(file.path), options: { block: "start" } })
             .pipe(Command.asNoop)
         )
+    },
+    JumpedToLines: ($, { place }) => {
+      if (place.chunk !== $.props.chunk) return $.model
+      const files = AsyncResult.isSuccess($.queries.files) ? $.queries.files.value : []
+      const target = files.find(({ file }) => pathOnSide(file, place.range.side) === place.path)
+      return $.evolve({ collapsed: $.model.collapsed.filter((collapsed) => collapsed !== target?.file.path) })
     }
   },
   subscriptions: ({ model }) =>
@@ -403,6 +417,8 @@ export const ChunkDiffNoDeps = Html.component({
         const placed = alignedFiles.map((aligned) => placedOn(aligned, here, h.props.since))
         const drawn = new Set(placed.flat().map(({ comment }) => comment.id))
         const offLines = here.filter((comment) => !drawn.has(comment.id))
+        const { linesJump } = h.reads
+        const jump = linesJump.place?.chunk === h.props.chunk ? linesJump.count : 0
         const list = h.div.class("chunk-files")
           .onMount(WatchFileAtTop().pipe(Mount.map((path) => ChunkDiffMessage.ReachedFile({ path }))))
         return list.children(
@@ -443,6 +459,7 @@ export const ChunkDiffNoDeps = Html.component({
               ],
               selection: composing ? composer.range : reveal,
               reveal,
+              jump,
               selected: (range) =>
                 ChunkDiffMessage.SelectedLines({ path: pathOnSide(file, range.side) ?? file.path, range })
             })

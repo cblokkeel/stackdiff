@@ -10,6 +10,7 @@ import type { ChangeView } from "../../../src/domain/view"
 import { ChunkDiffNoDeps, RenderDiff, WatchFileAtTop } from "./ChunkDiff"
 import { CommentComposer, CommentComposerEvents } from "./CommentComposer"
 import { FileFocus, FileFocusMessage } from "./FileFocus"
+import { JumpToLines } from "./JumpToLines"
 import { ScrollIntoView } from "./Rail"
 import { commentAt, commitChunk, commitPath, openAt } from "./testComments"
 
@@ -71,9 +72,10 @@ const onCommit = { ...props, chunk: commitChunk, whitespace: "show" } as const
 const rendered = (
   annotations: ReadonlyArray<{ side: "additions" | "deletions"; lineNumber: number }>,
   selection: LineRange | null = null,
-  reveal: LineRange | null = null
+  reveal: LineRange | null = null,
+  jump = 0
 ) =>
-  RenderDiff({ file: chunkFile, layout: "unified", selectable: true, annotations, selection, reveal })
+  RenderDiff({ file: chunkFile, layout: "unified", selectable: true, annotations, selection, reveal, jump })
 
 const childKeys = (node: Locator.Node) =>
   (node.children ?? []).flatMap((child) => "key" in child && typeof child.key === "string" ? [child.key] : [])
@@ -184,6 +186,51 @@ describe("ChunkDiff", () => {
         .expectMount(rendered([{ side: "deletions", lineNumber: 2 }], picked))
     }))
 
+  it.effect("reveals a thread's lines on every jump to them within the chunk, even a repeat of the last one", () =>
+    Effect.gen(function*() {
+      const first = { side: "new", start: 2, end: 2 } as const
+      const second = { side: "new", start: 3, end: 3 } as const
+      const jumpTo = (range: LineRange, count: number) => ({ place: { chunk: commitChunk, path: commitPath, range }, count })
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, { ...onCommit, shown: { path: commitPath, range: first } })
+      s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
+        .expectMount(WatchFileAtTop())
+        .expectMount(rendered([], first, first))
+        .shared(JumpToLines, jumpTo(second, 1))
+        .props((current) => ({ ...current, shown: { path: commitPath, range: second } }))
+        .expectMount(rendered([], second, second, 1))
+        .shared(JumpToLines, jumpTo(first, 2))
+        .props((current) => ({ ...current, shown: { path: commitPath, range: first } }))
+        .expectMount(rendered([], first, first, 2))
+        .shared(JumpToLines, jumpTo(first, 3))
+        .expectMount(rendered([], first, first, 3))
+    }))
+
+  it.effect("ignores a jump to another chunk's lines", () =>
+    Effect.gen(function*() {
+      const range = { side: "new", start: 2, end: 2 } as const
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, { ...onCommit, shown: { path: commitPath, range } })
+      s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
+        .expectMount(WatchFileAtTop())
+        .expectMount(rendered([], range, range))
+        .shared(JumpToLines, { place: { chunk: props.chunk, path: commitPath, range }, count: 1 })
+        .expectMount(rendered([], range, range))
+    }))
+
+  it.effect("opens a hidden file when a thread jumps to its lines", () =>
+    Effect.gen(function*() {
+      const range = { side: "new", start: 2, end: 2 } as const
+      const header = HtmlLocator.role("button", { name: new RegExp(commitPath) })
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
+      s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
+        .expectMount(WatchFileAtTop())
+        .expectMount(rendered([]))
+        .click(header)
+        .expectMount(ScrollIntoView())
+        .expect(header).toHaveAttribute("aria-expanded", "false")
+        .shared(JumpToLines, { place: { chunk: commitChunk, path: commitPath, range }, count: 1 })
+        .expect(header).toHaveAttribute("aria-expanded", "true")
+    }))
+
   it.effect("lists an outdated comment written in this chunk below the files, collapsed", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
@@ -210,7 +257,8 @@ describe("ChunkDiff", () => {
             selectable: true,
             annotations: [{ side: "additions", lineNumber: 21 }],
             selection: null,
-            reveal: null
+            reveal: null,
+            jump: 0
           })
         )
       assert.deepStrictEqual(childKeys(s.get(Locator.attr("slot", "annotation-additions-21"))), ["hidden"])
@@ -251,7 +299,8 @@ describe("ChunkDiff", () => {
             selectable: true,
             annotations: [{ side: "deletions", lineNumber: 12 }],
             selection: null,
-            reveal: null
+            reveal: null,
+            jump: 0
           })
         )
       assert.deepStrictEqual(childKeys(s.get(Locator.attr("slot", "annotation-deletions-12"))), ["old"])
