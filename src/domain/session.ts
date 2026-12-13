@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { type CommentView, type LineRange, placeOf, type Quote, Side } from "./comments"
-import { ChunkId, CommentId, CommitSha, EventId, FilePath, MessageId, SessionId } from "./ids"
+import { ChunkId, CommentId, EventId, FilePath, MessageId, SessionId } from "./ids"
 import { LineSpan } from "./plan"
 import { PrToDescribe } from "./ship"
 
@@ -44,7 +44,6 @@ export const SessionEvent = Schema.Union([
     template: Schema.NullOr(Schema.String),
     prs: Schema.Array(PrToDescribe)
   }),
-  Schema.Struct({ type: Schema.Literal("approved"), ...sent, head: CommitSha }),
   Schema.Struct({ type: Schema.Literal("closed"), ...sent })
 ])
 export type SessionEvent = typeof SessionEvent.Type
@@ -78,9 +77,7 @@ export type AgentStatus = typeof AgentStatus.Type
 export const SessionView = Schema.Struct({ id: SessionId, agent: Schema.String, status: AgentStatus })
 export type SessionView = typeof SessionView.Type
 
-const ends = (event: SessionEvent) => event.type === "approved" || event.type === "closed"
-
-export const ended = (session: SessionFacts) => session.log.some(({ event }) => ends(event))
+export const ended = (session: SessionFacts) => session.log.some(({ event }) => event.type === "closed")
 
 export const pending = (session: SessionFacts): ReadonlyArray<SessionEvent> =>
   session.log.filter(({ delivered }) => !delivered).map(({ event }) => event)
@@ -100,7 +97,6 @@ const commentsIn = (event: SessionEvent) => {
       return 1
     case "chat":
     case "describe_prs":
-    case "approved":
     case "closed":
       return 0
   }

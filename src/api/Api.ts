@@ -131,7 +131,7 @@ export type WriteDescription = typeof WriteDescription.Type
 export const WriteToAgent = Schema.Struct({ change: ChangeAt, id: EventId })
 export type WriteToAgent = typeof WriteToAgent.Type
 
-export const CloseSession = Schema.Struct({ change: Change, id: EventId, by: Schema.Literals(["agent", "reviewer"]) })
+export const CloseSession = Schema.Struct({ change: Change, id: EventId })
 export type CloseSession = typeof CloseSession.Type
 
 export const WriteShip = Schema.Struct({

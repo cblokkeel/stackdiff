@@ -90,7 +90,7 @@ written with git plumbing in stackdiff's own index (`Git.snapshot`), so the user
 The index is copied from the user's whenever theirs changes; each 1 s poll runs `git add --all` into it and writes a
 new commit only when that index changed (measured on 50,000 files: about what `git status` costs, ~80 ms). The
 snapshot's parent is HEAD and its date is HEAD's, so the same files give the same sha, even after a restart. Every
-commit a fact points at (`commitsIn`: approvals, comments, fixes, handings, plans, pushes, the approved event) is kept
+commit a fact points at (`commitsIn`: approvals, comments, fixes, handings, plans, pushes) is kept
 under `refs/stackdiff/kept/<sha>`. Approvals, comment anchors, interdiffs, 409 checks and sends work on snapshot shas
 unchanged; plans, `open` and `close` no longer carry a head (the server checks a plan against a fresh snapshot). The
 view lists untracked files and the file header tags them. `reply --fixed` replaces `--commit`: the server stamps the

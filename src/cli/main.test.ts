@@ -115,7 +115,7 @@ const untilAgent = async (status: string) => {
 const untilWaiting = () => untilAgent("Waiting")
 
 describe("the agent loop (section 11)", () => {
-  it("open -> wait -> comments -> edit and reply --fixed -> approved -> session over; timeout, a killed wait and close in the next one", async () => {
+  it("open -> wait -> comments -> edit and reply --fixed -> approved, still waiting -> ended from stackdiff; timeout, a killed wait and close in the next one", async () => {
     const opened = stackdiff("open", "--no-browser", "--plan", writePlan("loop.json", planOwning(["a.ts", "b.ts"])))
     const [sessionLine] = opened.stdout.split("\n")
     expect([opened.exitCode, sessionLine]).toEqual([0, expect.stringMatching(/^session s_\w+ · 1 chunk · opened in stackdiff$/)])
@@ -171,13 +171,9 @@ describe("the agent loop (section 11)", () => {
     const secondWait = waitInBackground("--timeout", "60s")
     await untilWaiting()
     await approveEvery({ ...change, head: fix })
-    const approved = await secondWait
-    expect([approved.exitCode, JSON.parse(approved.stdout)]).toEqual([0, {
-      type: "approved",
-      id: `${session}-approved`,
-      session,
-      head: fix
-    }])
+    expect(statusJson().session).toEqual({ id: session, agent: "Claude Code", status: { _tag: "Waiting" } })
+    await post("/session/close", { change: { branch: "feature", base: "main" }, id: "e-end" })
+    expect(await secondWait).toEqual({ exitCode: 4, stdout: "" })
     expect(stackdiff("wait").exitCode).toBe(4)
 
     const reopened = stackdiff("open", "--no-browser", "--plan", writePlan("loop.json", planOwning(["a.ts", "b.ts"])))
@@ -200,11 +196,10 @@ describe("the agent loop (section 11)", () => {
     expect(stackdiff("stop").exitCode).toBe(0)
     await Bun.sleep(3_000)
     await untilWaiting()
-    const { head } = statusJson()
-    await approveEvery({ branch: "feature", base: "main", head })
+    expect(statusJson().session.id).toBe(session)
+    await post("/session/close", { change: { branch: "feature", base: "main" }, id: "e-restart" })
 
-    const heard = await waiting
-    expect([heard.exitCode, JSON.parse(heard.stdout)]).toEqual([0, { type: "approved", id: `${session}-approved`, session, head }])
+    expect(await waiting).toEqual({ exitCode: 4, stdout: "" })
   }, 60_000)
 })
 
@@ -281,7 +276,7 @@ const fakeGh = (directory: string) => {
 }
 
 describe("PR descriptions (the agent writes them after Ship)", () => {
-  it("Ship asks the live agent to describe the PR it opened, and describe writes the body with gh", async () => {
+  it("Ship, after every chunk is approved, asks the live agent to describe the PR it opened, and describe writes the body with gh", async () => {
     const tools = mkdtempSync(join(tmpdir(), "stackdiff-gh-"))
     const ghCalls = fakeGh(tools)
     const origin = mkdtempSync(join(tmpdir(), "stackdiff-origin-"))
@@ -300,8 +295,7 @@ describe("PR descriptions (the agent writes them after Ship)", () => {
       }
       const session = stackdiff("open", "--no-browser", "--plan", writePlan("ship.json", plan)).stdout.split(" ")[1]
       const change = { branch: "feature", base: "main", head: statusJson().head }
-      const [constant] = (await viewJson()).chunks
-      await post("/review/approve", { change, chunk: constant.id, hash: constant.hash })
+      await approveEvery(change)
       const waiting = waitInBackground("--timeout", "60s")
       await untilWaiting()
       await post("/prs", {

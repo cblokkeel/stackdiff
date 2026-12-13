@@ -915,49 +915,40 @@ describe("Agent sessions over the api (section 11)", () => {
       })
     ))
 
-  it.effect("approving the last chunk ends the session once; unapproving does not reopen it (S-42)", () =>
+  it.effect("approving every chunk keeps the session open: the agent still hears what comes next", () =>
     withRepo(() =>
       Effect.gen(function*() {
         const api = yield* client
         const { session } = yield* opened(first.head)
-        const [a, b] = (yield* latestView).chunks
-        yield* api.change.approve({ payload: approvalOf(a!, first.head) })
-        const partly = (yield* latestView).session?.status._tag
-        yield* api.change.approve({ payload: approvalOf(b!, first.head) })
-        yield* api.change.approve({ payload: approvalOf(b!, first.head) })
-        yield* api.change.unapprove({ payload: { change: changeAt(first.head), chunk: b!.id } })
-        yield* api.change.approve({ payload: approvalOf(b!, first.head) })
-        const ended = (yield* latestView).session?.status._tag
-        const { events } = yield* waitFor()
-        const after = yield* Effect.flip(waitFor())
-        const next = yield* opened(first.head)
+        for (const chunk of (yield* latestView).chunks) yield* api.change.approve({ payload: approvalOf(chunk, first.head) })
+        const approved = yield* latestView
+        const waiting = yield* Effect.forkChild(waitFor())
+        yield* statusIs("Waiting")
+        yield* ask("m-after", { _tag: "Overview" }, changeAt(first.head))
+        const { events } = yield* Fiber.join(waiting)
 
-        assert.deepStrictEqual([partly, ended, events, after._tag, next.session === session], [
-          "Offline",
-          "Ended",
-          [{ type: "approved", id: EventId.make(`${session}-approved`), session, head: first.head }],
-          "SessionEnded",
-          false
-        ])
+        assert.deepStrictEqual(
+          [approved.progress, approved.session?.status._tag, events.map((event) => [event.type, event.session])],
+          [{ approved: 2, total: 2 }, "Offline", [["chat", session]]]
+        )
       })
     ))
 
-  it.effect("close ends the session and wakes a waiting agent with closed; there is nothing to wait for after", () =>
+  it.effect("ending the session from stackdiff wakes a waiting agent with session ended, and every wait after", () =>
     withCommentRepo(() =>
       Effect.gen(function*() {
         const api = yield* client
-        const { session } = yield* opened()
-        const waiting = yield* Effect.forkChild(waitFor())
+        yield* opened()
+        const waiting = yield* Effect.forkChild(Effect.flip(waitFor()))
         yield* statusIs("Waiting")
-        const close = { change: changeAt(written.head), id: EventId.make("e-close"), by: "reviewer" as const }
+        const close = { change: changeAt(written.head), id: EventId.make("e-close") }
         yield* api.session.close({ payload: close })
         yield* api.session.close({ payload: close })
-        const { events } = yield* Fiber.join(waiting)
 
-        assert.deepStrictEqual([events, (yield* Effect.flip(waitFor()))._tag], [
-          [{ type: "closed", id: EventId.make("e-close"), session }],
-          "SessionEnded"
-        ])
+        assert.deepStrictEqual(
+          [(yield* Fiber.join(waiting))._tag, (yield* Effect.flip(waitFor()))._tag, (yield* latestView).session?.status],
+          ["SessionEnded", "SessionEnded", { _tag: "Ended" }]
+        )
       })
     ))
 
@@ -966,7 +957,7 @@ describe("Agent sessions over the api (section 11)", () => {
       Effect.gen(function*() {
         const api = yield* client
         yield* opened()
-        yield* api.session.close({ payload: { change: changeAt(written.head), id: EventId.make("e-close"), by: "agent" } })
+        yield* api.session.close({ payload: { change: changeAt(written.head), id: EventId.make("e-close") } })
 
         assert.deepStrictEqual([(yield* latestView).session?.status, (yield* Effect.flip(waitFor()))._tag], [
           { _tag: "Ended" },
@@ -1112,7 +1103,7 @@ describe("Chat over the api (S-10, R07)", () => {
         const noSession = yield* Effect.flip(ask("m1", { _tag: "Overview" }))
         yield* opened()
         const unknown = yield* Effect.flip(answer("a1", "m-none"))
-        yield* api.session.close({ payload: { change: changeAt(written.head), id: EventId.make("e-close"), by: "agent" } })
+        yield* api.session.close({ payload: { change: changeAt(written.head), id: EventId.make("e-close") } })
         const ended = yield* Effect.flip(ask("m2", { _tag: "Overview" }))
 
         assert.deepStrictEqual([noSession._tag, unknown._tag, ended._tag, (yield* latestView).chat], [

@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { type FileDiff, Modified } from "./diff"
-import { ChunkId, CommentId, CommitSha, ContentHash, EventId, FilePath, PushId, ReplyId, SessionId, ShipId } from "./ids"
+import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, PushId, ReplyId, ShipId } from "./ids"
 import {
   allApproved,
   type Approval,
@@ -191,7 +191,7 @@ describe("nextToApprove (S-08: after Approve)", () => {
 })
 
 describe("commitsIn (the commits facts point at, kept under refs/stackdiff)", () => {
-  it("lists approvals, comments, fixes, handings, pushes and the approved event", () => {
+  it("lists approvals, comments, fixes, handings and pushes", () => {
     const sha = CommitSha.make
     const comment = CommentId.make("c1")
     const facts = {
@@ -216,17 +216,13 @@ describe("commitsIn (the commits facts point at, kept under refs/stackdiff)", ()
       resolved: [],
       outdated: [],
       handed: [{ comment, after: 0, head: sha("sent"), toAgentAt: 1 }],
-      session: {
-        id: SessionId.make("s1"),
-        agent: "Claude Code",
-        log: [{ event: { type: "approved" as const, id: EventId.make("e1"), session: SessionId.make("s1"), head: sha("approved") }, delivered: false }]
-      },
+      session: null,
       shipped: [],
       pushes: [{ id: PushId.make("p1"), pr: ShipId.make("p1"), commit: sha("pushed"), onto: "main", on: sha("base"), hashes: [] }],
       described: [],
       lastVisit: null
     }
 
-    assert.deepStrictEqual(commitsIn(facts), [approvedAt, "written", "sent", "fixed", "sent", "pushed", "base", "approved"].map((name) => sha(name)))
+    assert.deepStrictEqual(commitsIn(facts), [approvedAt, "written", "sent", "fixed", "sent", "pushed", "base"].map((name) => sha(name)))
   })
 })

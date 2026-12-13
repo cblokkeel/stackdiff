@@ -60,6 +60,15 @@ describe("TopBar", () => {
         .expect(segment("unreviewed")).toHaveCount(1)
     }))
 
+  it.effect("says All approved once every chunk is", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(TopBarNoDeps, { current: null })
+      const everyChunk = chunks.map((each) => ({ ...each, review: { _tag: "Approved" as const } }))
+      s.loaded("change", { ...view, chunks: everyChunk, progress: { approved: 4, total: 4 } })
+        .expect(Locator.className("top-progress")).toHaveText("All approved")
+        .expect(segment("approved")).toHaveCount(4)
+    }))
+
   it.effect("shows no review state for the whole change; the rail and progress say it", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(TopBarNoDeps, { current: null })

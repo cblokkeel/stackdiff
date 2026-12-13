@@ -61,7 +61,7 @@ describe("AgentSession (section 03, Agent session)", () => {
       }))
   }
 
-  it.effect("ends the session from stackdiff after asking (closed event)", () =>
+  it.effect("ends the session from stackdiff after asking", () =>
     Effect.gen(function*() {
       const s = yield* mounted
       s.loaded("change", viewWith({ _tag: "Waiting" }))
@@ -70,6 +70,27 @@ describe("AgentSession (section 03, Agent session)", () => {
         .click(HtmlLocator.role("button", { name: /^End session/ }))
         .expectExact(EndSession.make({ change: { branch: "feature", base: "main", head } }))
         .resolve(EndSession, AgentSessionMessage.SucceededEnd())
+    }))
+
+  it.effect("End session is off while it ends: a second click or ⌘↵ ends nothing more, and a failure says why", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      const end = EndSession.make({ change: { branch: "feature", base: "main", head } })
+      const ending = HtmlLocator.role("button", { name: /^Ending…/ })
+      s.loaded("change", viewWith({ _tag: "Waiting" }))
+        .click(HtmlLocator.role("button", { name: /End the session/ }))
+        .click(HtmlLocator.role("button", { name: /^End session/ }))
+        .expectExact(end)
+        .keepPending(end)
+        .expect(ending).toHaveAttribute("aria-busy", "true")
+        .expect(ending).toHaveAttribute("aria-disabled", "true")
+        .click(ending)
+        .expectIgnored()
+        .keydown(ending, "Enter", { meta: true })
+        .expectHandled()
+        .resolve(EndSession, AgentSessionMessage.FailedWrite({ failure: "Unsaved" }))
+        .expect(HtmlLocator.role("alert")).toHaveText("Couldn't end the session. Try again.")
+        .expect(HtmlLocator.role("button", { name: /^End session/ })).toExist()
     }))
 
   it.effect("offers no end once the session has ended", () =>

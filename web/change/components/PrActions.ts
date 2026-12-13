@@ -382,7 +382,7 @@ export const PrActionsNoDeps = Html.component({
     const saved = AsyncResult.isSuccess(h.queries.saved) ? h.queries.saved.value : null
     return h.span.class("op").children(
       Button(h, {
-        tone: "secondary",
+        tone: blocked === null && later.length === 0 ? "primary" : "secondary",
         label: shipLabel(view, shipping.length),
         onClick: PrActionsMessage.PressedOpen(),
         ...(blocked === null ? {} : { disabled: blocked })

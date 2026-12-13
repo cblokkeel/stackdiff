@@ -57,7 +57,6 @@ const chat = (name: string, chunk: ChunkId | null = ChunkId.make("commit-draft")
   quote: quote === null ? null : eventQuote(quote),
   body: "Why throw here?"
 })
-const approved = (name: string): SessionEvent => ({ type: "approved", id: id(name), session, head: CommitSha.make("c2e4f11") })
 const closed = (name: string): SessionEvent => ({ type: "closed", id: id(name), session })
 
 const facts = (...log: ReadonlyArray<readonly [SessionEvent, delivered: boolean]>): SessionFacts => ({
@@ -82,8 +81,7 @@ describe("agentStatus (section 03, Agent session)", () => {
     ["what wait returned was acked already: offline, not working", facts([sent("e1"), true]), returned("e1"), { _tag: "Offline", queued: 0 }],
     ["wait runs again: waiting (S-39)", facts([sent("e1"), true]), listening, { _tag: "Waiting" }],
     ["no wait, nothing returned, two sends queued: offline (S-41)", facts([sent("e1"), true], [one("e2"), false], [sent("e3"), false]), nobody, { _tag: "Offline", queued: 2 }],
-    ["approved: ended, even before the agent hears it (S-42)", facts([approved("e1"), false]), listening, { _tag: "Ended" }],
-    ["closed: ended", facts([sent("e1"), true], [closed("e2"), false]), nobody, { _tag: "Ended" }]
+    ["closed: ended, even while a wait runs", facts([sent("e1"), true], [closed("e2"), false]), listening, { _tag: "Ended" }]
   ]
 
   for (const [name, session, presence, expected] of cases) {
@@ -94,7 +92,7 @@ describe("agentStatus (section 03, Agent session)", () => {
 })
 
 describe("delivery (at least once, in order)", () => {
-  const log = facts([sent("e1"), true], [one("e2"), false], [sent("e3"), false], [approved("e4"), false])
+  const log = facts([sent("e1"), true], [one("e2"), false], [sent("e3"), false], [chat("e4"), false])
 
   it("pending is every event not yet delivered, in the order it was sent", () => {
     assert.deepStrictEqual(pending(log).map((event) => event.id), ["e2", "e3", "e4"])

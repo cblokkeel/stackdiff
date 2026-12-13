@@ -30,7 +30,7 @@ export class EndSession extends Command.Service<EndSession>()("stackdiff/web/cha
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const api = yield* ApiClient
     return ({ change }) =>
-      api.session.close({ payload: { change, id: EventId.make(crypto.randomUUID()), by: "reviewer" } }).pipe(
+      api.session.close({ payload: { change, id: EventId.make(crypto.randomUUID()) } }).pipe(
         settleWrite<AgentSessionMessage>({
           saved: AgentSessionMessage.SucceededEnd(),
           failed: (failure) => AgentSessionMessage.FailedWrite({ failure })
@@ -65,20 +65,22 @@ const failureNote = {
 
 export const AgentSessionNoDeps = Html.component({
   name: "AgentSession",
-  model: Schema.Struct({ open: Schema.Boolean, failed: Schema.NullOr(WriteFailure) }),
+  model: Schema.Struct({ open: Schema.Boolean, ending: Schema.Boolean, failed: Schema.NullOr(WriteFailure) }),
   message: AgentSessionMessage,
   queries: { change: { query: LiveChange, args: () => ({}) } }
 }).make({
-  init: ($) => $.set({ open: false, failed: null }),
+  init: ($) => $.set({ open: false, ending: false, failed: null }),
   update: ($, message) => {
     const view = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value : undefined
     return AgentSessionMessage.match(message, {
       PressedStatus: () => $.evolve({ open: true, failed: null }),
       ClosedDialog: () => $.evolve({ open: false }),
       ConfirmedEnd: () =>
-        view === undefined ? $.model : $.evolve({ failed: null }).run(EndSession.make({ change: changeAt(view) })),
-      SucceededEnd: () => $.evolve({ open: false }),
-      FailedWrite: ({ failure }) => $.evolve({ failed: failure })
+        view === undefined || $.model.ending
+          ? $.model
+          : $.evolve({ ending: true, failed: null }).run(EndSession.make({ change: changeAt(view) })),
+      SucceededEnd: () => $.evolve({ open: false, ending: false }),
+      FailedWrite: ({ failure }) => $.evolve({ ending: false, failed: failure })
     })
   },
   view: (h, model) => {
@@ -99,13 +101,19 @@ export const AgentSessionNoDeps = Html.component({
           note: "Only this machine. The review stays as it is.",
           body: [
             h.p.class("as-text").children(
-              `${session.agent} hears "closed" on its next wait and stops listening. Your comments, approvals and replies stay.`
+              `${session.agent} stops listening. Your comments, approvals and replies stay.`
             ),
             model.failed !== null && h.p.class("as-error").attr("role", "alert").children(failureNote[model.failed])
           ],
           actions: [
             Button(h, { tone: "ghost", label: "Cancel", kbd: "Esc", onClick: close }),
-            Button(h, { tone: "primary", label: "End session", kbd: "⌘↵", onClick: AgentSessionMessage.ConfirmedEnd() })
+            Button(h, {
+              tone: "primary",
+              label: model.ending ? "Ending…" : "End session",
+              kbd: "⌘↵",
+              busy: model.ending,
+              onClick: AgentSessionMessage.ConfirmedEnd()
+            })
           ],
           onSubmit: AgentSessionMessage.ConfirmedEnd(),
           onClose: close

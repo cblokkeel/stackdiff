@@ -209,6 +209,15 @@ describe("PrActions (S-20 to S-22)", () => {
         .expect(dialog).toExist()
     }))
 
+  it.effect("points to Ship once every chunk is approved: the button turns primary", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      s.loaded("change", viewOf(chunks(1, 2, 3, 5))).loaded("saved", viaGraphite)
+        .expect(openButton(/^Ship 3 chunks$/)).toHaveAttribute("data-tone", "secondary")
+        .loaded("change", viewOf(chunks(1, 2, 3, 4, 5)))
+        .expect(openButton(/^Ship 5 chunks$/)).toHaveAttribute("data-tone", "primary")
+    }))
+
   it.effect("is off with the reason until 01 is approved", () =>
     Effect.gen(function*() {
       const s = yield* mounted

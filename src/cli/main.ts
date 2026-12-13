@@ -288,7 +288,7 @@ const close = Command.make(
   { base: sessionBase },
   Effect.fnUntraced(function*({ base }) {
     const { client, change } = yield* connect(base)
-    yield* client.session.close({ payload: { change, id: EventId.make(crypto.randomUUID()), by: "agent" } })
+    yield* client.session.close({ payload: { change, id: EventId.make(crypto.randomUUID()) } })
     yield* Console.log("session closed")
   }, inWorktree, reportFailures)
 ).pipe(Command.withDescription("End the session; the review stays as a normal local review"))

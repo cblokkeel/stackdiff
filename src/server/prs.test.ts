@@ -514,12 +514,12 @@ const agentHears = Effect.gen(function*() {
 const prRepo: TestRepo = { ...first, files: new Map([[FilePath.make(".github/pull_request_template.md"), "## Why\n\n## How to test\n"]]) }
 
 describe("PR descriptions written by the agent", () => {
-  it.effect("asks the live agent to describe each PR it opens, with the instructions and the repo's PR template", () =>
+  it.effect("asks the agent, still connected after every chunk is approved, to describe each PR it opens, with the instructions and the repo's PR template", () =>
     withRepo((repo) =>
       Effect.gen(function*() {
         yield* Ref.set(repo, prRepo)
         const { session } = yield* withSession
-        const [a, b] = yield* approveFirst(first.head, 2)
+        const [a, b] = yield* approveFirst(first.head, 3)
         yield* open("sh-1", [a!, b!], first.head, { ...featureSettings, instructions: "Lead with why." })
 
         assert.deepStrictEqual(yield* agentHears, [{

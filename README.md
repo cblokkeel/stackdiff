@@ -156,9 +156,10 @@ snapshot taken when the agent replies; it covers what changed since the comment
 went to the agent, or since the agent's last fix after that. When it changed
 lines in another chunk, its reply reads "Addressed in 04 · a1c9e2f" and links to
 that chunk; the comment stays where you wrote it. Your reply on an Addressed
-or Sent thread reopens it for your next send. Only you resolve. Approving the
-last chunk left ends the session (the agent hears `approved` once; unapproving
-later does not reopen it); stackdiff never tells the agent to push.
+or Sent thread reopens it for your next send. Only you resolve. Approving every
+chunk does not end the session: the agent keeps waiting for Ship, chat and new
+comments until you press End session on its pill in the top bar (its `wait`
+exits 4) or it runs `close`; stackdiff never tells the agent to push.
 
 Any other failure exits 1 with the reason on stderr. These commands start the
 review server when none runs, and `wait` keeps listening across a server restart.
@@ -273,8 +274,7 @@ pr edit --body` (Graphite PRs are GitHub PRs too), and the PR reads
 "description written" in the top bar. With no live session nothing is asked:
 **Ask agent for descriptions** shows next to the PRs while an open PR has no
 description and sends the same event; it stays off, saying "No agent is
-connected", until a session is live. Approving the last chunk ends the session,
-so after a full approval the agent needs `open --plan` again before you ask.
+connected", until a session is live.
 
 ### When a PR below yours merges
 

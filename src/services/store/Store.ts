@@ -278,6 +278,13 @@ const migrations = SqliteMigrator.layer({
     "0019_pr_descriptions": Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       yield* sql`CREATE TABLE pr_descriptions (pr TEXT PRIMARY KEY REFERENCES prs (id), created_at INTEGER NOT NULL)`
+    }),
+    "0020_approved_becomes_closed": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`
+        UPDATE session_events SET event = json_remove(json_set(event, '$.type', 'closed'), '$.head')
+        WHERE json_extract(event, '$.type') = 'approved'
+      `
     })
   })
 })
@@ -336,7 +343,7 @@ const PushedRow = Schema.Struct({ ...Pushed.fields, hashes: HashesJson })
 
 export class Store extends Context.Service<Store, {
   readonly facts: (change: Change) => Effect.Effect<ReviewFacts>
-  readonly approve: (change: Change, approval: Approval, telling: Telling | null) => Effect.Effect<void>
+  readonly approve: (change: Change, approval: Approval) => Effect.Effect<void>
   readonly unapprove: (change: Change, chunk: ChunkId) => Effect.Effect<void>
   readonly comment: (change: Change, comment: Comment) => Effect.Effect<void>
   readonly reply: (reply: Reply, answer: Telling | null) => Effect.Effect<void>
@@ -614,14 +621,12 @@ export class Store extends Context.Service<Store, {
             described: findDescribed(row).pipe(Effect.map((rows) => rows.map((row) => row.pr))),
             lastVisit: findVisit(row).pipe(Effect.map(Option.match({ onNone: () => null, onSome: (visit) => visit.page })))
           }).pipe(Effect.orDie)),
-      approve: (change, approval, telling) =>
-        Effect.gen(function*() {
-          yield* sql`
-            INSERT INTO marks ${sql.insert({ ...yield* keyOf(change), ...approval })}
+      approve: (change, approval) =>
+        Effect.flatMap(keyOf(change), (key) =>
+          sql`
+            INSERT INTO marks ${sql.insert({ ...key, ...approval })}
             ON CONFLICT (branch, base, chunk) DO UPDATE SET hash = excluded.hash, head = excluded.head
-          `
-          if (telling !== null) yield* insertTelling(telling)
-        }).pipe(sql.withTransaction, Effect.orDie),
+          `.pipe(Effect.asVoid, Effect.orDie)),
       unapprove: (change, chunk) =>
         Effect.flatMap(keyOf(change), ({ branch, base }) =>
           sql`DELETE FROM marks WHERE branch = ${branch} AND base = ${base} AND chunk = ${chunk}`.pipe(

@@ -20,5 +20,6 @@ export const AgentStatus = <M>(h: Html.H<M>, props: {
     ? h.span.class("ag").attr("data-state", props.state).attr("role", "status").children(...parts(h, props))
     : h.button.class("ag").attr("type", "button").attr("data-state", props.state)
       .attr("aria-label", `${props.name} · ${props.label}. End the session`)
+      .attr("title", "End session")
       .on("click", props.onClick)
       .children(...parts(h, props))

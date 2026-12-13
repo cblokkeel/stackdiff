@@ -72,7 +72,6 @@ import {
   ShipId
 } from "../domain/ids"
 import {
-  allApproved,
   carriedOver,
   type Change,
   type ChangeAt,
@@ -337,7 +336,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             whitespace: settings.whitespace,
             head: position.head
           })
-          yield* Effect.forEach(carried, (approval) => store.approve(change, approval, null))
+          yield* Effect.forEach(carried, (approval) => store.approve(change, approval))
           const facts = carried.length === 0 ? read : yield* store.facts(change)
           const chat = yield* store.chatMessages(change)
           const plan = seen.plan === null ? [] : [seen.plan.head, seen.plan.base]
@@ -517,16 +516,6 @@ export class ChangeState extends Context.Service<ChangeState, {
           current.view.verdict._tag === "Locked"
             ? Effect.fail(new ReviewLocked({ reason: current.view.verdict.reason }))
             : Effect.void
-
-        const tellingIfApproves = Effect.fnUntraced(function*(current: State, approval: { chunk: ChunkId; hash: ContentHash }) {
-          const session = openSessionIn(current)
-          const chunks = current.view.chunks.map((chunk) =>
-            chunk.id === approval.chunk && chunk.hash === approval.hash ? { ...chunk, review: { _tag: "Approved" as const } } : chunk
-          )
-          if (session === null || !allApproved(chunks)) return null
-          const id = EventId.make(`${session.id}-approved`)
-          return yield* toAgent({ type: "approved", id, session: session.id, head: current.view.head }, [])
-        })
 
         const prFailure = (action: PrActionFailed["action"]) =>
           Effect.mapError((error: PrActionFailed | GitError | MergeConflict | SliceDoesNotApply) => {
@@ -850,7 +839,7 @@ export class ChangeState extends Context.Service<ChangeState, {
           approve: Effect.fn("ChangeState.approve")(function*({ change, chunk, hash }) {
             const current = yield* against(change)
             yield* unlocked(current)
-            yield* store.approve(change, { chunk, hash, head: change.head }, yield* tellingIfApproves(current, { chunk, hash }))
+            yield* store.approve(change, { chunk, hash, head: change.head })
             yield* refresh
           }),
           unapprove: Effect.fn("ChangeState.unapprove")(function*({ change, chunk }) {
@@ -984,16 +973,14 @@ export class ChangeState extends Context.Service<ChangeState, {
             return yield* whileListening(asked.id, Effect.gen(function*() {
               yield* deliver(asked)
               const session = (yield* SubscriptionRef.get(state)).session
-              if (session === null) return yield* new SessionEnded()
+              if (session === null || ended(session)) return yield* new SessionEnded()
               const ready = pending(session)
               if (ready.length > 0) return yield* hand(session.id, ready)
-              if (ended(session)) return yield* new SessionEnded()
               const heard = yield* listen(session.id).pipe(Effect.timeoutOption(Duration.millis(write.timeout)))
               const facts = Option.flatten(heard)
               if (Option.isNone(facts)) return []
-              const events = pending(facts.value)
-              if (events.length === 0) return yield* new SessionEnded()
-              return yield* hand(session.id, events)
+              if (ended(facts.value)) return yield* new SessionEnded()
+              return yield* hand(session.id, pending(facts.value))
             }))
           }),
           agentReply: Effect.fn("ChangeState.agentReply")(function*(comment, write) {
@@ -1072,7 +1059,6 @@ export class ChangeState extends Context.Service<ChangeState, {
             const session = openSessionIn(yield* against(write.change))
             if (session === null) return
             yield* store.tell(yield* toAgent({ type: "closed", id: write.id, session: session.id }, []))
-            if (write.by === "agent") yield* store.deliver([write.id])
             yield* refresh
           })
         })

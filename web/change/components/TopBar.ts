@@ -24,7 +24,7 @@ const Position = <M>(h: Html.H<M>, view: ChangeView) =>
 
 const Progress = <M>(h: Html.H<M>, view: ChangeView, current: ChunkId | null) =>
   h.span.class("top-progress").children(
-    `${view.progress.approved}/${view.progress.total} approved`,
+    view.progress.approved === view.progress.total ? "All approved" : `${view.progress.approved}/${view.progress.total} approved`,
     h.span.class("top-segments").attr("aria-hidden", "true").children(
       view.chunks.map((chunk) =>
         h.span.key(chunk.id).class("top-segment").attr("data-state", chunkRowState(chunk, current))

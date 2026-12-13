@@ -1,6 +1,6 @@
 ---
 name: stackdiff
-description: Hand a finished change to the user for local review with stackdiff, without committing it. Write a chunk plan for the uncommitted work, open the review UI, then wait for the user's comments and answer them by editing files and replying until they approve. Use when you finish a change over ~300 lines, when the user asks to review your work locally, or mentions stackdiff.
+description: Hand a finished change to the user for local review with stackdiff, without committing it. Write a chunk plan for the uncommitted work, open the review UI, then wait for the user's comments and answer them by editing files and replying until the session ends. Use when you finish a change over ~300 lines, when the user asks to review your work locally, or mentions stackdiff.
 ---
 
 stackdiff shows your work against its base in the browser, as an ordered stack
@@ -121,6 +121,11 @@ and exits. If your shell kills long commands, run it in the background, or pass
 | 3 | timed out | run `stackdiff wait` again |
 | 4 | the session ended | stop; tell the user in one line |
 
+Only exit 4 ends the loop. Approving every chunk does not: keep running
+`stackdiff wait`, because the user may still ship and ask for PR descriptions,
+chat, or comment again. The session ends when the user presses End session
+or you run `stackdiff close`.
+
 If the review server stops or restarts, `wait` starts it again and keeps
 listening. The same event can come twice: skip an `id` you already handled.
 
@@ -130,8 +135,6 @@ listening. The same event can come twice: skip an `id` you already handled.
 {"type":"answer","id":"…","session":"…","comment":"c-8f2","body":"Keep the named type"}
 {"type":"chat","id":"…","session":"…","message":"m-41c","chunk":"commit-draft","quote":{"file":"src/frames/commit.ts","side":"new","lines":"53-55","code":["…"]},"body":"Why throw instead of rebasing?"}
 {"type":"describe_prs","id":"…","session":"…","instructions":"Lead with why. Link WRK-2749.","template":"## Why\n…","prs":[{"number":1290,"branch":"WRK-2749-commit-draft","chunk":"commit-draft","title":"Commit a batch in one transaction","summary":"…","files":["src/frames/commit.ts"]}]}
-{"type":"approved","id":"…","session":"…","head":"3e1a9f0…"}
-{"type":"closed","id":"…","session":"…"}
 ```
 
 - `side` `new`: `lines` are lines of `file` as the user saw it; `old`: lines of the base
@@ -161,11 +164,6 @@ listening. The same event can come twice: skip an `id` you already handled.
   file and run `stackdiff describe <number> "$(cat <file>)"`. It replaces the
   PR's body on GitHub, so a retry is safe; don't run `gh` yourself. Exit 7: no
   such PR; skip it.
-- `approved`: the user approved every chunk at `head` (a snapshot of the
-  files), so the whole change is approved. It comes once and ends the session.
-  Tell them in one line and stop. Do not commit, push or open a PR unless they
-  ask: the user ships the chunks from stackdiff.
-- `closed`: the user ended the session. Stop.
 - `reply` exit 5: the comment is unknown or the user resolved it; skip it.
   Only the user resolves comments. Exit 4: the session ended; stop.
 - Running the same `reply` or `chat` twice posts it once, so retry a failed one as is.
@@ -174,7 +172,7 @@ listening. The same event can come twice: skip an `id` you already handled.
 
 Other session commands: `stackdiff status` prints the session, the snapshot under review and counts
 of open, sent and addressed comments as JSON. `stackdiff close` ends the
-session when you have to stop before the user approves.
+session when you have to stop before the user ends it.
 
 Exit codes of every command: 0 done, 2 plan refused, 3 wait timed out, 4 the
 session ended, 5 unknown or resolved comment, 6 unknown chat message, 7 unknown

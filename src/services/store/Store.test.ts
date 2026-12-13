@@ -96,8 +96,8 @@ describe("Store", () => {
   it.effect("keeps one approval per chunk, so approving twice is harmless", () =>
     Effect.gen(function*() {
       const store = yield* Store
-      yield* store.approve(feature, approvalAt(batch, "a1c9"), null)
-      yield* store.approve(feature, approvalAt(batch, "a1c9"), null)
+      yield* store.approve(feature, approvalAt(batch, "a1c9"))
+      yield* store.approve(feature, approvalAt(batch, "a1c9"))
 
       assert.deepStrictEqual(yield* approvalsOf(store, feature), [approvalAt(batch, "a1c9")])
     }).pipe(Effect.provide(Store.layerMemory)))
@@ -105,8 +105,8 @@ describe("Store", () => {
   it.effect("replaces a chunk's approval when you approve it at a new hash", () =>
     Effect.gen(function*() {
       const store = yield* Store
-      yield* store.approve(feature, approvalAt(batch, "a1c9", "3e1a9f0"), null)
-      yield* store.approve(feature, approvalAt(batch, "d04f", "7b2e410"), null)
+      yield* store.approve(feature, approvalAt(batch, "a1c9", "3e1a9f0"))
+      yield* store.approve(feature, approvalAt(batch, "d04f", "7b2e410"))
 
       assert.deepStrictEqual(yield* approvalsOf(store, feature), [approvalAt(batch, "d04f", "7b2e410")])
     }).pipe(Effect.provide(Store.layerMemory)))
@@ -114,8 +114,8 @@ describe("Store", () => {
   it.effect("unapproves one chunk, and unapproving twice is harmless", () =>
     Effect.gen(function*() {
       const store = yield* Store
-      yield* store.approve(feature, approvalAt(batch, "a1c9"), null)
-      yield* store.approve(feature, approvalAt(commit, "77aa"), null)
+      yield* store.approve(feature, approvalAt(batch, "a1c9"))
+      yield* store.approve(feature, approvalAt(commit, "77aa"))
       yield* store.unapprove(feature, batch)
       yield* store.unapprove(feature, batch)
 
@@ -126,8 +126,8 @@ describe("Store", () => {
     Effect.gen(function*() {
       const store = yield* Store
       const detached = { branch: null, base: "main" }
-      yield* store.approve(feature, approvalAt(batch, "a1c9"), null)
-      yield* store.approve(detached, approvalAt(batch, "ffff"), null)
+      yield* store.approve(feature, approvalAt(batch, "a1c9"))
+      yield* store.approve(detached, approvalAt(batch, "ffff"))
 
       assert.deepStrictEqual(
         [yield* approvalsOf(store, feature), yield* approvalsOf(store, other), yield* approvalsOf(store, detached)],
@@ -285,7 +285,7 @@ describe("Store", () => {
       const top = { branch: "LIN-482-commit-draft", base: "main" }
       const higher = { branch: "LIN-482-retry", base: "main" }
       const mark = approvalAt(batch, "a1")
-      yield* store.approve(feature, mark, null)
+      yield* store.approve(feature, mark)
       yield* store.follow(feature, top)
       yield* store.comment(top, nit)
       yield* store.follow(top, higher)
@@ -473,6 +473,26 @@ describe("Store", () => {
         ])
       }).pipe(Effect.provide(Store.layerMemory)))
 
+    it.effect("reads a session that approving every chunk ended, from before approval kept sessions open, as closed", () =>
+      Effect.gen(function*() {
+        const directory = mkdtempSync(join(tmpdir(), "stackdiff-store-"))
+        const filename = join(directory, "review.db")
+        yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(directory, { recursive: true, force: true })))
+        const facts = Effect.flatMap(Store, (store) => store.facts(feature)).pipe(Effect.provide(Store.layerAt(filename)))
+        yield* Effect.flatMap(Store, (store) => store.openSession(feature, { id: session, agent: "Claude Code", createdAt: 1 })).pipe(
+          Effect.provide(Store.layerAt(filename))
+        )
+        const db = new Database(filename)
+        const approved = { type: "approved", id: "s_7f3a-approved", session, head: "3e1a9f0" }
+        db.run("INSERT INTO session_events (id, session, event, created_at) VALUES (?, ?, ?, 2)", [approved.id, session, JSON.stringify(approved)])
+        db.run("DELETE FROM effect_sql_migrations WHERE migration_id >= 20")
+        db.close()
+
+        assert.deepStrictEqual((yield* facts).session?.log, [
+          { event: { type: "closed", id: EventId.make("s_7f3a-approved"), session }, delivered: false }
+        ])
+      }).pipe(Effect.scoped))
+
     it.effect("reads the latest session of the change only", () =>
       Effect.gen(function*() {
         const store = yield* Store
@@ -492,7 +512,7 @@ describe("Store", () => {
 
       yield* Effect.gen(function*() {
         const store = yield* Store
-        yield* store.approve(feature, approvalAt(batch, "a1c9"), null)
+        yield* store.approve(feature, approvalAt(batch, "a1c9"))
         yield* store.setDiffSettings({ layout: "split", whitespace: "show" })
         yield* store.comment(feature, nit)
       }).pipe(Effect.provide(layer()))
