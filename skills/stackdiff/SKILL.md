@@ -129,6 +129,7 @@ listening. The same event can come twice: skip an `id` you already handled.
 {"type":"comment","id":"…","session":"…","comment":{…same fields…}}
 {"type":"answer","id":"…","session":"…","comment":"c-8f2","body":"Keep the named type"}
 {"type":"chat","id":"…","session":"…","message":"m-41c","chunk":"commit-draft","quote":{"file":"src/frames/commit.ts","side":"new","lines":"53-55","code":["…"]},"body":"Why throw instead of rebasing?"}
+{"type":"describe_prs","id":"…","session":"…","instructions":"Lead with why. Link WRK-2749.","template":"## Why\n…","prs":[{"number":1290,"branch":"WRK-2749-commit-draft","chunk":"commit-draft","title":"Commit a batch in one transaction","summary":"…","files":["src/frames/commit.ts"]}]}
 {"type":"approved","id":"…","session":"…","head":"3e1a9f0…"}
 {"type":"closed","id":"…","session":"…"}
 ```
@@ -153,6 +154,13 @@ listening. The same event can come twice: skip an `id` you already handled.
   shows in that chunk's chat.
   Explain, don't change code unless they ask. Blank lines split paragraphs and
   backticks mark code. Exit 6: no such message; skip it.
+- `describe_prs`: the user opened these PRs and wants you to write each
+  description. Follow `instructions`, and fill `template` (the repo's PR
+  template) when it is not `null`. Read the chunk's files and write from the
+  reason for the change, not a file-by-file recap. Then, per PR, write it to a
+  file and run `stackdiff describe <number> "$(cat <file>)"`. It replaces the
+  PR's body on GitHub, so a retry is safe; don't run `gh` yourself. Exit 7: no
+  such PR; skip it.
 - `approved`: the user approved every chunk at `head` (a snapshot of the
   files), so the whole change is approved. It comes once and ends the session.
   Tell them in one line and stop. Do not commit, push or open a PR unless they
@@ -169,8 +177,8 @@ of open, sent and addressed comments as JSON. `stackdiff close` ends the
 session when you have to stop before the user approves.
 
 Exit codes of every command: 0 done, 2 plan refused, 3 wait timed out, 4 the
-session ended, 5 unknown or resolved comment, 6 unknown chat message, 1 anything
-else (the reason is on stderr).
+session ended, 5 unknown or resolved comment, 6 unknown chat message, 7 unknown
+PR, 1 anything else (the reason is on stderr).
 
 ## After the user ships
 
