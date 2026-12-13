@@ -135,13 +135,13 @@ describe("ChunkPage", () => {
       onThird.expect(region).toHaveCount(0)
     }))
 
-  it.effect("shows the chunk's number, title and counts", () =>
+  it.effect("shows the chunk's number, title, file count and line counts", () =>
     Effect.gen(function*() {
       const s = yield* opened(first.id, viewOf(first))
       s
         .expect(HtmlLocator.role("heading", { name: "src/a.ts" })).toExist()
         .expect(Locator.className("chunk-num")).toHaveText("01/01")
-        .expect(Locator.className("chunk-meta")).toHaveText("src/a.ts+3 −1")
+        .expect(Locator.className("chunk-meta")).toHaveText("1 file+3 −1")
     }))
 
   it.effect("approves the chunk on A at the hash and head on screen, then goes to the next chunk to approve", () =>

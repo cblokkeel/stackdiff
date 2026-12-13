@@ -17,7 +17,7 @@ import { RecordVisit } from "../../change/services/RecordVisit"
 import { CodeText } from "../../components/CodeText"
 import { EmptyState, NoChanges } from "../../components/EmptyState"
 import { Button, ButtonLink } from "../../kit/Button"
-import { twoDigits } from "../../kit/ChunkRow"
+import { fileCount, twoDigits } from "../../kit/ChunkRow"
 import { AppNavigation, AppRoute } from "../../routes"
 import "./ChunkPage.css"
 
@@ -90,7 +90,7 @@ const ChunkHeading = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary) =>
       chunk.summary !== null && h.p.class("chunk-summary").children(CodeText(h, chunk.summary)),
       ReliesOn(h, view, chunk),
       h.div.class("chunk-meta").children(
-        h.span(chunk.files[0]?.path ?? ""),
+        h.span(fileCount(chunk.files.length)),
         h.span(
           h.span.class("chunk-add").children(`+${chunk.adds}`),
           " ",
