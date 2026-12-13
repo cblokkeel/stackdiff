@@ -48,7 +48,7 @@ const view: ChangeView = {
 }
 
 const rowOf = (name: RegExp, part: string) =>
-  Locator.inside(HtmlLocator.role("link", { name }), Locator.className(part))
+  Locator.inside(Locator.attr("data-chunk", name), Locator.className(part))
 
 const rail = (props: { readonly at: RailAt }) =>
   HtmlScene.make(RailNoDeps, props).pipe(Effect.map((s) => s.shared(FilesFolded, false)))
@@ -195,7 +195,7 @@ describe("Rail", () => {
 
   const shipped = (number: number, chunk: ChunkSummary, status: PrStatus, next: NextStep = { _tag: "None" }): PrView => ({
     number: PrNumber.make(number),
-    url: "",
+    url: `https://github.com/acme/frames/pull/${number}`,
     head: `feature-${number}`,
     commit: CommitSha.make("c"),
     chunk: chunk.id,
@@ -216,10 +216,24 @@ describe("Rail", () => {
           shipped(1292, third, { _tag: "Closed" })
         ]
       })
-        .expect(rowOf(/a\.ts/, "cr-note")).toHaveText("merged in #1290")
+        .expect(rowOf(/a\.ts/, "pr-link")).toHaveText("merged in #1290 ↗")
         .expect(HtmlLocator.role("link", { name: /a\.ts/ })).toHaveAttribute("data-merged", "true")
-        .expect(rowOf(/b\.ts/, "cr-note")).toHaveText("in #1291")
-        .expect(rowOf(/c\.ts/, "cr-note")).toHaveText("closed in #1292")
+        .expect(rowOf(/b\.ts/, "pr-link")).toHaveText("in #1291 ↗")
+        .expect(rowOf(/c\.ts/, "pr-link")).toHaveText("closed in #1292 ↗")
+    }))
+
+  it.effect("opens a row's PR in a new tab, at the link stored when it opened, outside the link to the chunk", () =>
+    Effect.gen(function*() {
+      const onGraphite = { ...shipped(1291, second, { _tag: "Draft" }), url: "https://app.graphite.com/github/pr/acme/frames/1291" }
+      const s = yield* rail(at(second))
+      s.loaded("change", { ...view, prs: [shipped(1290, first, { _tag: "Draft" }), onGraphite] }).expectMount(ScrollIntoView())
+        .expect(HtmlLocator.role("link", { name: "in #1290" })).toHaveAttribute("href", "https://github.com/acme/frames/pull/1290")
+        .expect(HtmlLocator.role("link", { name: "in #1290" })).toHaveAttribute("target", "_blank")
+        .expect(HtmlLocator.role("link", { name: "in #1290" })).toHaveAttribute("title", "Open PR #1290 in GitHub")
+        .expect(HtmlLocator.role("link", { name: "in #1291" })).toHaveAttribute("href", onGraphite.url)
+        .expect(HtmlLocator.role("link", { name: "in #1291" })).toHaveAttribute("title", "Open PR #1291 in Graphite")
+        .expect(Locator.inside(HtmlLocator.role("link", { name: /a\.ts/ }), Locator.className("pr-link"))).toHaveCount(0)
+        .expect(Locator.inside(HtmlLocator.role("link", { name: /b\.ts/ }), Locator.className("pr-link"))).toHaveCount(0)
     }))
 
   it.effect("marks the chunks Push would rebuild while you hover it, and only those", () =>
@@ -315,7 +329,7 @@ describe("Rail", () => {
       const s = yield* rail(at(changed))
       s.loaded("change", { ...view, chunks: [first, changed, third] }).expectMount(ScrollIntoView())
         .expect(fold).toHaveText("2 files ⌄")
-        .expect(Locator.inside(Locator.className("rail-current-meta"), Locator.className("cr-changed"))).toHaveText("changed +2 −2")
+        .expect(rowOf(/b\.ts/, "cr-changed")).toHaveText("changed +2 −2")
     }))
 
   it.effect("shows no files when no chunk is open", () =>

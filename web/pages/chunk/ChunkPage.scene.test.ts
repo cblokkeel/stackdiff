@@ -3,8 +3,9 @@ import { Effect } from "effect"
 import { Component, Router } from "effect/ui"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
-import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, ReplyId } from "../../../src/domain/ids"
+import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, PrNumber, ReplyId } from "../../../src/domain/ids"
 import type { ChunkReview } from "../../../src/domain/review"
+import type { PrView } from "../../../src/domain/ship"
 import { type ChangeView, changeAt, type ChunkSummary } from "../../../src/domain/view"
 import { commentAt } from "../../change/components/testComments"
 import { RecordVisit } from "../../change/services/RecordVisit"
@@ -142,6 +143,34 @@ describe("ChunkPage", () => {
         .expect(HtmlLocator.role("heading", { name: "src/a.ts" })).toExist()
         .expect(Locator.className("chunk-num")).toHaveText("01/01")
         .expect(Locator.className("chunk-meta")).toHaveText("1 file+3 −1")
+    }))
+
+  it.effect("links the chunk's PR in a new tab, at the link stored when it opened", () =>
+    Effect.gen(function*() {
+      const shipped: PrView = {
+        number: PrNumber.make(30218),
+        url: "https://app.graphite.com/github/pr/acme/frames/30218",
+        head: "feature-a",
+        commit: CommitSha.make("c"),
+        chunk: first.id,
+        status: { _tag: "Draft" },
+        unreachable: null,
+        next: { _tag: "None" },
+        described: false
+      }
+      const pr = HtmlLocator.role("link", { name: "PR #30218" })
+      const s = yield* opened(first.id, { ...viewOf(first, third), prs: [shipped] })
+      s
+        .expect(pr).toHaveAttribute("href", shipped.url)
+        .expect(pr).toHaveAttribute("target", "_blank")
+        .expect(pr).toHaveAttribute("title", "Open PR #30218 in Graphite")
+        .expect(Locator.className("chunk-meta")).toHaveText("1 file+3 −1PR #30218 ↗")
+    }))
+
+  it.effect("shows no PR link on a chunk that is in no PR", () =>
+    Effect.gen(function*() {
+      const s = yield* opened(first.id, viewOf(first))
+      s.expect(Locator.className("pr-link")).toHaveCount(0)
     }))
 
   it.effect("approves the chunk on A at the hash and head on screen, then goes to the next chunk to approve", () =>

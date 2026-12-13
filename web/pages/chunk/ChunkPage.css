@@ -57,6 +57,12 @@
   font: var(--text-sm) var(--font-mono);
   color: var(--color-ink-faint);
 }
+.chunk-meta .pr-link {
+  color: var(--color-ink-muted);
+}
+.chunk-meta .pr-link:hover {
+  color: var(--color-ink);
+}
 .chunk-add {
   color: var(--color-add);
 }

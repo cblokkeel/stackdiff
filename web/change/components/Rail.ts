@@ -15,6 +15,7 @@ import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
 import { FileFocus, FileFocusMessage, type FileFocusState } from "./FileFocus"
 import { FilesFolded } from "./FilesFolded"
+import { PrLink } from "./PrLink"
 import { PushPreview } from "./PushPreview"
 import "./Rail.css"
 
@@ -62,9 +63,7 @@ const commentNote = (comments: ReadonlyArray<CommentView>, chunk: ChunkId) => {
   return open === 1 ? "1 comment" : `${open} comments`
 }
 
-const prNote = (prs: ReadonlyArray<PrView>, chunk: ChunkId) => {
-  const pr = prOf(prs, chunk)
-  if (pr === undefined) return undefined
+const prLabel = (pr: PrView) => {
   switch (pr.status?._tag) {
     case "Merged":
       return `merged in #${pr.number}`
@@ -73,11 +72,6 @@ const prNote = (prs: ReadonlyArray<PrView>, chunk: ChunkId) => {
     default:
       return `in #${pr.number}`
   }
-}
-
-const rowNote = (view: ChangeView, chunk: ChunkId) => {
-  const notes = [prNote(view.prs, chunk), commentNote(view.comments, chunk)].filter((note) => note !== undefined)
-  return notes.length === 0 ? undefined : notes.join(" · ")
 }
 
 const previewed = (prs: ReadonlyArray<PrView>, hovered: PrNumber | null) => {
@@ -123,34 +117,36 @@ interface RowContext {
 
 const Row = (h: RailH, chunk: ChunkSummary, view: ChangeView, { current, pushing, reading, folded }: RowContext) => {
   const isCurrent = chunk.id === current
+  const pr = prOf(view.prs, chunk.id)
+  const changed = changedTag(chunk, view.settings)
   const link = h.a.class("rail-link")
     .attr("href", AppRoute.Chunk.href({ params: { id: chunk.id } }))
     .attr("aria-current", isCurrent ? "page" : "false")
-    .attr("data-merged", String(prOf(view.prs, chunk.id)?.status?._tag === "Merged"))
+    .attr("data-merged", String(pr?.status?._tag === "Merged"))
     .attr("data-pushing", String(pushing.includes(chunk.id)))
-  const changed = changedTag(chunk, view.settings)
-  const note = rowNote(view, chunk.id)
-  const row = (isCurrent ? link.onMount(ScrollIntoView()) : link)
     .children(
       ChunkRow(h, {
         state: chunkRowState(chunk, current),
         num: chunk.num,
         title: chunk.title,
-        meta: isCurrent
-          ? null
-          : ChunkMeta(h, {
-            files: changed === undefined && h.span.class("cr-file").children(fileCount(chunk.files.length)),
-            changed,
-            note
-          }),
         adds: chunk.adds,
         dels: chunk.dels
       })
     )
-  return h.div.key(chunk.id).class("rail-item").children(
-    row,
-    isCurrent && h.div.class("rail-current-meta").children(
-      ChunkMeta(h, { files: FilesToggle(h, chunk.files.length, folded), changed, note })
+  const files = isCurrent
+    ? FilesToggle(h, chunk.files.length, folded)
+    : changed === undefined && h.span.class("cr-file").children(fileCount(chunk.files.length))
+  return h.div.key(chunk.id).class("rail-item").attr("data-chunk", chunk.id).children(
+    h.div.class("rail-row").children(
+      isCurrent ? link.onMount(ScrollIntoView()) : link,
+      h.div.class("rail-row-meta").children(
+        ChunkMeta(h, {
+          files,
+          changed,
+          pr: pr !== undefined && PrLink(h, pr, prLabel(pr)),
+          note: commentNote(view.comments, chunk.id)
+        })
+      )
     ),
     isCurrent && !folded && Files(h, chunk, reading)
   )

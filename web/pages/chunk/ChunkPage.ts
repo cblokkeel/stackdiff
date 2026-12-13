@@ -6,9 +6,11 @@ import { WriteApproval, WriteUnapproval } from "../../../src/api/Api"
 import { Anchor, type CommentView, type LineRange, placeOf } from "../../../src/domain/comments"
 import { ChunkId, ReplyId } from "../../../src/domain/ids"
 import { ChangeAt, type Changed, type ChunkReview, type DiffSettings, nextToApprove, onlyWhitespaceChanged } from "../../../src/domain/review"
+import { prOf } from "../../../src/domain/ship"
 import { changeAt, type ChangeView, type ChunkSummary, neighbour, readOnly } from "../../../src/domain/view"
 import { ChunkDiff } from "../../change/components/ChunkDiff"
 import { FixDiff } from "../../change/components/FixDiff"
+import { PrLink } from "../../change/components/PrLink"
 import { RemovedChunkComments } from "../../change/components/RemovedChunkComments"
 import { SendButton } from "../../change/components/SendButton"
 import { LiveChange } from "../../change/queries/LiveChange"
@@ -79,6 +81,11 @@ const ReliesOn = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary) => {
     )
 }
 
+const ChunkPr = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary) => {
+  const pr = prOf(view.prs, chunk.id)
+  return pr !== undefined && PrLink(h, pr, `PR #${pr.number}`)
+}
+
 const ChunkHeading = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary) =>
   h.header.class("chunk-head").children(
     h.div.class("chunk-num").children(
@@ -95,7 +102,8 @@ const ChunkHeading = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary) =>
           h.span.class("chunk-add").children(`+${chunk.adds}`),
           " ",
           h.span.class("chunk-del").children(`−${chunk.dels}`)
-        )
+        ),
+        ChunkPr(h, view, chunk)
       )
     )
   )

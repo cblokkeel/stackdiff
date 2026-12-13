@@ -11,6 +11,7 @@ import {
   type Fetched,
   type GitHubPr,
   graphiteLink,
+  prSite,
   type NextStep,
   numberRanges,
   isBranchName,
@@ -792,4 +793,10 @@ describe("graphiteLink (a PR Graphite opened links to Graphite's page)", () => {
   for (const [name, url, expected] of cases) {
     it(name, () => assert.strictEqual(graphiteLink(url), expected))
   }
+})
+
+describe("prSite (where a PR's link opens)", () => {
+  it("names Graphite for a Graphite link", () =>
+    assert.strictEqual(prSite("https://app.graphite.com/github/pr/acme/frames/30218"), "Graphite"))
+  it("names GitHub for any other link", () => assert.strictEqual(prSite("https://github.com/acme/frames/pull/7"), "GitHub"))
 })

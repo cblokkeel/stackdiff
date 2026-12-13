@@ -528,6 +528,8 @@ export const graphiteLink = (githubUrl: string) => {
   return match === null ? githubUrl : `https://app.graphite.com/github/pr/${match[1]}/${match[2]}/${match[3]}`
 }
 
+export const prSite = (url: string) => url.startsWith("https://app.graphite.com/") ? "Graphite" : "GitHub"
+
 export const PrToDescribe = Schema.Struct({
   number: PrNumber,
   branch: Schema.String,
