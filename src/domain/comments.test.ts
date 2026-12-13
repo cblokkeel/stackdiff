@@ -177,6 +177,17 @@ describe("placeComment", () => {
     )
   })
 
+  it("keeps a comment in the chunk it was written in when another chunk changed its lines, and moves it there once its own chunk drops the file", () => {
+    const writer = { id: ChunkId.make("lower-half"), files: [modified(hunk(90, 90, [" x", "+y", " z"]))] }
+    const onOthersLines = { ...comment, chunk: writer.id, range: { side: "new" as const, start: 48, end: 50 } }
+    const at = (chunkId: ChunkId): Place => ({ chunk: chunkId, path, range: onOthersLines.range })
+
+    assert.deepStrictEqual(
+      [placeComment(onOthersLines, undefined, [chunk, writer]), placeComment(onOthersLines, undefined, [chunk, { ...writer, files: [] }])],
+      [{ exact: at(writer.id), near: at(writer.id) }, { exact: at(chunk.id), near: at(chunk.id) }]
+    )
+  })
+
   it("when a commit replaced its lines, has no exact place but sits at the lines that replaced them", () => {
     const fixed = { ...chunk, files: [modified(hunk(48, 48, [" a", "+b2", " e"]))] }
     const fix = { files: [modified(hunk(48, 48, [" a", "-b", "-c", "-d", "+b2", " e"]))] }

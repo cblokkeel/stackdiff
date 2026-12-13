@@ -275,7 +275,7 @@ export const placeComment = (
   const writtenIn = chunks.find((chunk) => chunk.id === comment.chunk)
   const inChunk = (anchor: Anchor | null): Place | null => {
     if (anchor === null) return null
-    const chunk = ownerOf(chunks, anchor) ?? (writtenIn !== undefined && showsFile(writtenIn.files, anchor) ? writtenIn.id : undefined)
+    const chunk = writtenIn !== undefined && showsFile(writtenIn.files, anchor) ? writtenIn.id : ownerOf(chunks, anchor)
     return chunk === undefined ? null : { chunk, ...anchor }
   }
   if (moves === undefined) {
