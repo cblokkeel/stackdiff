@@ -1,12 +1,23 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { Added, type Hunk, Renamed } from "./diff"
-import type { Comment, Reply } from "./comments"
+import type { Comment, CommentState, CommentView, Reply } from "./comments"
 import type { ChatEntry } from "./chat"
 import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, MessageId, ReplyId, SessionId } from "./ids"
 import { defaultDiffSettings, type Page, type ReviewFacts } from "./review"
 import { perFileStack } from "./stack"
-import { ChangeView, changeView, type ChatLine, chatOn, fixedElsewhere, fromRemovedChunks, landing } from "./view"
+import {
+  ChangeView,
+  changeView,
+  type ChatLine,
+  chatOn,
+  fixedElsewhere,
+  fromRemovedChunks,
+  landing,
+  openThreads,
+  threadGroups,
+  threadLabel
+} from "./view"
 
 const noFacts: ReviewFacts = {
   approvals: [],
@@ -324,4 +335,62 @@ describe("chatOn (S-10, §12 removed chunks)", () => {
   for (const [name, at, page, expected] of cases) {
     it(name, () => assert.deepStrictEqual(shown(chatOn(at, page)), expected))
   }
+})
+
+describe("threadGroups (Threads tab)", () => {
+  const [batchChunk, commitChunk] = view.chunks
+  const path = FilePath.make("src/commit.ts")
+  const range = { side: "new" as const, start: 1, end: 1 }
+  const placeIn = (chunk: ChunkId) => ({ chunk, path, range })
+  const thread = (id: string, chunk: ChunkId, state: CommentState, unsent = false): CommentView => ({
+    id: CommentId.make(id),
+    chunk,
+    path,
+    range,
+    commit: CommitSha.make("bbb"),
+    lines: ["commit()"],
+    body: id,
+    createdAt: 0,
+    replies: [],
+    state,
+    unsent,
+    deletable: unsent,
+    fixedIn: []
+  })
+  const commitId = commitChunk!.id
+  const batchId = batchChunk!.id
+  const gone = ChunkId.make("gone")
+  const at: ChangeView = {
+    ...view,
+    comments: [
+      thread("resolved", commitId, { _tag: "Resolved", place: placeIn(commitId) }),
+      thread("outdated", commitId, { _tag: "Outdated" }),
+      thread("sent", commitId, { _tag: "Sent", place: placeIn(commitId) }),
+      thread("unsent", batchId, { _tag: "Open", place: placeIn(batchId) }, true),
+      thread("on a removed chunk", gone, { _tag: "Open", place: placeIn(gone) })
+    ]
+  }
+
+  it("groups threads by chunk in stack order, open before outdated, resolved apart, a removed chunk's last", () => {
+    assert.deepStrictEqual(
+      threadGroups(at).map((group) => [group.chunk?.num ?? null, group.open.map((c) => String(c.id)), group.resolved.map((c) => String(c.id))]),
+      [
+        [1, ["unsent"], []],
+        [2, ["sent", "outdated"], ["resolved"]],
+        [null, ["on a removed chunk"], []]
+      ]
+    )
+  })
+
+  it("leaves out chunks without threads", () => {
+    assert.deepStrictEqual(threadGroups(view), [])
+  })
+
+  it("counts open threads: not outdated or resolved ones", () => {
+    assert.strictEqual(openThreads(at), 3)
+  })
+
+  it("labels each thread by its state, and unsent ones as unsent", () => {
+    assert.deepStrictEqual(at.comments.map(threadLabel), ["resolved", "outdated", "sent", "unsent", "open"])
+  })
 })

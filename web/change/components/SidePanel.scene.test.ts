@@ -1,0 +1,104 @@
+import { describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
+import type { CommentView } from "../../../src/domain/comments"
+import { ChunkId, CommitSha, ContentHash } from "../../../src/domain/ids"
+import type { Page } from "../../../src/domain/review"
+import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
+import { AppRoute, linesHref } from "../../routes"
+import { SidePanelNoDeps } from "./SidePanel"
+import { commentAt, commitChunk, commitPath, openAt } from "./testComments"
+
+const chunk = (num: number, id: ChunkId, title: string): ChunkSummary => ({
+  id,
+  hash: ContentHash.make(`hash-${num}`),
+  num,
+  title,
+  summary: null,
+  dependsOn: [],
+  files: [],
+  review: { _tag: "Unreviewed" },
+  adds: 1,
+  dels: 0
+})
+
+const batchChunk = ChunkId.make("file:src/frames/batch.ts")
+
+const viewWith = (comments: ReadonlyArray<CommentView>): ChangeView => ({
+  branch: "feature",
+  base: { ref: "main", sha: CommitSha.make("base") },
+  head: CommitSha.make("a1c9e2f"),
+  untracked: [],
+  chunker: { _tag: "PerFile" },
+  overview: null,
+  chunks: [chunk(1, batchChunk, "src/frames/batch.ts"), chunk(2, commitChunk, "src/frames/commit.ts")],
+  totals: { files: 2, adds: 2, dels: 0 },
+  progress: { approved: 0, total: 2 },
+  comments,
+  unsent: comments.filter((comment) => comment.unsent).length,
+  chat: [],
+  session: null,
+  prs: [],
+  verdict: { _tag: "Open" },
+  settings: { layout: "unified", whitespace: "show" },
+  lastVisit: null
+})
+
+const page: Page = { _tag: "Chunk", id: batchChunk }
+const open = { ...openAt("c1", 41, 43), body: "why not keep the enum check?\nIt guarded nulls." }
+const unsent = { ...openAt("c2", 12, 12), unsent: true, body: "Retry on conflict" }
+const resolved = commentAt("c3", { _tag: "Resolved", place: null })
+const outdated = commentAt("c4", { _tag: "Outdated" })
+const threadsTab = HtmlLocator.role("tab", { name: /Threads/ })
+const rows = Locator.className("thread-row")
+
+describe("SidePanel", () => {
+  it.effect("shows Chat first, with the open thread count on the Threads tab", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(SidePanelNoDeps, { page })
+      s.loaded("change", viewWith([open, unsent, resolved, outdated]))
+        .expect(HtmlLocator.role("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true")
+        .expect(threadsTab).toHaveText("Threads2")
+        .expect(rows).toHaveCount(0)
+    }))
+
+  it.effect("lists threads by chunk, open first, outdated marked, and links each to its lines", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(SidePanelNoDeps, { page })
+      s.loaded("change", viewWith([outdated, open, unsent, resolved]))
+        .click(threadsTab)
+        .expect(threadsTab).toHaveAttribute("aria-selected", "true")
+        .expect(Locator.className("threads-chunk")).toHaveText("02src/frames/commit.ts")
+        .expect(Locator.className("threads-rows")).toHaveText(
+          "●commit.ts:41–43open“why not keep the enum check?”"
+            + "●commit.ts:12unsent“Retry on conflict”"
+            + "●commit.ts:2–3outdated“VersionConflict should carry frameId”"
+        )
+        .expect(HtmlLocator.role("link", { name: /commit\.ts:41–43/ }))
+        .toHaveAttribute("href", linesHref(commitChunk, { path: commitPath, range: open.range }))
+        .expect(HtmlLocator.role("link", { name: /outdated/ })).toHaveAttribute("href", AppRoute.Chunk.href({ params: { id: commitChunk } }))
+    }))
+
+  it.effect("folds resolved threads under a toggle", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(SidePanelNoDeps, { page })
+      const toggle = HtmlLocator.role("button", { name: "1 resolved" })
+      s.loaded("change", viewWith([open, resolved]))
+        .click(threadsTab)
+        .expect(rows).toHaveCount(1)
+        .expect(toggle).toHaveAttribute("aria-expanded", "false")
+        .click(toggle)
+        .expect(rows).toHaveCount(2)
+        .expect(Locator.inside(Locator.attr("data-state", "resolved"), Locator.className("thread-row-at"))).toHaveText("commit.ts:2–3")
+    }))
+
+  it.effect("says how to start a thread when there is none", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(SidePanelNoDeps, { page })
+      s.loaded("change", viewWith([]))
+        .click(threadsTab)
+        .expect(threadsTab).toHaveText("Threads0")
+        .expect(Locator.className("threads-empty")).toHaveText("No threads yet. Select lines in the diff to comment on them.")
+    }))
+})

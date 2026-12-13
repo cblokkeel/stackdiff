@@ -4,9 +4,9 @@ import { Html, HtmlHead } from "effect/ui/html"
 import "./App.css"
 import type { Page } from "../src/domain/review"
 import { AskInChat } from "./change/components/AskInChat"
-import { ChatPanel } from "./change/components/ChatPanel"
 import { PushPreview } from "./change/components/PushPreview"
 import { Rail, type RailAt } from "./change/components/Rail"
+import { SidePanel } from "./change/components/SidePanel"
 import { TopBar } from "./change/components/TopBar"
 import { EmptyState } from "./components/EmptyState"
 import { ChunkPage } from "./pages/chunk/ChunkPage"
@@ -70,7 +70,7 @@ const AppNoDeps = Html.component({
               })
           })
         ),
-        chat !== null && ChatPanel(h, { key: `chat ${AppRoute.printPath(route)}`, props: { page: chat } })
+        chat !== null && SidePanel(h, { key: "side", props: { page: chat } })
       )
     )
   }

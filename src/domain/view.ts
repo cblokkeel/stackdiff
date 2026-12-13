@@ -7,6 +7,7 @@ import {
   CommentView,
   type FixSite,
   fixOf,
+  isOpen,
   needsSend,
   openCommentsIn,
   placeOf,
@@ -205,6 +206,49 @@ export const landing = (view: ChangeView): Page | undefined => {
 
 export const fromRemovedChunks = (view: ChangeView): ReadonlyArray<CommentView> =>
   view.comments.filter((comment) => !view.chunks.some((chunk) => chunk.id === shownIn(comment)))
+
+export interface ThreadGroup {
+  readonly chunk: ChunkSummary | null
+  readonly open: ReadonlyArray<CommentView>
+  readonly resolved: ReadonlyArray<CommentView>
+}
+
+const inState = (comments: ReadonlyArray<CommentView>, tag: CommentView["state"]["_tag"]) =>
+  comments.filter((comment) => comment.state._tag === tag)
+
+const threadGroup = (chunk: ChunkSummary | null, comments: ReadonlyArray<CommentView>): ThreadGroup => ({
+  chunk,
+  open: [...comments.filter((comment) => isOpen(comment.state)), ...inState(comments, "Outdated")],
+  resolved: inState(comments, "Resolved")
+})
+
+export const threadGroups = (view: ChangeView): ReadonlyArray<ThreadGroup> =>
+  [
+    ...view.chunks.map((chunk) => threadGroup(chunk, view.comments.filter((comment) => shownIn(comment) === chunk.id))),
+    threadGroup(null, fromRemovedChunks(view))
+  ].filter((group) => group.open.length + group.resolved.length > 0)
+
+export const openThreads = (view: ChangeView) => view.comments.filter((comment) => isOpen(comment.state)).length
+
+export type ThreadLabel = "unsent" | "open" | "sent" | "asked" | "addressed" | "outdated" | "resolved"
+
+export const threadLabel = (comment: CommentView): ThreadLabel => {
+  if (comment.unsent) return "unsent"
+  switch (comment.state._tag) {
+    case "Open":
+      return "open"
+    case "Sent":
+      return "sent"
+    case "Asked":
+      return "asked"
+    case "Addressed":
+      return "addressed"
+    case "Outdated":
+      return "outdated"
+    case "Resolved":
+      return "resolved"
+  }
+}
 
 const samePage = (a: Page, b: Page) =>
   a._tag === "Overview" ? b._tag === "Overview" : b._tag === "Chunk" && b.id === a.id

@@ -116,8 +116,7 @@ const Panel = (h: Html.H<ChatPanelMessage>, view: ChangeView, page: Page, model:
   const off = chatOff(view)
   const context = contextOf(view, page)
   const about = page._tag === "Overview" ? "the whole change" : "this chunk"
-  return h.aside.class("chat").attr("aria-label", "Chat").children(
-    h.header.class("chat-head").children(h.h2.class("chat-title").children("Chat")),
+  return h.section.class("chat").attr("aria-label", "Chat").children(
     h.div.class("chat-scroll").children(
       h.div.class("chat-lines").children(
         lines.length === 0 && agent !== null && h.p.class("chat-empty").children(`Ask ${agent} about ${about}. The answer shows here.`),
@@ -193,7 +192,7 @@ export const ChatPanelNoDeps = Html.component({
   view: (h, model) =>
     AsyncResult.isSuccess(h.queries.change)
       ? Panel(h, h.queries.change.value, h.props.page, model)
-      : h.aside.class("chat").attr("aria-label", "Chat")
+      : h.section.class("chat").attr("aria-label", "Chat")
 })
 
 export const ChatPanel = ChatPanelNoDeps.pipe(
