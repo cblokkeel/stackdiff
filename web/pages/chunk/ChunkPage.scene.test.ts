@@ -194,6 +194,17 @@ describe("ChunkPage", () => {
         .expect(HtmlLocator.role("button", { name: "Full chunk" })).toHaveAttribute("aria-pressed", "true")
     }))
 
+  it.effect("does not flag a chunk where only whitespace changed since approval while whitespace is hidden", () =>
+    Effect.gen(function*() {
+      const spaced = chunk(1, "src/a.ts", { _tag: "Changed", since: CommitSha.make("3e1a9f0aaaa"), interdiff: { adds: 0, dels: 0 } })
+      const next = chunk(2, "src/b.ts", { _tag: "Changed", since: CommitSha.make("3e1a9f0aaaa"), interdiff: { adds: 0, dels: 0 } })
+      const hidden = { ...viewOf(spaced, next), settings: { layout: "unified", whitespace: "hide" } } as const
+      const s = yield* opened(spaced.id, hidden)
+      s
+        .expect(HtmlLocator.role("status")).toHaveCount(0)
+        .expect(HtmlLocator.role("link", { name: /^Next: src\/b\.ts/ })).toExist()
+    }))
+
   it.effect("shows the full chunk when the approved commit is gone", () =>
     Effect.gen(function*() {
       const changed = chunk(1, "src/a.ts", { _tag: "Changed", since: CommitSha.make("deadbeef00"), interdiff: null })

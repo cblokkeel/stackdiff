@@ -4,7 +4,7 @@ import { Command, Component, Mount, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { ChunkId } from "../../../src/domain/ids"
 import { askedIn, type CommentView, openCommentsIn } from "../../../src/domain/comments"
-import { firstToApprove } from "../../../src/domain/review"
+import { type DiffSettings, firstToApprove, shownAsChanged } from "../../../src/domain/review"
 import { prOf, type PrView } from "../../../src/domain/ship"
 import { type ChangeView, type Chunker, type ChunkSummary, neighbour } from "../../../src/domain/view"
 import { ChunkRow, type ChunkRowState, fileCount } from "../../kit/ChunkRow"
@@ -40,8 +40,8 @@ export const chunkRowState = (chunk: ChunkSummary, current: ChunkId | null): Chu
   return chunk.review._tag === "Approved" ? "approved" : "unreviewed"
 }
 
-const rowMeta = (chunk: ChunkSummary) => {
-  if (chunk.review._tag !== "Changed") return fileCount(chunk.files.length)
+const rowMeta = (chunk: ChunkSummary, settings: DiffSettings) => {
+  if (!shownAsChanged(chunk.review, settings)) return fileCount(chunk.files.length)
   const { interdiff } = chunk.review
   return interdiff === null ? "changed since approval" : `+${interdiff.adds} −${interdiff.dels} since approval`
 }
@@ -83,7 +83,7 @@ const Row = <M>(h: Html.H<M>, chunk: ChunkSummary, view: ChangeView, current: Ch
         state: chunkRowState(chunk, current),
         num: chunk.num,
         title: chunk.title,
-        meta: rowMeta(chunk),
+        meta: rowMeta(chunk, view.settings),
         note: rowNote(view, chunk.id),
         adds: chunk.adds,
         dels: chunk.dels

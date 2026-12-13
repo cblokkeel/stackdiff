@@ -8,9 +8,11 @@ import {
   chunkReview,
   commitsIn,
   type Counts,
+  type DiffSettings,
   firstToApprove,
   nextToApprove,
-  progress
+  progress,
+  shownAsChanged
 } from "./review"
 
 const id = ChunkId.make
@@ -52,6 +54,25 @@ describe("changedSinceApproval", () => {
 
     assert.deepStrictEqual(changedSinceApproval(chunks, approvals), [{ chunk: chunks[0], since: approvedAt }])
   })
+})
+
+describe("shownAsChanged: a chunk changed since approval is flagged unless only hidden whitespace changed", () => {
+  const hide = { layout: "unified", whitespace: "hide" } as const
+  const show = { layout: "unified", whitespace: "show" } as const
+  const cases: ReadonlyArray<readonly [string, ChunkReview, DiffSettings, boolean]> = [
+    ["never approved", unreviewed, hide, false],
+    ["still approved", approved, hide, false],
+    ["code changed, whitespace hidden", changed({ adds: 1, dels: 1 }), hide, true],
+    ["only whitespace changed, whitespace hidden", changed({ adds: 0, dels: 0 }), hide, false],
+    ["only whitespace changed, whitespace shown", changed({ adds: 0, dels: 0 }), show, true],
+    ["the approved commit is gone, so nothing tells us it was only whitespace", changed(null), hide, true]
+  ]
+
+  for (const [name, review, settings, expected] of cases) {
+    it(name, () => {
+      assert.strictEqual(shownAsChanged(review, settings), expected)
+    })
+  }
 })
 
 const stack = (...reviews: ReadonlyArray<ChunkReview>) =>

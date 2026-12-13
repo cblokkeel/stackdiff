@@ -69,6 +69,13 @@ export const chunkReview = (
   return { _tag: "Changed", since: approval.head, interdiff: interdiffs.get(chunk.id) ?? null }
 }
 
+export type Changed = Extract<ChunkReview, { _tag: "Changed" }>
+
+const nothingShown = (counts: Counts | null) => counts !== null && counts.adds === 0 && counts.dels === 0
+
+export const shownAsChanged = (review: ChunkReview, settings: DiffSettings): review is Changed =>
+  review._tag === "Changed" && !(settings.whitespace === "hide" && nothingShown(review.interdiff))
+
 const toApprove = (chunk: Reviewable) => chunk.review._tag !== "Approved"
 
 export const allApproved = (chunks: ReadonlyArray<Reviewable>) => chunks.length > 0 && !chunks.some(toApprove)

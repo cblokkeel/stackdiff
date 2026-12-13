@@ -5,7 +5,7 @@ import { Html, HtmlSubscription } from "effect/ui/html"
 import { WriteApproval, WriteUnapproval } from "../../../src/api/Api"
 import { Anchor } from "../../../src/domain/comments"
 import { ChunkId } from "../../../src/domain/ids"
-import { ChangeAt, type ChunkReview, nextToApprove } from "../../../src/domain/review"
+import { ChangeAt, type Changed, type DiffSettings, nextToApprove, shownAsChanged } from "../../../src/domain/review"
 import { changeAt, type ChangeView, type ChunkSummary, neighbour, readOnly } from "../../../src/domain/view"
 import { ChunkDiff } from "../../change/components/ChunkDiff"
 import { RemovedChunkComments } from "../../change/components/RemovedChunkComments"
@@ -117,7 +117,7 @@ const shortSha = (sha: string) => sha.slice(0, 7)
 
 const ChangedBanner = <M>(
   h: Html.H<M>,
-  review: Extract<ChunkReview, { _tag: "Changed" }>,
+  review: Changed,
   showing: Showing,
   choose: (showing: Showing) => M
 ) =>
@@ -142,12 +142,13 @@ const ChangedBanner = <M>(
       })
   )
 
-const sinceFor = (chunk: ChunkSummary, showing: Showing) =>
-  chunk.review._tag === "Changed" && chunk.review.interdiff !== null && showing === "interdiff"
+const sinceFor = (chunk: ChunkSummary, settings: DiffSettings, showing: Showing) =>
+  shownAsChanged(chunk.review, settings) && chunk.review.interdiff !== null && showing === "interdiff"
     ? chunk.review.since
     : null
 
-const nextLabel = (next: ChunkSummary) => `${next.review._tag === "Changed" ? "Next changed" : "Next"}: ${next.title}`
+const nextLabel = (next: ChunkSummary, settings: DiffSettings) =>
+  `${shownAsChanged(next.review, settings) ? "Next changed" : "Next"}: ${next.title}`
 
 const Actions = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary, onApprove: M) => {
   const next = neighbour(view.chunks, chunk.id, 1)
@@ -164,7 +165,7 @@ const Actions = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary, onAppro
     next !== undefined &&
       ButtonLink(h, {
         tone: "secondary",
-        label: nextLabel(next),
+        label: nextLabel(next, view.settings),
         kbd: "J",
         href: AppRoute.Chunk.href({ params: { id: next.id } })
       })
@@ -228,7 +229,7 @@ export const ChunkPageNoDeps = Html.component({
         if (chunk === undefined) return Missing(h, view)
         return h.article.class("chunk").children(
           ChunkHeading(h, view, chunk),
-          chunk.review._tag === "Changed" &&
+          shownAsChanged(chunk.review, view.settings) &&
             ChangedBanner(h, chunk.review, model.showing, (showing) => ChunkPageMessage.ChoseShowing({ showing })),
           ChunkDiff(h, {
             key: chunk.hash,
@@ -236,7 +237,7 @@ export const ChunkPageNoDeps = Html.component({
               chunk: chunk.id,
               hash: chunk.hash,
               head: view.head,
-              since: sinceFor(chunk, model.showing),
+              since: sinceFor(chunk, view.settings, model.showing),
               shown: h.props.shown,
               ...view.settings
             }

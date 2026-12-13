@@ -107,6 +107,17 @@ describe("Rail", () => {
         .expect(rowOf(/c\.ts/, "cr-file")).toHaveText("+1 −1 since approval")
     }))
 
+  it.effect("shows the file count when only whitespace changed since approval and whitespace is hidden", () =>
+    Effect.gen(function*() {
+      const spaced = { ...third, review: { _tag: "Changed" as const, since: CommitSha.make("old"), interdiff: { adds: 0, dels: 0 } } }
+      const chunks = [first, second, spaced]
+      const s = yield* HtmlScene.make(RailNoDeps, at(second))
+      s.loaded("change", { ...view, chunks, settings: { layout: "unified", whitespace: "hide" } }).expectMount(ScrollIntoView())
+        .expect(rowOf(/c\.ts/, "cr-file")).toHaveText("1 file")
+        .loaded("change", { ...view, chunks, settings: { layout: "unified", whitespace: "show" } })
+        .expect(rowOf(/c\.ts/, "cr-file")).toHaveText("+0 −0 since approval")
+    }))
+
   it.effect("ignores J while typing in a field", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(RailNoDeps, at(first))

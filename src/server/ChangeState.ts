@@ -305,9 +305,10 @@ export class ChangeState extends Context.Service<ChangeState, {
           yield* git.keep([...commitsIn(facts), ...quotedCommits(chat), ...plan]).pipe(
             Effect.catch((error) => Effect.logWarning("stackdiff could not keep the review's commits", error))
           )
+          const settings = yield* store.diffSettings
           const interdiffs = new Map(
             yield* Effect.forEach(changedSinceApproval(stack.chunks, facts.approvals), ({ chunk, since }) =>
-              git.diff({ from: since, to: position.head, whitespace: "show", paths: pathsOf(chunk.files) }).pipe(
+              git.diff({ from: since, to: position.head, whitespace: settings.whitespace, paths: pathsOf(chunk.files) }).pipe(
                 Effect.map((diff) => [chunk.id, lineCounts(clipToChunk(stack, chunk, diff.files))] as const),
                 Effect.orElseSucceed(() => [chunk.id, null] as const)
               ))
@@ -332,7 +333,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             fixes: yield* fixesIn(seen, facts.replies),
             presence: session === null ? { listening: false, returned: null } : yield* presenceOf(session.id),
             github: yield* Ref.get(github),
-            settings: yield* store.diffSettings
+            settings
           })
           return { view, session }
         })
