@@ -30,6 +30,9 @@ export const Renamed = Schema.TaggedStruct("Renamed", {
 export const FileDiff = Schema.Union([Added, Deleted, Modified, Renamed])
 export type FileDiff = typeof FileDiff.Type
 
+export const ChunkFile = Schema.Struct({ file: FileDiff, oldText: Schema.String, newText: Schema.String })
+export type ChunkFile = typeof ChunkFile.Type
+
 export const Diff = Schema.Struct({ files: Schema.Array(FileDiff) })
 export type Diff = typeof Diff.Type
 

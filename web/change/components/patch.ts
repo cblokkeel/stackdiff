@@ -1,4 +1,5 @@
-import type { FileDiff, Hunk, Line } from "../../../src/domain/diff"
+import { processFile } from "@pierre/diffs"
+import type { ChunkFile, FileDiff, Hunk, Line } from "../../../src/domain/diff"
 
 const oldPath = (file: FileDiff) => file._tag === "Renamed" ? file.from : file.path
 
@@ -33,4 +34,13 @@ const hunkText = (hunk: Hunk) => [
 export const toPatch = (file: FileDiff): string => {
   const body = file.hunks.length === 0 ? [] : [...fileNames(file), ...file.hunks.flatMap(hunkText)]
   return `${[...gitHeader(file), ...body].join("\n")}\n`
+}
+
+export const toPierreDiff = ({ file, oldText, newText }: ChunkFile) => {
+  const diff = processFile(toPatch(file), {
+    oldFile: { name: oldPath(file), contents: oldText },
+    newFile: { name: file.path, contents: newText }
+  })
+  if (diff === undefined) throw new Error(`The patch for ${file.path} has no file in it`)
+  return diff
 }

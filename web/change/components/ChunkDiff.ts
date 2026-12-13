@@ -1,4 +1,4 @@
-import { FileDiff as DiffView, getSingularPatch, type SelectedLineRange } from "@pierre/diffs"
+import { FileDiff as DiffView, type SelectedLineRange } from "@pierre/diffs"
 import { Effect, Layer, Option, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, Mount, UiSchema, type View } from "effect/ui"
@@ -14,7 +14,7 @@ import {
   shownIn,
   type Side
 } from "../../../src/domain/comments"
-import { type FileDiff, lineCounts } from "../../../src/domain/diff"
+import { ChunkFile, type FileDiff, lineCounts } from "../../../src/domain/diff"
 import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
 import { type ChangeAt, DiffSettings } from "../../../src/domain/review"
 import { changeAt, listeningAgent } from "../../../src/domain/view"
@@ -27,7 +27,7 @@ import { chatOff } from "./ChatPanel"
 import "./ChunkDiff.css"
 import { CommentComposer, nextFrame } from "./CommentComposer"
 import { CommentThread } from "./CommentThread"
-import { toPatch } from "./patch"
+import { toPierreDiff } from "./patch"
 import { ScrollIntoView } from "./Rail"
 import { syntaxTheme } from "./syntaxTheme"
 
@@ -49,6 +49,7 @@ const optionsFor = (layout: typeof Layout.Type, events: DiffEvents) => ({
   diffStyle: layout,
   diffIndicators: "classic" as const,
   hunkSeparators: "metadata" as const,
+  collapsedContextThreshold: 0,
   disableFileHeader: true,
   enableLineSelection: true,
   ...events
@@ -69,7 +70,7 @@ export const RenderDiff = Mount.makeStream(
   "RenderDiff",
   {
     args: {
-      patch: Schema.String,
+      file: ChunkFile,
       layout: Layout,
       annotations: Schema.Array(Annotation),
       selection: Schema.NullOr(LineRange),
@@ -97,7 +98,7 @@ export const RenderDiff = Mount.makeStream(
         Effect.sync(() => new DiffView(optionsFor("unified", events))),
         (view) => Effect.sync(() => view.cleanUp())
       )
-      yield* Stream.runForEach(changes, ({ patch, layout, annotations, selection, reveal }) =>
+      yield* Stream.runForEach(changes, ({ file, layout, annotations, selection, reveal }) =>
         Effect.sync(() => {
           if (reveal !== null && !sameRange(reveal, revealed)) {
             revealed = reveal
@@ -105,7 +106,7 @@ export const RenderDiff = Mount.makeStream(
           }
           view.setOptions(optionsFor(layout, events))
           view.render({
-            fileDiff: getSingularPatch(patch),
+            fileDiff: toPierreDiff(file),
             fileContainer: node,
             lineAnnotations: [...annotations],
             forceRender: true
@@ -159,7 +160,7 @@ const slotsOf = <M, R>(inline: ReadonlyArray<Inline<M, R>>): ReadonlyArray<Slot<
 }
 
 const File = <M, R>(h: Html.H<M>, input: {
-  readonly file: FileDiff
+  readonly chunkFile: ChunkFile
   readonly untracked: boolean
   readonly collapsed: boolean
   readonly toggled: M
@@ -169,20 +170,21 @@ const File = <M, R>(h: Html.H<M>, input: {
   readonly reveal: LineRange | null
   readonly selected: (range: LineRange) => M
 }) => {
+  const { file } = input.chunkFile
   const slots = slotsOf(input.inline)
   const header = FileHeader(h, {
-    path: shownPath(input.file),
-    ...lineCounts([input.file]),
+    path: shownPath(file),
+    ...lineCounts([file]),
     untracked: input.untracked,
     collapsed: input.collapsed,
     onToggle: input.toggled
   })
-  return h.section.key(input.file.path).class("chunk-file").children(
+  return h.section.key(file.path).class("chunk-file").children(
     input.collapsed ? header.onMount(ScrollIntoView()) : header,
     DiffsContainer(h).class("chunk-file-diff").attr("hidden", input.collapsed ? "hidden" : undefined)
       .onMount(
         RenderDiff({
-          patch: toPatch(input.file),
+          file: input.chunkFile,
           layout: input.layout,
           annotations: slots.map((slot) => ({ side: pierreSide(slot.side), lineNumber: slot.line })),
           selection: input.selection,
@@ -267,23 +269,24 @@ export const ChunkDiffNoDeps = Html.component({
             ? "This chunk changed. Loading the new version…"
             : "Couldn't load the diff."
         ),
-      onSuccess: ({ value: files }) => {
-        if (files.length === 0) return h.p.class("chunk-diff-note").children(emptyNote(h.props))
+      onSuccess: ({ value: chunkFiles }) => {
+        if (chunkFiles.length === 0) return h.p.class("chunk-diff-note").children(emptyNote(h.props))
         const change = view === undefined ? null : changeAt(view)
         const agent = view === undefined ? null : listeningAgent(view)
         const off = view === undefined ? null : chatOff(view)
         const here = view?.comments.filter((comment) => shownIn(comment) === h.props.chunk) ?? []
-        const placed = files.map((file) => placedOn(file, here, h.props.since))
+        const placed = chunkFiles.map(({ file }) => placedOn(file, here, h.props.since))
         const drawn = new Set(placed.flat().map(({ comment }) => comment.id))
         const offLines = here.filter((comment) => !drawn.has(comment.id))
         return h.div.class("chunk-files").children(
-          files.map((file, index) => {
+          chunkFiles.map((chunkFile, index) => {
+            const { file } = chunkFile
             const { composer } = model
             const composing = composer !== null && pathOnSide(file, composer.range.side) === composer.path
             const { shown } = h.props
             const reveal = !composing && shown !== null && pathOnSide(file, shown.range.side) === shown.path ? shown.range : null
             return File(h, {
-              file,
+              chunkFile,
               untracked: view?.untracked.includes(file.path) ?? false,
               collapsed: model.collapsed.includes(file.path),
               toggled: ChunkDiffMessage.ToggledFile({ path: file.path }),

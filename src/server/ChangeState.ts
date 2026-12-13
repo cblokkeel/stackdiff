@@ -41,6 +41,7 @@ import {
   fixedSince,
   fixOf,
   linesIn,
+  pathOnSide,
   type Placement,
   placeComment,
   placeOf,
@@ -49,7 +50,7 @@ import {
   type Side
 } from "../domain/comments"
 import { quotedCommits } from "../domain/chat"
-import { type Diff, type FileDiff, lineCounts, pathsOf } from "../domain/diff"
+import { type ChunkFile, type Diff, type FileDiff, lineCounts, pathsOf } from "../domain/diff"
 import {
   type ChunkId,
   type CommentId,
@@ -155,7 +156,7 @@ export class ChangeState extends Context.Service<ChangeState, {
   readonly chunkFiles: (
     hash: ContentHash,
     query: ChunkDiffQuery
-  ) => Effect.Effect<ReadonlyArray<FileDiff>, ChunkNotFound>
+  ) => Effect.Effect<ReadonlyArray<ChunkFile>, ChunkNotFound>
   readonly approve: (write: WriteApproval) => Effect.Effect<void, ChangeMoved | ReviewLocked>
   readonly unapprove: (write: WriteUnapproval) => Effect.Effect<void, ChangeMoved | ReviewLocked>
   readonly comment: (write: WriteComment) => Effect.Effect<void, ChangeMoved | RangeNotInChunk>
@@ -749,14 +750,21 @@ export class ChangeState extends Context.Service<ChangeState, {
             const found = findChunk(yield* SubscriptionRef.get(state), hash, query.head)
             if (found === undefined) return yield* new ChunkNotFound({ hash, head: query.head })
             const { seen, chunk } = found
-            if (query.whitespace === "show" && query.since === undefined) return chunk.files
-            const diff = yield* git.diff({
-              from: query.since ?? seen.position.base,
-              to: seen.position.head,
-              whitespace: query.whitespace,
-              paths: pathsOf(chunk.files)
-            }).pipe(Effect.orDie)
-            return clipToChunk(seen.stack, chunk, diff.files)
+            const from = query.since ?? seen.position.base
+            const to = seen.position.head
+            const rediffed = git.diff({ from, to, whitespace: query.whitespace, paths: pathsOf(chunk.files) }).pipe(
+              Effect.orDie,
+              Effect.map((diff) => clipToChunk(seen.stack, chunk, diff.files))
+            )
+            const files = query.whitespace === "show" && query.since === undefined ? chunk.files : yield* rediffed
+            const textAt = (commit: CommitSha, file: FileDiff, side: Side) => {
+              const path = pathOnSide(file, side)
+              return path === null || file.hunks.length === 0 ? Effect.succeed("") : git.readFile(commit, path).pipe(Effect.orDie)
+            }
+            return yield* Effect.forEach(files, (file) =>
+              Effect.all({ oldText: textAt(from, file, "old"), newText: textAt(to, file, "new") }).pipe(
+                Effect.map((texts) => ({ file, ...texts }))
+              ))
           }),
           approve: Effect.fn("ChangeState.approve")(function*({ change, chunk, hash }) {
             const current = yield* against(change)

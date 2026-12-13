@@ -8,7 +8,6 @@ import { ChunkId, CommitSha, ContentHash } from "../../../src/domain/ids"
 import type { ChangeView } from "../../../src/domain/view"
 import { ChunkDiffNoDeps, RenderDiff } from "./ChunkDiff"
 import { CommentComposer, CommentComposerEvents } from "./CommentComposer"
-import { toPatch } from "./patch"
 import { ScrollIntoView } from "./Rail"
 import { commentAt, commitChunk, commitPath, openAt } from "./testComments"
 
@@ -39,6 +38,12 @@ const file = Modified.make({
   }]
 })
 
+const chunkFile = {
+  file,
+  oldText: "const draft = load()\nsave(draft)\n",
+  newText: "const draft = load()\nif (stale) {\n  throw new VersionConflict()\n"
+}
+
 const viewWith = (comments: ChangeView["comments"]): ChangeView => ({
   branch: "feature",
   base: { ref: "main", sha: CommitSha.make("base") },
@@ -66,7 +71,7 @@ const rendered = (
   selection: LineRange | null = null,
   reveal: LineRange | null = null
 ) =>
-  RenderDiff({ patch: toPatch(file), layout: "unified", annotations, selection, reveal })
+  RenderDiff({ file: chunkFile, layout: "unified", annotations, selection, reveal })
 
 const childKeys = (node: Locator.Node) =>
   (node.children ?? []).flatMap((child) => "key" in child && typeof child.key === "string" ? [child.key] : [])
@@ -89,7 +94,7 @@ describe("ChunkDiff", () => {
   it.effect("tags a file git does not track yet as untracked", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
-      s.loaded("files", [file]).loaded("change", { ...viewWith([]), untracked: [commitPath] })
+      s.loaded("files", [chunkFile]).loaded("change", { ...viewWith([]), untracked: [commitPath] })
         .expectMount(rendered([]))
         .expect(Locator.className("tag")).toHaveText("untracked")
     }))
@@ -98,7 +103,7 @@ describe("ChunkDiff", () => {
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
       const header = HtmlLocator.role("button", { name: new RegExp(commitPath) })
-      s.loaded("files", [file]).loaded("change", viewWith([]))
+      s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
         .expectMount(rendered([]))
         .click(header)
         .expectMount(ScrollIntoView())
@@ -112,7 +117,7 @@ describe("ChunkDiff", () => {
   it.effect("shows an open comment under the last line of its range, in pierre's slot for that line", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
-      s.loaded("files", [file]).loaded("change", viewWith([openAt("c1", 2, 3)]))
+      s.loaded("files", [chunkFile]).loaded("change", viewWith([openAt("c1", 2, 3)]))
         .expectMount(rendered([{ side: "additions", lineNumber: 3 }]))
       assert.deepStrictEqual(childKeys(s.get(Locator.attr("slot", "annotation-additions-3"))), ["c1"])
     }))
@@ -121,7 +126,7 @@ describe("ChunkDiff", () => {
     Effect.gen(function*() {
       const range = { side: "old", start: 2, end: 2 } as const
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
-      s.loaded("files", [file]).loaded("change", viewWith([]))
+      s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
         .expectMount(rendered([]))
         .mounted(RenderDiff, range)
         .expectMount(rendered([{ side: "deletions", lineNumber: 2 }], range))
@@ -136,12 +141,12 @@ describe("ChunkDiff", () => {
       const range = { side: "new", start: 2, end: 3 } as const
       const moved = CommitSha.make("b7d1e00")
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
-      s.loaded("files", [file]).loaded("change", viewWith([]))
+      s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
         .expectMount(rendered([]))
         .mounted(RenderDiff, range)
         .expectMount(rendered([{ side: "additions", lineNumber: 3 }], range))
         .props({ ...onCommit, head: moved })
-        .loaded("files", [file])
+        .loaded("files", [chunkFile])
         .loaded("change", { ...viewWith([]), head: moved })
       const [composer] = s.get(Locator.attr("slot", "annotation-additions-3")).children ?? []
       assert.deepStrictEqual(composer?.props?.change, { branch: "feature", base: "main", head: props.head })
@@ -151,7 +156,7 @@ describe("ChunkDiff", () => {
     Effect.gen(function*() {
       const range = { side: "new", start: 2, end: 3 } as const
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
-      s.loaded("files", [file]).loaded("change", viewWith([]))
+      s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
         .expectMount(rendered([]))
         .mounted(RenderDiff, range)
         .expectMount(rendered([{ side: "additions", lineNumber: 3 }], range))
@@ -164,7 +169,7 @@ describe("ChunkDiff", () => {
       const range = { side: "new", start: 2, end: 3 } as const
       const picked = { side: "old", start: 2, end: 2 } as const
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, { ...onCommit, shown: { path: commitPath, range } })
-      s.loaded("files", [file]).loaded("change", viewWith([]))
+      s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
         .expectMount(rendered([], range, range))
         .mounted(RenderDiff, picked)
         .expectMount(rendered([{ side: "deletions", lineNumber: 2 }], picked))
@@ -173,7 +178,7 @@ describe("ChunkDiff", () => {
   it.effect("lists an outdated comment written in this chunk below the files, collapsed", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
-      s.loaded("files", [file]).loaded("change", viewWith([commentAt("c2", { _tag: "Outdated" })]))
+      s.loaded("files", [chunkFile]).loaded("change", viewWith([commentAt("c2", { _tag: "Outdated" })]))
         .expectMount(rendered([]))
       assert.deepStrictEqual(
         childKeys(s.get(HtmlLocator.role("region", { name: "Comments not on a shown line" }))).slice(-1),
@@ -184,7 +189,7 @@ describe("ChunkDiff", () => {
   it.effect("keeps old-side selection off in the interdiff view", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, { ...onCommit, since: CommitSha.make("3e1a9f0") })
-      s.loaded("files", [file]).loaded("change", viewWith([]))
+      s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
         .expectMount(rendered([]))
         .mounted(RenderDiff, { side: "old", start: 2, end: 2 })
         .expect(Locator.attr("slot")).toHaveCount(0)

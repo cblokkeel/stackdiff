@@ -80,6 +80,26 @@ describe("shipping uncommitted work", () => {
   }, 30_000)
 })
 
+describe("serving a chunk's files", () => {
+  it.effect("sends each file's whole text at both ends, so the diff can highlight lines above a hunk", () => {
+    const directory = uncommittedWork()
+    const layer = ChangeState.layer({ baseRef: "main" }).pipe(Layer.provide([Git.layerAt(directory), Store.layerMemory, opening]))
+    return Effect.gen(function*() {
+      const state = yield* ChangeState
+      const view = yield* latest
+      const textsOf = (index: number) =>
+        state.chunkFiles(view.chunks[index]!.hash, { head: view.head, whitespace: "show" }).pipe(
+          Effect.map((files) => files.map(({ file, oldText, newText }) => [file.path, oldText, newText]))
+        )
+
+      assert.deepStrictEqual([yield* textsOf(0), yield* textsOf(1)], [
+        [["a.ts", "export const a = 1\n", "export const a = 2\n"]],
+        [["b.ts", "", "export const b = 1\n"]]
+      ])
+    }).pipe(Effect.provide(layer))
+  }, 30_000)
+})
+
 const fakeGh = `#!/bin/bash
 case "$1 $2" in
   "pr create")

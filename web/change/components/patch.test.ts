@@ -1,8 +1,10 @@
-import { getSingularPatch } from "@pierre/diffs"
+import { getSharedHighlighter, getSingularPatch, renderDiffWithHighlighter } from "@pierre/diffs"
 import { assert, describe, it } from "@effect/vitest"
+import { Effect } from "effect"
 import { Added, Deleted, type FileDiff, type Hunk, lineCounts, Modified, Renamed } from "../../../src/domain/diff"
 import { FilePath } from "../../../src/domain/ids"
-import { toPatch } from "./patch"
+import { toPatch, toPierreDiff } from "./patch"
+import { syntaxTheme } from "./syntaxTheme"
 
 const hunk = (oldStart: number, newStart: number, section: string, lines: Hunk["lines"]): Hunk => ({
   oldStart,
@@ -79,4 +81,49 @@ describe("toPatch", () => {
       assert.deepStrictEqual(parsed(file), expected(file, type))
     })
   }
+})
+
+const classLines = [
+  "export class Chats {",
+  "  private readonly cache = new Map<string, Chat>()",
+  "",
+  "  public async load(",
+  "    id: string",
+  "  ): Promise<Chat | null> {",
+  "    if (id == null) {",
+  "      return null",
+  "    }",
+  "    return this.cache.get(id) ?? null",
+  "  }",
+  "}"
+]
+
+const bottomOfClass = Added.make({
+  path: FilePath.make("src/chats.ts"),
+  hunks: [hunk(0, 4, "", classLines.slice(3).map((text) => ({ kind: "add", text })))]
+})
+
+const colorOf = (word: string, line: unknown): string | undefined => {
+  const spans = (line as { children: ReadonlyArray<{ properties: { style: string }; children: ReadonlyArray<{ value: string }> }> }).children
+  return spans.find((span) => span.children[0]?.value.trim() === word)?.properties.style
+}
+
+describe("toPierreDiff", () => {
+  it.effect("highlights a hunk that starts inside a class as code inside that class", () =>
+    Effect.gen(function*() {
+      const highlighter = yield* Effect.promise(() =>
+        getSharedHighlighter({ themes: [syntaxTheme], langs: ["typescript"], preferredHighlighter: "shiki-js" })
+      )
+      const diff = toPierreDiff({ file: bottomOfClass, oldText: "", newText: `${classLines.join("\n")}\n` })
+      const { code } = renderDiffWithHighlighter(diff, highlighter, {
+        theme: syntaxTheme,
+        useTokenTransformer: false,
+        tokenizeMaxLineLength: 1000,
+        lineDiffType: "none",
+        maxLineDiffLength: 1000
+      })
+      const ifLine = code.additionLines[classLines.indexOf("    if (id == null) {")]
+
+      assert.include(colorOf("if", ifLine), "syntax-keyword")
+    }), 30_000)
 })

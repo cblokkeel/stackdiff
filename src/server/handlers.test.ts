@@ -25,6 +25,8 @@ const addedFile = (path: string, text = path): FileDiff =>
     hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, section: "", lines: [{ kind: "add", text }] }]
   })
 
+const untexted = (file: FileDiff) => ({ file, oldText: "", newText: "" })
+
 const edit = Modified.make({
   path: FilePath.make("a.ts"),
   hunks: [{
@@ -185,7 +187,7 @@ describe("Api handlers", () => {
             yield* api.change.chunk({ params: { hash: current.hash }, query: { head: second.head, whitespace: "show" } }),
             yield* api.change.chunk({ params: { hash: old.hash }, query: { head: first.head, whitespace: "show" } })
           ],
-          [[addedFile("a.ts", "a.ts!")], [addedFile("a.ts")]]
+          [[untexted(addedFile("a.ts", "a.ts!"))], [untexted(addedFile("a.ts"))]]
         )
       })
     ))
@@ -202,7 +204,7 @@ describe("Api handlers", () => {
           query: { head: second.head, whitespace: "show", since: first.head }
         })
 
-        assert.deepStrictEqual(interdiff, [edit])
+        assert.deepStrictEqual(interdiff, [untexted(edit)])
       })
     ))
 
@@ -244,7 +246,7 @@ describe("Api handlers", () => {
         yield* commit(repo, after)
         const startsAt = (head: CommitSha) =>
           api.change.chunk({ params: { hash }, query: { head, whitespace: "show" } }).pipe(
-            Effect.map((files) => files[0]?.hunks[0]?.newStart)
+            Effect.map((files) => files[0]?.file.hunks[0]?.newStart)
           )
 
         assert.deepStrictEqual([(yield* latestView).chunks[0]!.hash, yield* startsAt(before.head), yield* startsAt(after.head)], [

@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { Anchor, ReplyKind } from "../domain/comments"
-import { FileDiff } from "../domain/diff"
+import { ChunkFile } from "../domain/diff"
 import {
   ChunkId,
   CommentId,
@@ -158,7 +158,7 @@ class ChangeGroup extends HttpApiGroup.make("change")
     HttpApiEndpoint.get("chunk", "/chunks/:hash", {
       params: { hash: ContentHash },
       query: ChunkDiffQuery.fields,
-      success: Schema.Array(FileDiff),
+      success: Schema.Array(ChunkFile),
       error: ChunkNotFound
     }),
     HttpApiEndpoint.post("approve", "/review/approve", { payload: WriteApproval, error: [ChangeMoved, ReviewLocked] }),
