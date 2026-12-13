@@ -6,6 +6,7 @@
 .chunk-file-diff {
   border: 1px solid var(--color-line);
   border-top: 0;
+  isolation: isolate;
   --diffs-font-family: var(--font-mono);
   --diffs-font-size: var(--text-sm);
   --diffs-line-height: var(--leading-code);
@@ -48,4 +49,9 @@
 }
 .chunk-file-diff[hidden] {
   display: none;
+}
+.chunk-file > .fh {
+  position: sticky;
+  top: calc(-1 * var(--app-main-padding-y));
+  z-index: 1;
 }

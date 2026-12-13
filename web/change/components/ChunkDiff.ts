@@ -28,6 +28,7 @@ import "./ChunkDiff.css"
 import { CommentComposer, nextFrame } from "./CommentComposer"
 import { CommentThread } from "./CommentThread"
 import { toPatch } from "./patch"
+import { ScrollIntoView } from "./Rail"
 import { syntaxTheme } from "./syntaxTheme"
 
 const Layout = DiffSettings.fields.layout
@@ -169,14 +170,15 @@ const File = <M, R>(h: Html.H<M>, input: {
   readonly selected: (range: LineRange) => M
 }) => {
   const slots = slotsOf(input.inline)
+  const header = FileHeader(h, {
+    path: shownPath(input.file),
+    ...lineCounts([input.file]),
+    untracked: input.untracked,
+    collapsed: input.collapsed,
+    onToggle: input.toggled
+  })
   return h.section.key(input.file.path).class("chunk-file").children(
-    FileHeader(h, {
-      path: shownPath(input.file),
-      ...lineCounts([input.file]),
-      untracked: input.untracked,
-      collapsed: input.collapsed,
-      onToggle: input.toggled
-    }),
+    input.collapsed ? header.onMount(ScrollIntoView()) : header,
     DiffsContainer(h).class("chunk-file-diff").attr("hidden", input.collapsed ? "hidden" : undefined)
       .onMount(
         RenderDiff({

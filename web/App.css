@@ -14,7 +14,8 @@
   grid-template-columns: 320px minmax(0, 1fr) 380px;
 }
 .app-main {
-  padding: 32px 40px;
+  --app-main-padding-y: 32px;
+  padding: var(--app-main-padding-y) 40px;
   overflow-y: auto;
 }
 .page-note {

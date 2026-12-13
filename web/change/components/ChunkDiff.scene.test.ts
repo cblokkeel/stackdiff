@@ -9,6 +9,7 @@ import type { ChangeView } from "../../../src/domain/view"
 import { ChunkDiffNoDeps, RenderDiff } from "./ChunkDiff"
 import { CommentComposer, CommentComposerEvents } from "./CommentComposer"
 import { toPatch } from "./patch"
+import { ScrollIntoView } from "./Rail"
 import { commentAt, commitChunk, commitPath, openAt } from "./testComments"
 
 const props = {
@@ -93,13 +94,14 @@ describe("ChunkDiff", () => {
         .expect(Locator.className("tag")).toHaveText("untracked")
     }))
 
-  it.effect("hides a file's diff when you click its header, keeping it drawn so the next click shows it", () =>
+  it.effect("hides a file's diff when you click its header, keeps the header in view, and shows the diff on the next click", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
       const header = HtmlLocator.role("button", { name: new RegExp(commitPath) })
       s.loaded("files", [file]).loaded("change", viewWith([]))
         .expectMount(rendered([]))
         .click(header)
+        .expectMount(ScrollIntoView())
         .expect(Locator.className("chunk-file-diff")).toHaveAttribute("hidden", "hidden")
         .expect(header).toHaveAttribute("aria-expanded", "false")
         .click(header)
