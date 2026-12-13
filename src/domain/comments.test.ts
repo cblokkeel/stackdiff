@@ -161,10 +161,13 @@ describe("placeComment", () => {
     assert.deepStrictEqual(placeComment(comment, oneAbove, [chunk]), { exact: place(48, 50), near: place(48, 50) })
   })
 
-  it("gives no place when the lines left every chunk's hunks", () => {
+  it("keeps a comment on lines outside every hunk in the chunk it was written in, while that chunk shows the file", () => {
+    const outside = { ...comment, range: { side: "new" as const, start: 20, end: 21 } }
+    const elsewhere = { id: ChunkId.make("file:src/frames/batch.ts"), files: [] }
+
     assert.deepStrictEqual(
-      placeComment({ ...comment, range: { side: "new", start: 20, end: 21 } }, undefined, [chunk]),
-      { exact: null, near: null }
+      [placeComment(outside, undefined, [chunk]), placeComment(outside, undefined, [{ ...chunk, files: [] }, elsewhere])],
+      [{ exact: place(20, 21), near: place(20, 21) }, { exact: null, near: null }]
     )
   })
 

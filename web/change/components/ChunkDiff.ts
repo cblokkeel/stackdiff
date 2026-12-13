@@ -1,4 +1,4 @@
-import { FileDiff as DiffView, type SelectedLineRange } from "@pierre/diffs"
+import { type ExpandedHunksMap, FileDiff as DiffView, i18n, type SelectedLineRange } from "@pierre/diffs"
 import { Effect, Layer, Option, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, Mount, UiSchema, type View } from "effect/ui"
@@ -7,14 +7,14 @@ import {
   Anchor,
   type CommentView,
   LineRange,
-  linesIn,
   type Place,
   placeOf,
   pathOnSide,
   shownIn,
+  showsFile,
   type Side
 } from "../../../src/domain/comments"
-import { ChunkFile, type FileDiff, lineCounts } from "../../../src/domain/diff"
+import { ChunkFile, type FileDiff, lineCounts, textLines } from "../../../src/domain/diff"
 import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
 import { type ChangeAt, DiffSettings } from "../../../src/domain/review"
 import { changeAt, listeningAgent } from "../../../src/domain/view"
@@ -27,6 +27,8 @@ import { chatOff } from "./ChatPanel"
 import "./ChunkDiff.css"
 import { CommentComposer, nextFrame } from "./CommentComposer"
 import { CommentThread } from "./CommentThread"
+import { expansionFor, type FileLine, revealedLines } from "./hiddenLines"
+import hiddenLinesCss from "./hiddenLines.css?inline"
 import { toPierreDiff } from "./patch"
 import { ScrollIntoView } from "./Rail"
 import { syntaxTheme } from "./syntaxTheme"
@@ -35,6 +37,7 @@ const Layout = DiffSettings.fields.layout
 
 const PierreSide = Schema.Literals(["additions", "deletions"])
 const pierreSide = (side: Side) => side === "new" ? "additions" : "deletions"
+const sideOf = (side: typeof PierreSide.Type): Side => side === "additions" ? "new" : "old"
 
 const Annotation = Schema.Struct({ side: PierreSide, lineNumber: Schema.Int })
 
@@ -48,19 +51,40 @@ const optionsFor = (layout: typeof Layout.Type, events: DiffEvents) => ({
   themeType: "dark" as const,
   diffStyle: layout,
   diffIndicators: "classic" as const,
-  hunkSeparators: "metadata" as const,
+  hunkSeparators: "line-info" as const,
+  expansionLineCount: 20,
   collapsedContextThreshold: 0,
+  unsafeCSS: hiddenLinesCss,
   disableFileHeader: true,
   enableLineSelection: true,
   ...events
 })
+
+const hiddenLineMessages = {
+  unmodifiedLines: "{count, plural, one {⋯ # hidden line} other {⋯ # hidden lines}}",
+  expandAll: ""
+}
+
+class ExpandableDiff extends DiffView {
+  get expanded(): ExpandedHunksMap {
+    return this.hunksRenderer.getExpandedHunksMap()
+  }
+  set expanded(expanded: ExpandedHunksMap) {
+    this.hunksRenderer.setExpandedHunksMap(expanded)
+  }
+}
+
+const linesOf = (range: LineRange | null): ReadonlyArray<FileLine> =>
+  range === null
+    ? []
+    : Array.from({ length: range.end - range.start + 1 }, (_, offset) => ({ side: range.side, line: range.start + offset }))
 
 const selectedRange = (range: SelectedLineRange | null): LineRange | null => {
   if (range === null) return null
   const side = range.side ?? "additions"
   if ((range.endSide ?? side) !== side) return null
   return {
-    side: side === "additions" ? "new" : "old",
+    side: sideOf(side),
     start: Math.min(range.start, range.end),
     end: Math.max(range.start, range.end)
   }
@@ -95,7 +119,10 @@ export const RenderDiff = Mount.makeStream(
         onPostRender: revealSelection
       }
       const view = yield* Effect.acquireRelease(
-        Effect.sync(() => new DiffView(optionsFor("unified", events))),
+        Effect.sync(() => {
+          i18n.set({ messages: hiddenLineMessages })
+          return new ExpandableDiff(optionsFor("unified", events))
+        }),
         (view) => Effect.sync(() => view.cleanUp())
       )
       yield* Stream.runForEach(changes, ({ file, layout, annotations, selection, reveal }) =>
@@ -105,8 +132,12 @@ export const RenderDiff = Mount.makeStream(
             revealing = true
           }
           view.setOptions(optionsFor(layout, events))
+          const fileDiff = toPierreDiff(file)
+          const shown = view.fileDiff === undefined ? [] : revealedLines(view.fileDiff, view.expanded)
+          const commented = annotations.map(({ side, lineNumber }) => ({ side: sideOf(side), line: lineNumber }))
+          view.expanded = expansionFor(fileDiff, [...shown, ...commented, ...linesOf(reveal)])
           view.render({
-            fileDiff: toPierreDiff(file),
+            fileDiff,
             fileContainer: node,
             lineAnnotations: [...annotations],
             forceRender: true
@@ -131,11 +162,9 @@ const ChunkDiffMessage = UiSchema.TaggedEnum({
 
 const shownPath = (file: FileDiff) => file._tag === "Renamed" ? `${file.from} → ${file.path}` : file.path
 
-const onFile = (file: FileDiff, place: Place) => pathOnSide(file, place.range.side) === place.path
-
-const drawnIn = (file: FileDiff, place: Place, since: CommitSha | null) =>
+const drawnIn = ({ oldText, newText }: ChunkFile, place: Place, since: CommitSha | null) =>
   (place.range.side === "new" || since === null) &&
-  linesIn([file], { path: place.path, range: { ...place.range, start: place.range.end } }) !== null
+  place.range.end <= textLines(place.range.side === "new" ? newText : oldText).length
 
 const slotOf = (side: Side, line: number) => `annotation-${pierreSide(side)}-${line}`
 
@@ -200,10 +229,10 @@ const File = <M, R>(h: Html.H<M>, input: {
   )
 }
 
-const placedOn = (file: FileDiff, comments: ReadonlyArray<CommentView>, since: CommitSha | null) =>
+const placedOn = (chunkFile: ChunkFile, comments: ReadonlyArray<CommentView>, since: CommitSha | null) =>
   comments.flatMap((comment) => {
     const place = placeOf(comment.state)
-    return place !== null && onFile(file, place) && drawnIn(file, place, since) ? [{ comment, place }] : []
+    return place !== null && showsFile([chunkFile.file], place) && drawnIn(chunkFile, place, since) ? [{ comment, place }] : []
   })
 
 const ChunkDiffProps = Schema.Struct({
@@ -275,7 +304,7 @@ export const ChunkDiffNoDeps = Html.component({
         const agent = view === undefined ? null : listeningAgent(view)
         const off = view === undefined ? null : chatOff(view)
         const here = view?.comments.filter((comment) => shownIn(comment) === h.props.chunk) ?? []
-        const placed = chunkFiles.map(({ file }) => placedOn(file, here, h.props.since))
+        const placed = chunkFiles.map((chunkFile) => placedOn(chunkFile, here, h.props.since))
         const drawn = new Set(placed.flat().map(({ comment }) => comment.id))
         const offLines = here.filter((comment) => !drawn.has(comment.id))
         return h.div.class("chunk-files").children(

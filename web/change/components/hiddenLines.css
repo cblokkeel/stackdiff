@@ -1,0 +1,45 @@
+[data-gutter] [data-separator="line-info"] [data-separator-wrapper]:not([data-additions] *) {
+  display: flex;
+  align-items: stretch;
+  background-color: var(--diffs-bg-separator);
+}
+[data-separator="line-info"] [data-expand-button] {
+  order: 2;
+  min-width: 32px;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  font-size: 16px;
+}
+[data-separator="line-info"] [data-expand-button]:hover {
+  background-color: color-mix(in srgb, var(--diffs-fg) 10%, transparent);
+}
+[data-separator="line-info"] [data-expand-up] {
+  order: 0;
+}
+[data-separator="line-info"] [data-separator-content] {
+  order: 1;
+  flex: none;
+  border-radius: 0;
+  background-color: transparent;
+}
+[data-separator="line-info"] [data-separator-wrapper]:not(:has([data-expand-up])) [data-separator-content] {
+  margin-inline-start: 32px;
+}
+[data-gutter] [data-separator="line-info"] [data-separator-wrapper]:not([data-additions] *) [data-expand-all-button] {
+  display: flex;
+  order: 3;
+}
+[data-separator="line-info"] [data-expand-button] [data-icon] {
+  display: none;
+}
+[data-expand-up]::before {
+  content: "⇡" / "Show 20 more lines at the top";
+}
+[data-expand-down]::before {
+  content: "⇣" / "Show 20 more lines at the bottom";
+}
+[data-expand-both]::before,
+[data-expand-all-button]::before {
+  content: "↕" / "Show all hidden lines";
+}

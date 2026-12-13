@@ -186,6 +186,28 @@ describe("ChunkDiff", () => {
       )
     }))
 
+  it.effect("draws a comment on a hidden line below the hunk in that line's slot, and lists one past the file's end", () =>
+    Effect.gen(function*() {
+      const below = Array.from({ length: 27 }, (_, index) => `const line${index + 4} = ${index + 4}`)
+      const longer = { ...chunkFile, newText: `${chunkFile.newText}${below.join("\n")}\n` }
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
+      s.loaded("files", [longer]).loaded("change", viewWith([openAt("hidden", 20, 21), openAt("gone", 40, 40)]))
+        .expectMount(
+          RenderDiff({
+            file: longer,
+            layout: "unified",
+            annotations: [{ side: "additions", lineNumber: 21 }],
+            selection: null,
+            reveal: null
+          })
+        )
+      assert.deepStrictEqual(childKeys(s.get(Locator.attr("slot", "annotation-additions-21"))), ["hidden"])
+      assert.deepStrictEqual(
+        childKeys(s.get(HtmlLocator.role("region", { name: "Comments not on a shown line" }))).slice(-1),
+        ["gone"]
+      )
+    }))
+
   it.effect("keeps old-side selection off in the interdiff view", () =>
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, { ...onCommit, since: CommitSha.make("3e1a9f0") })

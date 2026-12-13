@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import type { Diff, FileDiff, Hunk } from "./diff"
+import { type Diff, type FileDiff, type Hunk, textLines } from "./diff"
 import { ChunkId, CommentId, CommitSha, FilePath, ReplyId } from "./ids"
 
 export const Side = Schema.Literals(["old", "new"])
@@ -111,6 +111,14 @@ export const linesIn = (files: ReadonlyArray<FileDiff>, anchor: Anchor): Readonl
     }
   }
   return null
+}
+
+export const showsFile = (files: ReadonlyArray<FileDiff>, anchor: Anchor) =>
+  files.some((file) => pathOnSide(file, anchor.range.side) === anchor.path)
+
+export const linesInText = (text: string, { start, end }: LineRange): ReadonlyArray<string> | null => {
+  const lines = textLines(text)
+  return end <= lines.length ? lines.slice(start - 1, end) : null
 }
 
 interface Owned {
@@ -226,9 +234,11 @@ export const placeComment = (
   chunks: ReadonlyArray<Owned>
 ): Placement => {
   const written = { path: comment.path, range: comment.range }
+  const writtenIn = chunks.find((chunk) => chunk.id === comment.chunk)
   const inChunk = (anchor: Anchor | null): Place | null => {
-    const chunk = anchor === null ? undefined : ownerOf(chunks, anchor)
-    return anchor === null || chunk === undefined ? null : { chunk, ...anchor }
+    if (anchor === null) return null
+    const chunk = ownerOf(chunks, anchor) ?? (writtenIn !== undefined && showsFile(writtenIn.files, anchor) ? writtenIn.id : undefined)
+    return chunk === undefined ? null : { chunk, ...anchor }
   }
   if (moves === undefined) {
     const place = inChunk(written)

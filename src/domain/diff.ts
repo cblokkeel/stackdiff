@@ -33,6 +33,9 @@ export type FileDiff = typeof FileDiff.Type
 export const ChunkFile = Schema.Struct({ file: FileDiff, oldText: Schema.String, newText: Schema.String })
 export type ChunkFile = typeof ChunkFile.Type
 
+export const textLines = (text: string): ReadonlyArray<string> =>
+  text === "" ? [] : (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n")
+
 export const Diff = Schema.Struct({ files: Schema.Array(FileDiff) })
 export type Diff = typeof Diff.Type
 

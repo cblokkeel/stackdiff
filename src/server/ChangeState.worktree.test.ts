@@ -3,7 +3,8 @@ import { Effect, Layer, Stream } from "effect"
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type CommitSha, PrNumber, PushId, ShipId } from "../domain/ids"
+import type { LineRange } from "../domain/comments"
+import { CommentId, type CommitSha, FilePath, PrNumber, PushId, ShipId } from "../domain/ids"
 import type { ChangeView } from "../domain/view"
 import { BranchTemplate, PrActionFailed } from "../domain/ship"
 import { Git } from "../services/git/Git"
@@ -170,6 +171,53 @@ describe("carrying an approval over a whitespace-only edit", () => {
       assert.deepStrictEqual(reviewsOf(shown), [["a.ts", "Changed"], ["config.yaml", "Changed"]])
       assert.deepStrictEqual(shown.chunks[0]?.review, { _tag: "Changed", since: reindented.head, interdiff: { adds: 2, dels: 2 } })
     }).pipe(Effect.provide([Git.layerAt(directory), Store.layerMemory, opening]))
+  }, 30_000)
+})
+
+const numberedLines = (count: number, changed: number) =>
+  Array.from({ length: count }, (_, index) => index + 1 === changed ? "changed" : `line ${index + 1}`).join("\n") + "\n"
+
+const longFileChanged = () => {
+  const directory = mkdtempSync(join(tmpdir(), "stackdiff-hidden-"))
+  directories.push(directory)
+  git(directory, "init", "--quiet", "--initial-branch", "main")
+  writeFileSync(join(directory, "long.ts"), numberedLines(30, 0))
+  git(directory, "add", "--all")
+  git(directory, "commit", "--quiet", "--message", "start")
+  git(directory, "switch", "--quiet", "--create", "feature")
+  writeFileSync(join(directory, "long.ts"), numberedLines(30, 25))
+  return directory
+}
+
+describe("commenting on hidden lines", () => {
+  it.effect("quotes lines outside the chunk's hunks from the file, keeps the comment in its chunk, and refuses lines past the end", () => {
+    const directory = longFileChanged()
+    const layer = ChangeState.layer({ baseRef: "main" }).pipe(Layer.provide([Git.layerAt(directory), Store.layerMemory, opening]))
+    return Effect.gen(function*() {
+      const state = yield* ChangeState
+      const view = yield* latest
+      const chunk = view.chunks[0]!.id
+      const path = FilePath.make("long.ts")
+      const write = (id: string, range: LineRange) =>
+        state.comment({
+          change: { branch: "feature", base: "main", head: view.head },
+          id: CommentId.make(id),
+          chunk,
+          path,
+          range,
+          body: "Why keep this?"
+        })
+      yield* write("c-top", { side: "new", start: 2, end: 3 })
+      yield* write("c-old", { side: "old", start: 10, end: 10 })
+      const pastTheEnd = yield* Effect.flip(write("c-far", { side: "new", start: 30, end: 31 }))
+      const comments = (yield* latest).comments
+
+      assert.deepStrictEqual(comments.map((comment) => [comment.lines, comment.state]), [
+        [["line 2", "line 3"], { _tag: "Open", place: { chunk, path, range: { side: "new", start: 2, end: 3 } } }],
+        [["line 10"], { _tag: "Open", place: { chunk, path, range: { side: "old", start: 10, end: 10 } } }]
+      ])
+      assert.strictEqual(pastTheEnd._tag, "RangeNotInChunk")
+    }).pipe(Effect.provide(layer))
   }, 30_000)
 })
 

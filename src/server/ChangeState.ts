@@ -41,12 +41,14 @@ import {
   fixedSince,
   fixOf,
   linesIn,
+  linesInText,
   pathOnSide,
   type Placement,
   placeComment,
   placeOf,
   type Quote,
   type Reply,
+  showsFile,
   type Side
 } from "../domain/comments"
 import { quotedCommits } from "../domain/chat"
@@ -417,9 +419,14 @@ export class ChangeState extends Context.Service<ChangeState, {
         const quoteAt = Effect.fnUntraced(function*(change: ChangeAt, chunk: ChunkId, anchor: Anchor) {
           const { seen } = yield* seenAt(change)
           const found = seen.stack.chunks.find((candidate) => candidate.id === chunk)
-          const lines = found === undefined ? null : linesIn(found.files, anchor)
+          const commit = versionOf(seen.position, anchor.range.side)
+          const hiddenLines = (files: ReadonlyArray<FileDiff>) =>
+            showsFile(files, anchor)
+              ? git.readFile(commit, anchor.path).pipe(Effect.orDie, Effect.map((text) => linesInText(text, anchor.range)))
+              : Effect.succeed(null)
+          const lines = found === undefined ? null : linesIn(found.files, anchor) ?? (yield* hiddenLines(found.files))
           if (lines === null) return yield* new RangeNotInChunk()
-          return { ...anchor, commit: versionOf(seen.position, anchor.range.side), lines } satisfies Quote
+          return { ...anchor, commit, lines } satisfies Quote
         })
 
         const onComment = Effect.fnUntraced(function*(comment: CommentId, change: Change) {
