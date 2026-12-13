@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Layer, Schema } from "effect"
 import { Component, Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import "./App.css"
@@ -10,6 +10,9 @@ import { PushPreview } from "./change/components/PushPreview"
 import { Rail, type RailAt } from "./change/components/Rail"
 import { SidePanel } from "./change/components/SidePanel"
 import { TopBar } from "./change/components/TopBar"
+import { ChunkFiles } from "./change/queries/ChunkFiles"
+import { LiveChange } from "./change/queries/LiveChange"
+import { ApiClient } from "./change/services/ApiClient"
 import { EmptyState } from "./components/EmptyState"
 import { ChunkPage } from "./pages/chunk/ChunkPage"
 import { IndexPage } from "./pages/IndexPage"
@@ -49,7 +52,16 @@ const AppNoDeps = Html.component({
     ChangedRoute: (_, { route }) => ({ route })
   },
   subscriptions: ({ model }) => [
-    Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route }))
+    Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+    Router.prefetch(AppRoute, {
+      Index: () => [],
+      Overview: () => [],
+      Chunk: (route) =>
+        route.search.fix === undefined
+          ? [Router.page(ChunkPage, { id: route.params.id, shown: linesShown(route), fix: null })]
+          : [],
+      NotFound: () => []
+    })
   ],
   head: () => [Head.titleTemplate((title) => `${title} · stackdiff`), HtmlHead.lang("en")],
   view: (h, { route }) => {
@@ -81,4 +93,7 @@ const AppNoDeps = Html.component({
   }
 })
 
-export const App = AppNoDeps.pipe(Component.provide([AskInChat, PushPreview, FileFocus, JumpTo]))
+export const App = AppNoDeps.pipe(
+  Component.provide(Layer.mergeAll(LiveChange.layer, ChunkFiles.layer).pipe(Layer.provide(ApiClient.layer))),
+  Component.provide([AskInChat, PushPreview, FileFocus, JumpTo])
+)

@@ -78,6 +78,14 @@ const nothingShown = (counts: Counts | null) => counts !== null && counts.adds =
 export const onlyWhitespaceChanged = (review: Changed, settings: DiffSettings) =>
   settings.whitespace === "hide" && nothingShown(review.interdiff)
 
+export const Showing = Schema.Literals(["interdiff", "full"])
+export type Showing = typeof Showing.Type
+
+export const shownDiff = (review: ChunkReview, settings: DiffSettings, showing: Showing) =>
+  review._tag === "Changed" && review.interdiff !== null && showing === "interdiff"
+    ? { since: review.since, whitespace: onlyWhitespaceChanged(review, settings) ? "show" as const : settings.whitespace }
+    : { since: null, whitespace: settings.whitespace }
+
 export const carriedOver = (input: {
   readonly chunks: ReadonlyArray<Hashed & { readonly files: ReadonlyArray<FileDiff> }>
   readonly approvals: ReadonlyArray<Approval>

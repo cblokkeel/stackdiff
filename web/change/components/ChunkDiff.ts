@@ -19,7 +19,7 @@ import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/i
 import { type ChangeAt, DiffSettings } from "../../../src/domain/review"
 import { changeAt, listeningAgent } from "../../../src/domain/view"
 import { FileHeader } from "../../kit/FileHeader"
-import { ChunkFiles } from "../queries/ChunkFiles"
+import { ChunkFiles, chunkFilesArgs } from "../queries/ChunkFiles"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
 import { PickedLines } from "./AskInChat"
@@ -345,12 +345,7 @@ export const ChunkDiffNoDeps = Html.component({
   queries: {
     files: {
       query: ChunkFiles,
-      args: ({ props }) => ({
-        params: { hash: props.hash },
-        query: props.since === null
-          ? { head: props.head, whitespace: props.whitespace }
-          : { head: props.head, whitespace: props.whitespace, since: props.since }
-      })
+      args: ({ props }) => chunkFilesArgs(props)
     },
     change: { query: LiveChange, args: () => ({}) }
   },

@@ -5,7 +5,15 @@ import { Html, HtmlSubscription } from "effect/ui/html"
 import { WriteApproval, WriteUnapproval } from "../../../src/api/Api"
 import { Anchor, type CommentView, type LineRange, placeOf } from "../../../src/domain/comments"
 import { ChunkId, ReplyId } from "../../../src/domain/ids"
-import { ChangeAt, type Changed, type ChunkReview, type DiffSettings, nextToApprove, onlyWhitespaceChanged } from "../../../src/domain/review"
+import {
+  ChangeAt,
+  type Changed,
+  type DiffSettings,
+  nextToApprove,
+  onlyWhitespaceChanged,
+  Showing,
+  shownDiff
+} from "../../../src/domain/review"
 import { prOf } from "../../../src/domain/ship"
 import { changeAt, type ChangeView, type ChunkSummary, neighbour, readOnly } from "../../../src/domain/view"
 import { ChunkDiff } from "../../change/components/ChunkDiff"
@@ -22,9 +30,6 @@ import { Button, ButtonLink } from "../../kit/Button"
 import { fileCount, twoDigits } from "../../kit/ChunkRow"
 import { AppNavigation, AppRoute } from "../../routes"
 import "./ChunkPage.css"
-
-const Showing = Schema.Literals(["interdiff", "full"])
-type Showing = typeof Showing.Type
 
 export const ChunkPageMessage = UiSchema.TaggedEnum({
   SawChange: { change: ChangeAt },
@@ -155,11 +160,6 @@ const ChangedBanner = <M>(
       Button(h, { tone: "secondary", label: toggleLabel[showing], onClick: choose(toggled[showing]) })
   )
 }
-
-const shownDiff = (review: ChunkReview, settings: DiffSettings, showing: Showing) =>
-  review._tag === "Changed" && review.interdiff !== null && showing === "interdiff"
-    ? { since: review.since, whitespace: onlyWhitespaceChanged(review, settings) ? "show" as const : settings.whitespace }
-    : { since: null, whitespace: settings.whitespace }
 
 const nextLabel = (next: ChunkSummary) => `${next.review._tag === "Changed" ? "Next changed" : "Next"}: ${next.title}`
 

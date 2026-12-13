@@ -17,10 +17,12 @@ import { twoDigits } from "../../kit/ChunkRow"
 import { Switch } from "../../kit/Switch"
 import { Tabs } from "../../kit/Tabs"
 import { AppRoute, linesHref } from "../../routes"
+import { threadChunkFiles } from "../queries/ChunkFiles"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
 import { ChatPanel } from "./ChatPanel"
 import { JumpTo, JumpToMessage } from "./JumpTo"
+import { PrefetchChunks } from "./PrefetchChunks"
 import { ResolvedShown } from "./ResolvedShown"
 import "./SidePanel.css"
 
@@ -148,6 +150,10 @@ export const SidePanelNoDeps = Html.component({
       ),
       model.tab === "threads" && view !== undefined &&
         h.div.class("side-body").attr("role", "tabpanel").children(
+          PrefetchChunks(h, {
+            key: `prefetch ${view.head}`,
+            props: { chunks: threadChunkFiles(view, page._tag === "Chunk" ? page.id : null) }
+          }),
           Threads(h, view, page, {
             showResolved: h.reads.showResolved,
             toggle: SidePanelMessage.ToggledResolved(),
