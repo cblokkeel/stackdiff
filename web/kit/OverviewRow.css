@@ -1,6 +1,6 @@
 .ov {
   display: grid;
-  grid-template-columns: 40px 1fr;
+  grid-template-columns: 10px 20px 1fr;
   gap: 10px;
   align-items: start;
   padding: 10px 16px 10px 14px;
@@ -12,9 +12,9 @@
   background: var(--color-surface-raised);
 }
 .ov-ic {
+  grid-column: 2;
   width: 14px;
-  height: 14px;
-  margin-top: 1px;
+  height: 16px;
   background: var(--color-ink-muted);
   mask: url(./icons/flowchart.svg) center / contain no-repeat;
 }
