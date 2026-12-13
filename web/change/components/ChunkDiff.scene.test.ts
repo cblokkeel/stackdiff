@@ -1,13 +1,15 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { HtmlCommand } from "effect/ui/html"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
 import type { LineRange } from "../../../src/domain/comments"
 import { Modified } from "../../../src/domain/diff"
 import { ChunkId, CommitSha, ContentHash } from "../../../src/domain/ids"
 import type { ChangeView } from "../../../src/domain/view"
-import { ChunkDiffNoDeps, RenderDiff } from "./ChunkDiff"
+import { ChunkDiffNoDeps, RenderDiff, WatchFileAtTop } from "./ChunkDiff"
 import { CommentComposer, CommentComposerEvents } from "./CommentComposer"
+import { FileFocus, FileFocusMessage } from "./FileFocus"
 import { ScrollIntoView } from "./Rail"
 import { commentAt, commitChunk, commitPath, openAt } from "./testComments"
 
@@ -95,6 +97,7 @@ describe("ChunkDiff", () => {
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
       s.loaded("files", [chunkFile]).loaded("change", { ...viewWith([]), untracked: [commitPath] })
+        .expectMount(WatchFileAtTop())
         .expectMount(rendered([]))
         .expect(Locator.className("tag")).toHaveText("untracked")
     }))
@@ -104,6 +107,7 @@ describe("ChunkDiff", () => {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
       const header = HtmlLocator.role("button", { name: new RegExp(commitPath) })
       s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
+        .expectMount(WatchFileAtTop())
         .expectMount(rendered([]))
         .click(header)
         .expectMount(ScrollIntoView())
@@ -118,6 +122,7 @@ describe("ChunkDiff", () => {
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
       s.loaded("files", [chunkFile]).loaded("change", viewWith([openAt("c1", 2, 3)]))
+        .expectMount(WatchFileAtTop())
         .expectMount(rendered([{ side: "additions", lineNumber: 3 }]))
       assert.deepStrictEqual(childKeys(s.get(Locator.attr("slot", "annotation-additions-3"))), ["c1"])
     }))
@@ -127,6 +132,7 @@ describe("ChunkDiff", () => {
       const range = { side: "old", start: 2, end: 2 } as const
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
       s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
+        .expectMount(WatchFileAtTop())
         .expectMount(rendered([]))
         .mounted(RenderDiff, range)
         .expectMount(rendered([{ side: "deletions", lineNumber: 2 }], range))
@@ -142,6 +148,7 @@ describe("ChunkDiff", () => {
       const moved = CommitSha.make("b7d1e00")
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
       s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
+        .expectMount(WatchFileAtTop())
         .expectMount(rendered([]))
         .mounted(RenderDiff, range)
         .expectMount(rendered([{ side: "additions", lineNumber: 3 }], range))
@@ -157,6 +164,7 @@ describe("ChunkDiff", () => {
       const range = { side: "new", start: 2, end: 3 } as const
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
       s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
+        .expectMount(WatchFileAtTop())
         .expectMount(rendered([]))
         .mounted(RenderDiff, range)
         .expectMount(rendered([{ side: "additions", lineNumber: 3 }], range))
@@ -170,6 +178,7 @@ describe("ChunkDiff", () => {
       const picked = { side: "old", start: 2, end: 2 } as const
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, { ...onCommit, shown: { path: commitPath, range } })
       s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
+        .expectMount(WatchFileAtTop())
         .expectMount(rendered([], range, range))
         .mounted(RenderDiff, picked)
         .expectMount(rendered([{ side: "deletions", lineNumber: 2 }], picked))
@@ -179,6 +188,7 @@ describe("ChunkDiff", () => {
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
       s.loaded("files", [chunkFile]).loaded("change", viewWith([commentAt("c2", { _tag: "Outdated" })]))
+        .expectMount(WatchFileAtTop())
         .expectMount(rendered([]))
       assert.deepStrictEqual(
         childKeys(s.get(HtmlLocator.role("region", { name: "Comments not on a shown line" }))).slice(-1),
@@ -192,6 +202,7 @@ describe("ChunkDiff", () => {
       const longer = { ...chunkFile, newText: `${chunkFile.newText}${below.join("\n")}\n` }
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
       s.loaded("files", [longer]).loaded("change", viewWith([openAt("hidden", 20, 21), openAt("gone", 40, 40)]))
+        .expectMount(WatchFileAtTop())
         .expectMount(
           RenderDiff({
             file: longer,
@@ -232,6 +243,7 @@ describe("ChunkDiff", () => {
       }, { side: "old", start: 10, end: 10 })
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
       s.loaded("files", [split]).loaded("change", viewWith([onOld]))
+        .expectMount(WatchFileAtTop())
         .expectMount(
           RenderDiff({
             file: split,
@@ -249,9 +261,45 @@ describe("ChunkDiff", () => {
     Effect.gen(function*() {
       const s = yield* HtmlScene.make(ChunkDiffNoDeps, { ...onCommit, since: CommitSha.make("3e1a9f0") })
       s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
+        .expectMount(WatchFileAtTop())
         .expectMount(rendered([]))
         .mounted(RenderDiff, { side: "old", start: 2, end: 2 })
         .expect(Locator.attr("slot")).toHaveCount(0)
     }))
-})
 
+  it.effect("tells the sidebar which file is at the top as you scroll", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
+      s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
+        .expectMount(rendered([]))
+        .mounted(WatchFileAtTop, commitPath)
+        .sent(FileFocus, FileFocusMessage.Reached({ file: { chunk: commitChunk, path: commitPath } }))
+    }))
+
+  it.effect("scrolls to a file picked in the sidebar, and opens it when it was hidden", () =>
+    Effect.gen(function*() {
+      const header = HtmlLocator.role("button", { name: new RegExp(commitPath) })
+      const picked = { chunk: commitChunk, path: commitPath }
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
+      s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
+        .expectMount(WatchFileAtTop())
+        .expectMount(rendered([]))
+        .click(header)
+        .expectMount(ScrollIntoView())
+        .shared(FileFocus, { reading: picked, jump: picked })
+        .sent(FileFocus, FileFocusMessage.Landed())
+        .resolve(HtmlCommand.ScrollIntoView, { found: true })
+        .expect(header).toHaveAttribute("aria-expanded", "true")
+    }))
+
+  it.effect("ignores a file picked in another chunk", () =>
+    Effect.gen(function*() {
+      const picked = { chunk: props.chunk, path: commitPath }
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, onCommit)
+      s.loaded("files", [chunkFile]).loaded("change", viewWith([]))
+        .expectMount(WatchFileAtTop())
+        .expectMount(rendered([]))
+        .shared(FileFocus, { reading: picked, jump: picked })
+        .expectExact()
+    }))
+})

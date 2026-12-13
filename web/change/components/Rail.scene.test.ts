@@ -1,14 +1,16 @@
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Router } from "effect/ui"
+import { Component, Router } from "effect/ui"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
 import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, PrNumber } from "../../../src/domain/ids"
 import type { NextStep, PrStatus, PrView } from "../../../src/domain/ship"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
 import { AppNavigation } from "../../routes"
+import { FileFocus, FileFocusMessage } from "./FileFocus"
+import { FilesFolded } from "./FilesFolded"
 import { PushPreview } from "./PushPreview"
-import { RailNoDeps, ScrollIntoView } from "./Rail"
+import { type RailAt, RailNoDeps, ScrollIntoView } from "./Rail"
 
 const chunk = (num: number, path: string): ChunkSummary => ({
   id: ChunkId.make(`file:${path}`),
@@ -48,6 +50,9 @@ const view: ChangeView = {
 const rowOf = (name: RegExp, part: string) =>
   Locator.inside(HtmlLocator.role("link", { name }), Locator.className(part))
 
+const rail = (props: { readonly at: RailAt }) =>
+  HtmlScene.make(RailNoDeps, props).pipe(Effect.map((s) => s.shared(FilesFolded, false)))
+
 const goTo = (target: ChunkSummary) => AppNavigation.Chunk.push({ params: { id: target.id } })
 
 const at = (target: ChunkSummary) => ({ at: { _tag: "Chunk", id: target.id } }) as const
@@ -67,7 +72,7 @@ const overviewLink = HtmlLocator.role("link", { name: /Overview/ })
 describe("Rail", () => {
   it.effect("marks the chunk on screen as the current page", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(RailNoDeps, at(second))
+      const s = yield* rail(at(second))
       s.loaded("change", view).expectMount(ScrollIntoView())
         .expect(HtmlLocator.role("link", { name: /b\.ts/ })).toHaveAttribute("aria-current", "page")
         .expect(HtmlLocator.role("link", { name: /a\.ts/ })).toHaveAttribute("aria-current", "false")
@@ -76,7 +81,7 @@ describe("Rail", () => {
   for (const [key, target] of [["j", third], ["k", first]] as const) {
     it.effect(`goes from chunk 2 to chunk ${target.num} on ${key.toUpperCase()}`, () =>
       Effect.gen(function*() {
-        const s = yield* HtmlScene.make(RailNoDeps, at(second))
+        const s = yield* rail(at(second))
         s.loaded("change", view).expectMount(ScrollIntoView())
           .fireDocument("keydown", { key })
           .expectExact(goTo(target))
@@ -86,7 +91,7 @@ describe("Rail", () => {
 
   it.effect("stays put at the ends of the stack", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(RailNoDeps, at(third))
+      const s = yield* rail(at(third))
       s.loaded("change", view).expectMount(ScrollIntoView())
         .fireDocument("keydown", { key: "j" })
         .expectExact()
@@ -99,7 +104,7 @@ describe("Rail", () => {
         ...third,
         review: { _tag: "Changed" as const, since: CommitSha.make("old"), interdiff: { adds: 1, dels: 1 } }
       }
-      const s = yield* HtmlScene.make(RailNoDeps, at(second))
+      const s = yield* rail(at(second))
       s.loaded("change", { ...view, chunks: [approved, second, changed] }).expectMount(ScrollIntoView())
         .expect(rowOf(/a\.ts/, "cr")).toHaveAttribute("data-state", "approved")
         .expect(rowOf(/b\.ts/, "cr")).toHaveAttribute("data-state", "current")
@@ -113,7 +118,7 @@ describe("Rail", () => {
     Effect.gen(function*() {
       const spaced = { ...third, review: { _tag: "Changed" as const, since: CommitSha.make("old"), interdiff: { adds: 0, dels: 0 } } }
       const chunks = [first, second, spaced]
-      const s = yield* HtmlScene.make(RailNoDeps, at(second))
+      const s = yield* rail(at(second))
       s.loaded("change", { ...view, chunks, settings: { layout: "unified", whitespace: "hide" } }).expectMount(ScrollIntoView())
         .expect(rowOf(/c\.ts/, "cr-changed")).toHaveText("whitespace changed")
         .loaded("change", { ...view, chunks, settings: { layout: "unified", whitespace: "show" } })
@@ -122,7 +127,7 @@ describe("Rail", () => {
 
   it.effect("ignores J while typing in a field", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(RailNoDeps, at(first))
+      const s = yield* rail(at(first))
       s.loaded("change", view).expectMount(ScrollIntoView())
         .fireDocument("keydown", { key: "j", editable: true })
         .expectIgnored()
@@ -147,7 +152,7 @@ describe("Rail", () => {
         fixes: [],
         state
       })
-      const s = yield* HtmlScene.make(RailNoDeps, at(first))
+      const s = yield* rail(at(first))
       s.loaded("change", {
         ...view,
         comments: [
@@ -164,7 +169,7 @@ describe("Rail", () => {
 
   it.effect("pins the Overview on top and says who chunked when the plan has overview notes (S-34)", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(RailNoDeps, onOverview)
+      const s = yield* rail(onOverview)
       s.loaded("change", planned).expectMount(ScrollIntoView())
         .expect(overviewLink).toHaveAttribute("aria-current", "page")
         .expect(Locator.className("ov")).toHaveAttribute("data-state", "current")
@@ -173,7 +178,7 @@ describe("Rail", () => {
 
   it.effect("has no Overview row when there is no overview (S-02)", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(RailNoDeps, at(first))
+      const s = yield* rail(at(first))
       s.loaded("change", view).expectMount(ScrollIntoView())
         .expect(overviewLink).toHaveCount(0)
         .expect(Locator.className("rail-chunker")).toHaveText("one per file")
@@ -181,7 +186,7 @@ describe("Rail", () => {
 
   it.effect("goes from the Overview to the first chunk left to approve on J", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(RailNoDeps, onOverview)
+      const s = yield* rail(onOverview)
       s.loaded("change", planned).expectMount(ScrollIntoView())
         .fireDocument("keydown", { key: "j" })
         .expectExact(goTo(second))
@@ -202,7 +207,7 @@ describe("Rail", () => {
 
   it.effect("S-20: shipped chunks read \"in #1291\"; merged or closed ones say so, and merged ones are greyed (section 13)", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(RailNoDeps, onOverview)
+      const s = yield* rail(onOverview)
       s.loaded("change", {
         ...view,
         prs: [
@@ -220,7 +225,7 @@ describe("Rail", () => {
   it.effect("marks the chunks Push would rebuild while you hover it, and only those", () =>
     Effect.gen(function*() {
       const pushing = (name: RegExp) => HtmlLocator.role("link", { name })
-      const s = yield* HtmlScene.make(RailNoDeps, onOverview)
+      const s = yield* rail(onOverview)
       s.loaded("change", {
         ...view,
         prs: [
@@ -240,9 +245,84 @@ describe("Rail", () => {
 
   it.effect("marks nothing once the hovered PR has nothing left to push", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(RailNoDeps, onOverview)
+      const s = yield* rail(onOverview)
       s.loaded("change", { ...view, prs: [shipped(1290, first, { _tag: "Draft" })] })
         .shared(PushPreview, PrNumber.make(1290))
         .expect(HtmlLocator.role("link", { name: /a\.ts/ })).toHaveAttribute("data-pushing", "false")
+    }))
+
+  const entity = FilePath.make("src/modules/messaging/domain/entities/chat.entity.ts")
+  const endpoint = FilePath.make("src/modules/messaging/infrastructure/http/endpoints/chat-endpoint.model.ts")
+  const split: ChunkSummary = {
+    ...second,
+    files: [
+      { _tag: "Modified", path: entity, adds: 120, dels: 10 },
+      { _tag: "Added", path: endpoint, adds: 41, dels: 12 }
+    ]
+  }
+  const files = HtmlLocator.role("list", { name: "Files in chunk 2" })
+  const fileButton = (name: RegExp) => HtmlLocator.role("button", { name })
+  const fold = HtmlLocator.role("button", { name: /^\d+ files? [›⌄]$/ })
+
+  it.effect("lists the open chunk's files, folder in grey before the name, and marks the one you're reading", () =>
+    Effect.gen(function*() {
+      const s = yield* rail(at(split))
+      s.loaded("change", { ...view, chunks: [first, split, third] }).expectMount(ScrollIntoView())
+        .expect(Locator.className("rail-files")).toHaveCount(1)
+        .expect(Locator.inside(fileButton(/chat-endpoint/), Locator.className("rail-file-folder")))
+        .toHaveText("src/modules/messaging/infrastructure/http/endpoints/")
+        .expect(Locator.inside(fileButton(/chat-endpoint/), Locator.className("rail-file-name")))
+        .toHaveText("chat-endpoint.model.ts")
+        .expect(fileButton(/chat-endpoint/)).toHaveText(/\+41−12$/)
+        .expect(fileButton(/chat-endpoint/)).toHaveAttribute("aria-current", "false")
+        .shared(FileFocus, { reading: { chunk: split.id, path: endpoint }, jump: null })
+        .expect(fileButton(/chat-endpoint/)).toHaveAttribute("aria-current", "true")
+        .expect(fileButton(/chat\.entity/)).toHaveAttribute("aria-current", "false")
+        .shared(FileFocus, { reading: { chunk: first.id, path: endpoint }, jump: null })
+        .expect(fileButton(/chat-endpoint/)).toHaveAttribute("aria-current", "false")
+    }))
+
+  it.effect("jumps to a file you click in the list", () =>
+    Effect.gen(function*() {
+      const s = yield* rail(at(split))
+      s.loaded("change", { ...view, chunks: [first, split, third] }).expectMount(ScrollIntoView())
+        .click(fileButton(/chat-endpoint/))
+        .sent(FileFocus, FileFocusMessage.Picked({ file: { chunk: split.id, path: endpoint } }))
+    }))
+
+  it.effect("folds the file list away with the file count, and keeps it folded from chunk to chunk", () =>
+    Effect.gen(function*() {
+      const s = yield* rail(at(split))
+      s.loaded("change", { ...view, chunks: [first, split, third] }).expectMount(ScrollIntoView())
+        .expect(fold).toHaveText("2 files ⌄")
+        .expect(fold).toHaveAttribute("aria-expanded", "true")
+        .click(fold)
+        .expectExact(FilesFolded.set(true))
+        .resolve(FilesFolded.set(true), Component.noop)
+        .shared(FilesFolded, true)
+        .expect(files).toHaveCount(0)
+        .expect(fold).toHaveText("2 files ›")
+        .expect(fold).toHaveAttribute("aria-expanded", "false")
+        .props(at(third))
+        .expectMount(ScrollIntoView())
+        .expect(Locator.className("rail-files")).toHaveCount(0)
+        .expect(fold).toHaveText("1 file ›")
+    }))
+
+  it.effect("keeps the changed tag next to the file count on the open chunk", () =>
+    Effect.gen(function*() {
+      const changed = { ...split, review: { _tag: "Changed" as const, since: CommitSha.make("old"), interdiff: { adds: 2, dels: 2 } } }
+      const s = yield* rail(at(changed))
+      s.loaded("change", { ...view, chunks: [first, changed, third] }).expectMount(ScrollIntoView())
+        .expect(fold).toHaveText("2 files ⌄")
+        .expect(Locator.inside(Locator.className("rail-current-meta"), Locator.className("cr-changed"))).toHaveText("changed +2 −2")
+    }))
+
+  it.effect("shows no files when no chunk is open", () =>
+    Effect.gen(function*() {
+      const s = yield* rail(onOverview)
+      s.loaded("change", { ...view, chunks: [first, split, third] })
+        .expect(Locator.className("rail-files")).toHaveCount(0)
+        .expect(fold).toHaveCount(0)
     }))
 })

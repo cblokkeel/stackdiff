@@ -62,3 +62,89 @@
 .rail-link[data-pushing="true"] .cr {
   background: var(--color-accent-soft);
 }
+.rail-item {
+  position: relative;
+}
+.rail-current-meta {
+  margin-top: -10px;
+  padding: 0 16px 10px 64px;
+  background: var(--color-surface-raised);
+  border-left: 2px solid var(--color-accent);
+}
+.rail-files-toggle {
+  padding: 0;
+  font: var(--text-xs) / 16px var(--font-mono);
+  color: var(--color-ink-muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rail-files-toggle:hover {
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.rail-files-toggle:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.rail-files {
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+  background: var(--color-surface-raised);
+  border-left: 2px solid var(--color-accent);
+}
+.rail-file {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 16px 3px 64px;
+  font: var(--text-xs) / 16px var(--font-mono);
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.rail-file:hover {
+  background: var(--color-line);
+}
+.rail-file:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+.rail-file[aria-current="true"]::before {
+  content: "▸";
+  position: absolute;
+  left: 48px;
+  color: var(--color-accent);
+}
+.rail-file-path {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+.rail-file-folder {
+  flex: 0 9999 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-ink-faint);
+}
+.rail-file-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-ink-muted);
+}
+.rail-file[aria-current="true"] {
+  background: var(--color-accent-soft);
+}
+.rail-file[aria-current="true"] .rail-file-name {
+  color: var(--color-ink);
+}

@@ -1,8 +1,8 @@
 import { type ExpandedHunksMap, FileDiff as DiffView, i18n, type SelectedLineRange } from "@pierre/diffs"
 import { Effect, Layer, Option, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Component, Mount, UiSchema, type View } from "effect/ui"
-import { Html, HtmlSubscription } from "effect/ui/html"
+import { Command, Component, Mount, UiSchema, type View } from "effect/ui"
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
 import {
   Anchor,
   type CommentView,
@@ -27,6 +27,7 @@ import { chatOff } from "./ChatPanel"
 import "./ChunkDiff.css"
 import { CommentComposer, nextFrame } from "./CommentComposer"
 import { CommentThread } from "./CommentThread"
+import { FileFocus, FileFocusMessage, FileInChunk } from "./FileFocus"
 import { expansionFor, type FileLine, linesFrom, revealedLines } from "./hiddenLines"
 import hiddenLinesCss from "./hiddenLines.css?inline"
 import oldNumbersCss from "./oldNumbers.css?inline"
@@ -166,6 +167,52 @@ export const RenderDiff = Mount.makeStream(
     }))
 )
 
+const scrollerOf = (node: HTMLElement): HTMLElement => {
+  for (let parent = node.parentElement; parent !== null; parent = parent.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(parent).overflowY)) return parent
+  }
+  return document.documentElement
+}
+
+const fileAtTop = (files: ReadonlyArray<HTMLElement>, scroller: HTMLElement) => {
+  const scrolledToEnd = scroller.scrollTop > 0 &&
+    scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+  if (scrolledToEnd) return files.at(-1)
+  const top = scroller.getBoundingClientRect().top + 1
+  return files.findLast((file) => file.getBoundingClientRect().top <= top) ?? files[0]
+}
+
+export const WatchFileAtTop = Mount.makeStream("WatchFileAtTop", {}, (node: HTMLElement) =>
+  Stream.callback<FilePath>(Effect.fnUntraced(function*(queue) {
+    const scroller = scrollerOf(node)
+    let reported: string | undefined
+    let frame = 0
+    const report = () => {
+      const files = [...node.querySelectorAll<HTMLElement>(":scope > .chunk-file")]
+      const path = fileAtTop(files, scroller)?.dataset.path
+      if (path === undefined || path === reported) return
+      reported = path
+      Queue.offerUnsafe(queue, FilePath.make(path))
+    }
+    const onScroll = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(report)
+    }
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        scroller.addEventListener("scroll", onScroll, { passive: true })
+        report()
+      }),
+      () =>
+        Effect.sync(() => {
+          scroller.removeEventListener("scroll", onScroll)
+          cancelAnimationFrame(frame)
+        })
+    )
+  })))
+
+const ChunkFileSection = Html.ref("ChunkFileSection", "section")
+
 const sameRange = (range: LineRange, other: LineRange | null) =>
   other !== null && range.side === other.side && range.start === other.start && range.end === other.end
 
@@ -174,7 +221,9 @@ export const DiffsContainer = Html.customElement({ tag: "diffs-container" })
 const ChunkDiffMessage = UiSchema.TaggedEnum({
   SelectedLines: { path: FilePath, range: LineRange },
   ClosedComposer: {},
-  ToggledFile: { path: FilePath }
+  ToggledFile: { path: FilePath },
+  ReachedFile: { path: FilePath },
+  GotJump: { file: FileInChunk }
 })
 
 export const shownPath = (file: FileDiff) => file._tag === "Renamed" ? `${file.from} → ${file.path}` : file.path
@@ -234,7 +283,8 @@ const File = <M, R>(h: Html.H<M>, input: {
     collapsed: input.collapsed,
     onToggle: input.toggled
   })
-  return h.section.key(file.path).class("chunk-file").children(
+  const section = h.section.key(file.path).class("chunk-file").ref(ChunkFileSection.at(file.path)).attr("data-path", file.path)
+  return section.children(
     input.collapsed ? header.onMount(ScrollIntoView()) : header,
     DiffsContainer(h).class("chunk-file-diff").attr("hidden", input.collapsed ? "hidden" : undefined)
       .onMount(
@@ -299,6 +349,12 @@ export const ChunkDiffNoDeps = Html.component({
       })
     },
     change: { query: LiveChange, args: () => ({}) }
+  },
+  reads: {
+    focus: {
+      provider: FileFocus,
+      onChange: ({ jump }) => jump === null ? undefined : ChunkDiffMessage.GotJump({ file: jump })
+    }
   }
 }).make({
   init: () => ({ composer: null, collapsed: [] }),
@@ -313,7 +369,17 @@ export const ChunkDiffNoDeps = Html.component({
         collapsed: $.model.collapsed.includes(path)
           ? $.model.collapsed.filter((collapsed) => collapsed !== path)
           : [...$.model.collapsed, path]
-      })
+      }),
+    ReachedFile: ($, { path }) => $.send(FileFocus, FileFocusMessage.Reached({ file: { chunk: $.props.chunk, path } })),
+    GotJump: ($, { file }) => {
+      if (file.chunk !== $.props.chunk) return $.model
+      return $.evolve({ collapsed: $.model.collapsed.filter((collapsed) => collapsed !== file.path) })
+        .send(FileFocus, FileFocusMessage.Landed())
+        .run(
+          HtmlCommand.ScrollIntoView.make({ ref: ChunkFileSection.at(file.path), options: { block: "start" } })
+            .pipe(Command.asNoop)
+        )
+    }
   },
   subscriptions: ({ model }) =>
     model.composer === null ? [] : [HtmlSubscription.shortcuts([{ key: "Escape", message: ChunkDiffMessage.ClosedComposer() }])],
@@ -337,7 +403,9 @@ export const ChunkDiffNoDeps = Html.component({
         const placed = alignedFiles.map((aligned) => placedOn(aligned, here, h.props.since))
         const drawn = new Set(placed.flat().map(({ comment }) => comment.id))
         const offLines = here.filter((comment) => !drawn.has(comment.id))
-        return h.div.class("chunk-files").children(
+        const list = h.div.class("chunk-files")
+          .onMount(WatchFileAtTop().pipe(Mount.map((path) => ChunkDiffMessage.ReachedFile({ path }))))
+        return list.children(
           chunkFiles.map((chunkFile, index) => {
             const { file } = chunkFile
             const { composer } = model
