@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import { Clock, Console, Data, Effect, Layer, Option, Runtime, Schedule, Schema } from "effect"
+import { homedir } from "node:os"
+import { dirname, join } from "node:path"
+import { Clock, Console, Data, Effect, FileSystem, Layer, Option, Runtime, Schedule, Schema } from "effect"
 import { Argument, CliError, CliOutput, Command, Flag } from "effect/cli"
 import { FetchHttpClient, HttpClientError } from "effect/http"
 import type { ServeError } from "effect/http/HttpServerError"
@@ -15,7 +17,9 @@ import { CommentId, EventId, MessageId, PlanId, PrNumber, ReplyId } from "../dom
 import { type Plan, PlanJson, PlanProblem } from "../domain/plan"
 import { SessionEventJson } from "../domain/session"
 import { type PrActionFailed, StackToolSetting, toolFor } from "../domain/ship"
+import { installFor, installLine, shortPath } from "../domain/skill"
 import { Git, type GitError, type NoBaseBranch } from "../services/git/Git"
+import { thisBuild } from "../server/build"
 import {
   ensureServer,
   ensureServerKeepingBase,
@@ -323,6 +327,60 @@ const stop = Command.make(
   }, inWorktree, reportFailures)
 ).pipe(Command.withDescription("Stop this worktree's review server"))
 
+const skillText = Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(join(thisBuild.skillDirectory, "SKILL.md")))
+
+const foundAt = Effect.fnUntraced(function*(target: string) {
+  const fs = yield* FileSystem.FileSystem
+  const info = yield* fs.lstat(target).pipe(Effect.option)
+  if (Option.isNone(info)) return { _tag: "Missing" } as const
+  if (info.value.type === "Directory") return { _tag: "Directory" } as const
+  if (info.value.type === "SymbolicLink") return { _tag: "Symlink", to: yield* fs.readLink(target) } as const
+  return { _tag: "Other" } as const
+})
+
+const copySkill = Effect.fnUntraced(function*(target: string) {
+  const fs = yield* FileSystem.FileSystem
+  for (const file of yield* thisBuild.skillFiles) {
+    const into = join(target, file)
+    yield* fs.makeDirectory(dirname(into), { recursive: true })
+    yield* fs.writeFile(into, yield* fs.readFile(join(thisBuild.skillDirectory, file)))
+  }
+})
+
+const installSkill = Effect.fnUntraced(function*(folders: ReadonlyArray<string>) {
+  const fs = yield* FileSystem.FileSystem
+  for (const folder of folders) {
+    const target = join(folder, "stackdiff")
+    const install = installFor(yield* foundAt(target))
+    if (install._tag === "Update") yield* fs.remove(target, { recursive: true })
+    if (install._tag !== "Skip") yield* copySkill(target)
+    yield* Console.log(installLine(shortPath(homedir(), target), install))
+  }
+})
+
+const skillInstall = Command.make(
+  "install",
+  {},
+  () => installSkill([join(homedir(), ".agents", "skills"), join(homedir(), ".claude", "skills")]).pipe(reportFailures)
+).pipe(Command.withDescription("Write the skill to ~/.agents/skills/stackdiff and ~/.claude/skills/stackdiff"))
+
+const skill = Command.make(
+  "skill",
+  {
+    to: Flag.Directory("to").pipe(
+      Flag.withDescription("Write the skill into <dir>/stackdiff instead of printing it"),
+      Flag.optional
+    )
+  },
+  Effect.fnUntraced(function*({ to }) {
+    if (Option.isSome(to)) return yield* installSkill([to.value])
+    yield* Console.log((yield* skillText).trimEnd())
+  }, reportFailures)
+).pipe(
+  Command.withDescription("Print the agent skill for this version of stackdiff, or write it with --to or install"),
+  Command.withSubcommands([skillInstall])
+)
+
 const serve = Command.make(
   "serve",
   {
@@ -341,7 +399,7 @@ const serve = Command.make(
 
 Command.make("stackdiff").pipe(
   Command.withDescription("Review a branch's diff as a stack of chunks"),
-  Command.withSubcommands([open, wait, reply, chat, describePr, status, close, stackTool, stop, serve]),
+  Command.withSubcommands([open, wait, reply, chat, describePr, status, close, stackTool, skill, stop, serve]),
   Command.run({ version: packageJson.version }),
   Effect.provide(Layer.merge(BunServices.layer, oneLineErrors)),
   BunRuntime.runMain

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -330,4 +330,57 @@ describe("PR descriptions (the agent writes them after Ship)", () => {
       rmSync(origin, { recursive: true, force: true })
     }
   }, 60_000)
+})
+
+describe("stackdiff skill", () => {
+  const skillFile = fileURLToPath(new URL("../../skills/stackdiff/SKILL.md", import.meta.url))
+  const skillText = readFileSync(skillFile, "utf8")
+
+  const inHome = (home: string, ...args: ReadonlyArray<string>) => {
+    const result = Bun.spawnSync([process.execPath, cli, "skill", ...args], { cwd: home, env: { ...process.env, HOME: home } })
+    return { exitCode: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() }
+  }
+
+  const withHome = (test: (home: string) => void) => () => {
+    const home = mkdtempSync(join(tmpdir(), "stackdiff-home-"))
+    try {
+      test(home)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
+
+  it("prints the skill", withHome((home) => {
+    expect(inHome(home)).toEqual({ exitCode: 0, stdout: skillText, stderr: "" })
+  }))
+
+  it("writes the skill into <dir>/stackdiff with --to", withHome((home) => {
+    const result = inHome(home, "--to", join(home, "agent", "skills"))
+
+    expect([result.exitCode, result.stdout]).toEqual([0, "written  ~/agent/skills/stackdiff\n"])
+    expect(readFileSync(join(home, "agent", "skills", "stackdiff", "SKILL.md"), "utf8")).toBe(skillText)
+  }))
+
+  it("installs into the shared and the Claude Code folders, then updates them", withHome((home) => {
+    expect(inHome(home, "install").stdout).toBe("written  ~/.agents/skills/stackdiff\nwritten  ~/.claude/skills/stackdiff\n")
+    writeFileSync(join(home, ".claude", "skills", "stackdiff", "SKILL.md"), "old")
+    writeFileSync(join(home, ".claude", "skills", "stackdiff", "stale.md"), "gone after the update")
+
+    expect(inHome(home, "install").stdout).toBe("updated  ~/.agents/skills/stackdiff\nupdated  ~/.claude/skills/stackdiff\n")
+    expect(readFileSync(join(home, ".agents", "skills", "stackdiff", "SKILL.md"), "utf8")).toBe(skillText)
+    expect(readFileSync(join(home, ".claude", "skills", "stackdiff", "SKILL.md"), "utf8")).toBe(skillText)
+    expect(() => readFileSync(join(home, ".claude", "skills", "stackdiff", "stale.md"))).toThrow()
+  }))
+
+  it("leaves a symlinked target alone and says so", withHome((home) => {
+    mkdirSync(join(home, ".claude", "skills"), { recursive: true })
+    symlinkSync(join(home, "repo"), join(home, ".claude", "skills", "stackdiff"))
+
+    const result = inHome(home, "install")
+
+    expect([result.exitCode, result.stdout]).toEqual([
+      0,
+      `written  ~/.agents/skills/stackdiff\nskipped  ~/.claude/skills/stackdiff (a symlink to ${join(home, "repo")}, left alone)\n`
+    ])
+  }))
 })

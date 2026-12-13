@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs"
+import { cpSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { hashText } from "../src/domain/hash"
 import { hashOfFiles, thisBuild } from "../src/server/build"
@@ -17,14 +17,21 @@ if (unknown.length > 0) {
   process.exit(1)
 }
 
-const webFiles = readdirSync("dist/web", { recursive: true, encoding: "utf8" })
-  .filter((file) => statSync(join("dist/web", file)).isFile())
-  .sort()
+const filesUnder = (directory: string) =>
+  readdirSync(directory, { recursive: true, encoding: "utf8" })
+    .filter((file) => statSync(join(directory, file)).isFile())
+    .sort()
+
+rmSync("dist/skills", { recursive: true, force: true })
+cpSync("skills/stackdiff", "dist/skills/stackdiff", { recursive: true })
+
+const webFiles = filesUnder("dist/web")
+const embedded = [...webFiles.map((file) => `./web/${file}`), ...filesUnder("dist/skills").map((file) => `./skills/${file}`)]
 
 const buildId = hashText(thisBuild.id + hashOfFiles("dist/web", webFiles)).slice(0, 12)
 
-const embedWeb = webFiles.map((file) => `import ${JSON.stringify(`./web/${file}`)} with { type: "file" }`)
-writeFileSync("dist/entry.ts", [...embedWeb, `import "../src/cli/main.ts"`, ""].join("\n"))
+const embeds = embedded.map((file) => `import ${JSON.stringify(file)} with { type: "file" }`)
+writeFileSync("dist/entry.ts", [...embeds, `import "../src/cli/main.ts"`, ""].join("\n"))
 mkdirSync("dist/bin", { recursive: true })
 
 for (const target of requested.length > 0 ? requested : targets) {
