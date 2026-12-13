@@ -40,6 +40,7 @@ const SessionHandlers = HttpApiBuilder.group(
       wait: ({ payload }) => Effect.map(state.wait(payload), (events) => ({ events })),
       reply: ({ params, payload }) => state.agentReply(params.comment, payload),
       chat: ({ params, payload }) => state.answerChat(params.message, payload),
+      describe: ({ params, payload }) => state.describePr(params.number, payload),
       status: () => state.status,
       close: ({ payload }) => state.close(payload)
     })
@@ -55,6 +56,7 @@ const PrHandlers = HttpApiBuilder.group(
       open: ({ payload }) => state.openPr(payload),
       push: ({ params, payload }) => state.pushPr(params.number, payload),
       retarget: ({ params, payload }) => state.retargetPr(params.number, payload),
+      askForDescriptions: ({ payload }) => state.askForDescriptions(payload),
       refresh: () => state.refreshPrs,
       shipSettings: () => state.shipSettings,
       setStackTool: ({ payload }) => state.setStackTool(payload.tool)

@@ -1,11 +1,13 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Result } from "effect"
 import type { FileDiff, Hunk } from "./diff"
-import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, ShipId } from "./ids"
+import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, SessionId, ShipId } from "./ids"
 import type { ChunkReview } from "./review"
+import type { SessionView } from "./session"
 import {
   approvedPrefix,
   applyHunks,
+  askBlocked,
   BranchTemplate,
   branchNames,
   type Fetched,
@@ -17,6 +19,8 @@ import {
   parseTemplate,
   parseTitleTemplate,
   prStatus,
+  prsToDescribe,
+  prTemplatePaths,
   type PrStatus,
   prText,
   prTitle,
@@ -151,6 +155,7 @@ const nextSteps = (input: {
   prViews({
     shipped: input.shipped,
     pushes: input.pushes,
+    described: [],
     chunks: input.chunks ?? current,
     base: input.base ?? sha("base"),
     baseRef: "origin/main",
@@ -225,6 +230,7 @@ describe("prViews: what each PR needs next (S-21, S-22)", () => {
     const views = prViews({
       shipped: [shipped(1, "a")],
       pushes: [pushed(1, "main", { a: "a1" })],
+      described: [],
       chunks: current,
       base: sha("base"),
       baseRef: "main",
@@ -244,7 +250,8 @@ const prView = (n: number, chunk: string, status: PrStatus | null, next: NextSte
   chunk: id(chunk),
   status,
   unreachable: null,
-  next
+  next,
+  described: false
 })
 
 describe("rebuildFrom (Push and Restack: one commit per PR, the PR and every open PR above it)", () => {
@@ -558,6 +565,58 @@ describe("parseTitleTemplate and prTitle (each PR's title from the title templat
       assert.deepStrictEqual(Result.isSuccess(titles) ? titles.success : titles.failure, expected)
     })
   }
+})
+
+describe("PR descriptions: which PRs the agent is asked to describe, and when it can be asked", () => {
+  it("prViews marks the PRs whose description the agent wrote", () => {
+    const views = prViews({
+      shipped: [shipped(1, "a"), shipped(2, "b")],
+      pushes: [pushed(1, "main", { a: "a1" }), pushed(2, "feature-1", { b: "b1" })],
+      described: [ShipId.make("sh-2")],
+      chunks: current,
+      base: sha("base"),
+      baseRef: "main",
+      github: new Map()
+    })
+    assert.deepStrictEqual(views.map((pr) => [pr.number, pr.described]), [[number(1290), false], [number(1291), true]])
+  })
+
+  it("asks only for open PRs with no description yet, each with its chunk's title, summary and files", () => {
+    const chunks = [
+      { id: id("a"), title: "Queue frames", summary: "Adds `WriteBatch`.", files: [{ path: FilePath.make("src/batch.ts") }] },
+      { id: id("b"), title: "src/b.ts", summary: null, files: [{ path: FilePath.make("src/b.ts") }] },
+      { id: id("c"), title: "Retry", summary: "Retries.", files: [] }
+    ]
+    const prs = [
+      { ...prView(1, "a", { _tag: "Draft" }), described: false },
+      { ...prView(2, "b", { _tag: "Published" }), described: false },
+      { ...prView(3, "c", { _tag: "Draft" }), described: true },
+      { ...prView(4, "a", { _tag: "Merged" }), described: false }
+    ]
+    assert.deepStrictEqual(prsToDescribe(prs, chunks), [
+      { number: number(1290), branch: "feature-1", chunk: id("a"), title: "Queue frames", summary: "Adds `WriteBatch`.", files: [FilePath.make("src/batch.ts")] },
+      { number: number(1291), branch: "feature-2", chunk: id("b"), title: "src/b.ts", summary: null, files: [FilePath.make("src/b.ts")] }
+    ])
+  })
+
+  it("looks for the PR template where GitHub does, .github first", () => {
+    assert.deepStrictEqual(prTemplatePaths, [
+      ".github/pull_request_template.md",
+      ".github/PULL_REQUEST_TEMPLATE.md",
+      "pull_request_template.md",
+      "PULL_REQUEST_TEMPLATE.md",
+      "docs/pull_request_template.md",
+      "docs/PULL_REQUEST_TEMPLATE.md"
+    ])
+  })
+
+  it("can ask only while an agent session is live", () => {
+    const session = (status: SessionView["status"]): SessionView => ({ id: SessionId.make("s_1"), agent: "Claude Code", status })
+    assert.deepStrictEqual(
+      [null, session({ _tag: "Ended" }), session({ _tag: "Waiting" }), session({ _tag: "Offline", queued: 2 })].map(askBlocked),
+      ["No agent is connected", "No agent is connected", null, null]
+    )
+  })
 })
 
 describe("shipBlocked", () => {

@@ -81,6 +81,7 @@ export interface TestRepo {
   readonly diff: Diff
   readonly diffsSince?: ReadonlyMap<CommitSha, Diff>
   readonly untracked?: ReadonlyArray<FilePath>
+  readonly files?: ReadonlyMap<FilePath, string>
 }
 
 interface GitOptions {
@@ -404,7 +405,7 @@ export class Git extends Context.Service<Git, {
       worktreeRoot: Effect.succeed("/repo"),
       commonDir: Effect.succeed("/repo/.git"),
       entryAt: () => Effect.succeed(null),
-      readFile: () => Effect.succeed(""),
+      readFile: (_, path) => Ref.get(repo).pipe(Effect.map((current) => current.files?.get(path) ?? "")),
       writeBlob: () => Effect.succeed("blob"),
       writeTree: () => Effect.succeed(TreeSha.make("tree")),
       commitTree: (commit) => Effect.succeed(CommitSha.make(`commit-of-${commit.tree}`)),

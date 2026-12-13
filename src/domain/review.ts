@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { Comment, fixOf, Handed, Reply } from "./comments"
 import { type FileDiff, pathsOf } from "./diff"
-import { ChunkId, CommentId, CommitSha, ContentHash, SendId } from "./ids"
+import { ChunkId, CommentId, CommitSha, ContentHash, SendId, ShipId } from "./ids"
 import { SessionFacts } from "./session"
 import { Pushed, Shipped } from "./ship"
 import { whitespaceSensitive } from "./whitespace"
@@ -127,6 +127,7 @@ export const ReviewFacts = Schema.Struct({
   session: Schema.NullOr(SessionFacts),
   shipped: Schema.Array(Shipped),
   pushes: Schema.Array(Pushed),
+  described: Schema.Array(ShipId),
   lastVisit: Schema.NullOr(Page)
 })
 export type ReviewFacts = typeof ReviewFacts.Type

@@ -172,6 +172,7 @@ export const changeView = (input: {
   const prs = prViews({
     shipped: facts.shipped,
     pushes: facts.pushes,
+    described: facts.described,
     chunks,
     base: input.base.sha,
     baseRef: input.base.ref,

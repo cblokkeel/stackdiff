@@ -3,9 +3,9 @@ import { Effect, Layer, Ref, Stream } from "effect"
 import { HttpServer } from "effect/http"
 import { HttpApiTest } from "effect/http-api"
 import { TestClock } from "effect/testing"
-import { Api, ShipBlocked } from "../api/Api"
+import { Api, PrNotFound, ShipBlocked } from "../api/Api"
 import { Added, type FileDiff, Modified } from "../domain/diff"
-import { type ChunkId, CommitSha, FilePath, PrNumber, PushId, ShipId } from "../domain/ids"
+import { type ChunkId, CommitSha, EventId, FilePath, PrNumber, PushId, ShipId } from "../domain/ids"
 import { BranchName, BranchTemplate, defaultShipSettings, type GitHubPr, PrActionFailed, type ShipSettings, TitleTemplate, toolChoices } from "../domain/ship"
 import { type BranchMove, Git, type TestRepo } from "../services/git/Git"
 import { type NewPr, type Retarget, StackTool } from "../services/stack-tool/StackTool"
@@ -49,6 +49,7 @@ interface Calls {
   readonly open: Array<NewPr>
   readonly push: Array<ReadonlyArray<BranchMove>>
   readonly retarget: Array<Retarget>
+  readonly describe: Array<readonly [PrNumber, string]>
 }
 
 const pr = (number: number, overrides: Partial<GitHubPr> = {}): GitHubPr => ({
@@ -88,6 +89,12 @@ const fakeStackTool = (github: GitHub) =>
         if (failing !== null) return yield* new PrActionFailed({ action: "retarget", reason: failing })
         yield* Ref.update(github.calls, (calls) => ({ ...calls, retarget: [...calls.retarget, move] }))
       }),
+    describe: (number, body) =>
+      Effect.gen(function*() {
+        const failing = yield* Ref.get(github.failing)
+        if (failing !== null) return yield* new PrActionFailed({ action: "describe", reason: failing })
+        yield* Ref.update(github.calls, (calls) => ({ ...calls, describe: [...calls.describe, [number, body] as const] }))
+      }),
     status: (numbers) =>
       Effect.gen(function*() {
         const failing = yield* Ref.get(github.failing)
@@ -97,13 +104,13 @@ const fakeStackTool = (github: GitHub) =>
       })
   })
 
-const client = HttpApiTest.groups(Api, ["change", "prs"])
+const client = HttpApiTest.groups(Api, ["change", "prs", "session"])
 
 const withRepo = <A, E, R>(effect: (repo: Ref.Ref<TestRepo>, github: GitHub) => Effect.Effect<A, E, R>) =>
   Effect.gen(function*() {
     const repo = yield* Ref.make(first)
     const github: GitHub = {
-      calls: yield* Ref.make<Calls>({ open: [], push: [], retarget: [] }),
+      calls: yield* Ref.make<Calls>({ open: [], push: [], retarget: [], describe: [] }),
       prs: yield* Ref.make<ReadonlyMap<number, GitHubPr>>(new Map()),
       failing: yield* Ref.make<string | null>(null),
       refusing: yield* Ref.make<string | null>(null)
@@ -487,6 +494,100 @@ describe("PR handlers (S-20 to S-23)", () => {
         assert.deepStrictEqual([before, after], [
           { settings: defaultShipSettings, ...choices },
           { settings: { ...defaultShipSettings, tool: "gh-stack" }, ...choices }
+        ])
+      })
+    ))
+})
+
+const withSession = Effect.gen(function*() {
+  const api = yield* client
+  const { branch } = yield* latestView
+  return yield* api.session.open({ payload: { change: { branch, base: "origin/main" }, agent: "Claude Code" } })
+})
+
+const agentHears = Effect.gen(function*() {
+  const api = yield* client
+  const { branch } = yield* latestView
+  return (yield* api.session.wait({ payload: { change: { branch, base: "origin/main" }, timeout: 1 } })).events
+})
+
+const prRepo: TestRepo = { ...first, files: new Map([[FilePath.make(".github/pull_request_template.md"), "## Why\n\n## How to test\n"]]) }
+
+describe("PR descriptions written by the agent", () => {
+  it.effect("asks the live agent to describe each PR it opens, with the instructions and the repo's PR template", () =>
+    withRepo((repo) =>
+      Effect.gen(function*() {
+        yield* Ref.set(repo, prRepo)
+        const { session } = yield* withSession
+        const [a, b] = yield* approveFirst(first.head, 2)
+        yield* open("sh-1", [a!, b!], first.head, { ...featureSettings, instructions: "Lead with why." })
+
+        assert.deepStrictEqual(yield* agentHears, [{
+          type: "describe_prs",
+          id: EventId.make("sh-1-describe"),
+          session,
+          instructions: "Lead with why.",
+          template: "## Why\n\n## How to test\n",
+          prs: [
+            { number: PrNumber.make(1290), branch: "feature-file-a-ts", chunk: a!, title: "a.ts", summary: null, files: [FilePath.make("a.ts")] },
+            { number: PrNumber.make(1291), branch: "feature-file-b-ts", chunk: b!, title: "b.ts", summary: null, files: [FilePath.make("b.ts")] }
+          ]
+        }])
+      })
+    ))
+
+  it.effect("asks nothing when no agent is connected; the button then asks for the PRs with no description yet", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const [a, b] = yield* approveFirst(first.head, 2)
+        yield* open("sh-1", [a!, b!])
+        const view = yield* latestView
+        const at = { branch: view.branch, base: "origin/main", head: view.head }
+        const noAgent = yield* Effect.flip(api.prs.askForDescriptions({ payload: { change: at, id: EventId.make("ask-1") } }))
+        const { session } = yield* withSession
+        yield* api.session.describe({ params: { number: PrNumber.make(1290) }, payload: { change: at, body: "Why: a." } })
+        yield* api.prs.askForDescriptions({ payload: { change: at, id: EventId.make("ask-2") } })
+        const heard = yield* agentHears
+
+        assert.deepStrictEqual(
+          [
+            noAgent._tag,
+            heard.map((event) => [event.type, event.id, event.session, event.type === "describe_prs" ? event.prs.map((pr) => pr.number) : []]),
+            heard[0]?.type === "describe_prs" ? heard[0].template : "not asked",
+            (yield* Ref.get(github.calls)).describe,
+            (yield* latestView).prs.map((pr) => [pr.number, pr.described])
+          ],
+          [
+            "SessionEnded",
+            [["describe_prs", "ask-2", session, [PrNumber.make(1291)]]],
+            null,
+            [[PrNumber.make(1290), "Why: a."]],
+            [[PrNumber.make(1290), true], [PrNumber.make(1291), false]]
+          ]
+        )
+      })
+    ))
+
+  it.effect("writing a description: an unknown PR is refused, and a gh failure says why and marks nothing", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const [a] = yield* approveFirst(first.head, 1)
+        yield* open("sh-1", [a!])
+        const view = yield* latestView
+        const at = { branch: view.branch, base: "origin/main" }
+        const unknown = yield* Effect.flip(api.session.describe({ params: { number: PrNumber.make(7) }, payload: { change: at, body: "x" } }))
+        yield* Ref.set(github.failing, "gh: Not Found")
+        const refused = yield* Effect.flip(
+          api.session.describe({ params: { number: PrNumber.make(1290) }, payload: { change: at, body: "x" } })
+        )
+        yield* Ref.set(github.failing, null)
+
+        assert.deepStrictEqual([unknown, refused, (yield* latestView).prs.map((pr) => pr.described)], [
+          new PrNotFound({ number: PrNumber.make(7) }),
+          new PrActionFailed({ action: "describe", reason: "gh: Not Found" }),
+          [false]
         ])
       })
     ))

@@ -34,6 +34,7 @@ const approvalsOf = (store: Store["Service"], change: Change) =>
 const undoMigrationsFrom18 = (db: Database) => {
   db.run("ALTER TABLE ship_templates DROP COLUMN title_template")
   db.run("ALTER TABLE ship_templates DROP COLUMN instructions")
+  db.run("DROP TABLE pr_descriptions")
 }
 
 const feature = { branch: "feature", base: "main" }
@@ -215,6 +216,7 @@ describe("Store", () => {
         db.run("ALTER TABLE handed DROP COLUMN head")
         db.run("DROP TABLE ship_templates")
         db.run("DROP TABLE review_moves")
+        db.run("DROP TABLE pr_descriptions")
         db.close()
       }
       const shipSettings = Effect.flatMap(Store, (store) => store.shipSettings(feature)).pipe(

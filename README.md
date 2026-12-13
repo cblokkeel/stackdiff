@@ -139,9 +139,10 @@ stackdiff wait                               # … until approved or closed
 
 | Command | Does | Exits |
 |---|---|---|
-| `wait [--timeout 30m]` | Blocks until you send something and prints it: `review_comments`, `comment`, `answer`, `chat`, `approved`, `closed` | 0 events · 3 timeout · 4 session ended |
+| `wait [--timeout 30m]` | Blocks until you send something and prints it: `review_comments`, `comment`, `answer`, `chat`, `describe_prs`, `approved`, `closed` | 0 events · 3 timeout · 4 session ended |
 | `reply <comment> "<text>" [--fixed \| --question]` | The agent's reply under a comment: a fix (it changed the files for it), a note, or a question. The same reply twice posts once | 0 · 4 session ended · 5 unknown or resolved comment |
 | `chat <message> "<text>"` | The agent's answer to a chat message; it shows in that chunk's chat. The same answer twice posts once | 0 · 4 session ended · 6 unknown message |
+| `describe <pr> "<markdown>"` | Writes that PR's description on GitHub (`gh pr edit --body`); the PR reads "description written" | 0 · 7 unknown PR |
 | `status` | The session, the snapshot under review, and counts of open, sent and addressed comments, as JSON | 0 |
 | `close` | Ends the session; the review carries on as a normal local review | 0 |
 
@@ -221,6 +222,9 @@ title for this review; Cancel drops your edits. Comments and approvals never go 
   name. `WRK-2749: {title}` titles the PRs `WRK-2749: Queue frames in a
   WriteBatch`… Left empty, each PR takes its chunk title. Each row shows its
   title as you type; an unknown field keeps Open off with the reason.
+- **Description**: what the agent should follow when it writes each PR's
+  description ("Follow .github/pull_request_template.md. Lead with why, list how
+  to test, link WRK-2749."), kept like the branch name.
 
 - **Each chunk is its own PR**: stackdiff builds a commit per chunk, the merge
   base plus exactly the lines of that chunk and the ones below it, in a temporary
@@ -255,6 +259,22 @@ title for this review; Cancel drops your edits. Comments and approvals never go 
   base, rebuilds #1291 and the open PRs above it on it, pushes them the same
   way and points #1291 at the base. A chunk whose lines don't apply to the new
   base is refused with the files that conflict.
+
+### Descriptions the agent writes
+
+The PRs open as drafts with the chunk summary as their body. If an agent session
+is live, stackdiff then asks the agent to write each description: `wait` prints
+a `describe_prs` event with each PR's number, branch, chunk id, title, summary
+and files, your Description instructions, and the repo's PR template
+(`.github/pull_request_template.md`, `pull_request_template.md` or
+`docs/pull_request_template.md`, in lower or upper case) or `null`. The agent
+answers with `stackdiff describe <pr> "<markdown>"` per PR, stackdiff runs `gh
+pr edit --body` (Graphite PRs are GitHub PRs too), and the PR reads
+"description written" in the top bar. With no live session nothing is asked:
+**Ask agent for descriptions** shows next to the PRs while an open PR has no
+description and sends the same event; it stays off, saying "No agent is
+connected", until a session is live. Approving the last chunk ends the session,
+so after a full approval the agent needs `open --plan` again before you ask.
 
 ### When a PR below yours merges
 

@@ -11,10 +11,10 @@ import packageJson from "../../package.json" with { type: "json" }
 import { Api, type ChangeMoved, SessionStatus } from "../api/Api"
 import type { ReplyKind } from "../domain/comments"
 import { hashText } from "../domain/hash"
-import { CommentId, EventId, MessageId, PlanId, ReplyId } from "../domain/ids"
+import { CommentId, EventId, MessageId, PlanId, PrNumber, ReplyId } from "../domain/ids"
 import { type Plan, PlanJson, PlanProblem } from "../domain/plan"
 import { SessionEventJson } from "../domain/session"
-import { StackToolSetting, toolFor } from "../domain/ship"
+import { type PrActionFailed, StackToolSetting, toolFor } from "../domain/ship"
 import { Git, type GitError, type NoBaseBranch } from "../services/git/Git"
 import {
   ensureServer,
@@ -35,6 +35,7 @@ type Failure =
   | HttpClientError.HttpClientError
   | Schema.SchemaError
   | ReplyKindsClash
+  | PrActionFailed
 
 const describe = (error: Failure): string => {
   switch (error._tag) {
@@ -57,10 +58,12 @@ const describe = (error: Failure): string => {
       return `could not reach the review server: ${error.message}`
     case "ReplyKindsClash":
       return "use --fixed or --question, not both"
+    case "PrActionFailed":
+      return `could not update the PR: ${error.reason}`
   }
 }
 
-const exitCodes = { planRefused: 2, timedOut: 3, sessionEnded: 4, commentClosed: 5, unknownMessage: 6 } as const
+const exitCodes = { planRefused: 2, timedOut: 3, sessionEnded: 4, commentClosed: 5, unknownMessage: 6, unknownPr: 7 } as const
 
 class Stop extends Data.TaggedError("Stop")<{ readonly reason: keyof typeof exitCodes }> {
   override readonly [Runtime.errorExitCode] = exitCodes[this.reason]
@@ -255,6 +258,21 @@ const chat = Command.make(
   }, inWorktree, reportFailures)
 ).pipe(Command.withDescription("Answer the reviewer's chat message; it shows in that chunk's chat (exit 6 unknown message)"))
 
+const describePr = Command.make(
+  "describe",
+  {
+    base: sessionBase,
+    number: Argument.Int("pr").pipe(Argument.withDescription("The PR's number, from the event")),
+    text: Argument.String("text").pipe(Argument.withDescription("The PR description, in Markdown"))
+  },
+  Effect.fnUntraced(function*({ base, number, text }) {
+    const { client, change } = yield* connect(base)
+    yield* client.session.describe({ params: { number: PrNumber.make(number) }, payload: { change, body: text } }).pipe(
+      Effect.catchTag("PrNotFound", () => stopWith("unknownPr", `no PR #${number} in this review`))
+    )
+  }, inWorktree, reportFailures)
+).pipe(Command.withDescription("Write a PR's description on GitHub (exit 7 unknown PR)"))
+
 const status = Command.make(
   "status",
   { base: sessionBase },
@@ -323,7 +341,7 @@ const serve = Command.make(
 
 Command.make("stackdiff").pipe(
   Command.withDescription("Review a branch's diff as a stack of chunks"),
-  Command.withSubcommands([open, wait, reply, chat, status, close, stackTool, stop, serve]),
+  Command.withSubcommands([open, wait, reply, chat, describePr, status, close, stackTool, stop, serve]),
   Command.run({ version: packageJson.version }),
   Effect.provide(Layer.merge(BunServices.layer, oneLineErrors)),
   BunRuntime.runMain

@@ -65,6 +65,7 @@ export class StackTool extends Context.Service<StackTool, {
   readonly open: (pr: NewPr) => Effect.Effect<OpenedPr, PrActionFailed>
   readonly push: (moves: ReadonlyArray<BranchMove>) => Effect.Effect<void, PrActionFailed>
   readonly retarget: (move: Retarget) => Effect.Effect<void, PrActionFailed>
+  readonly describe: (number: PrNumber, body: string) => Effect.Effect<void, PrActionFailed>
   readonly status: (numbers: ReadonlyArray<PrNumber>) => Effect.Effect<ReadonlyArray<GitHubPr>, PrActionFailed>
 }>()("stackdiff/services/StackTool") {
   static readonly layer = Layer.effect(
@@ -219,6 +220,7 @@ export class StackTool extends Context.Service<StackTool, {
           }
           yield* run("retarget")("gh", ["pr", "edit", String(move.number), "--base", move.onto])
         }),
+        describe: (number, body) => Effect.asVoid(run("describe")("gh", ["pr", "edit", String(number), "--body", body])),
         status: (numbers) =>
           Effect.forEach(numbers, (number) =>
             run("status")("gh", ["pr", "view", String(number), "--json", prFields]).pipe(
@@ -239,6 +241,7 @@ export class StackTool extends Context.Service<StackTool, {
       open: () => Effect.die("open is not part of this test"),
       push: () => Effect.die("push is not part of this test"),
       retarget: () => Effect.die("retarget is not part of this test"),
+      describe: () => Effect.die("describe is not part of this test"),
       status: () => Effect.succeed([]),
       ...impl
     })

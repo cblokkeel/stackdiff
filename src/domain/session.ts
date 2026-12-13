@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { type CommentView, type LineRange, placeOf, type Quote, Side } from "./comments"
 import { ChunkId, CommentId, CommitSha, EventId, FilePath, MessageId, SessionId } from "./ids"
 import { LineSpan } from "./plan"
+import { PrToDescribe } from "./ship"
 
 const EventReply = Schema.Struct({ from: Schema.Literals(["you", "agent"]), body: Schema.String })
 
@@ -35,6 +36,13 @@ export const SessionEvent = Schema.Union([
     chunk: Schema.NullOr(ChunkId),
     quote: Schema.NullOr(EventCode),
     body: Schema.String
+  }),
+  Schema.Struct({
+    type: Schema.Literal("describe_prs"),
+    ...sent,
+    instructions: Schema.String,
+    template: Schema.NullOr(Schema.String),
+    prs: Schema.Array(PrToDescribe)
   }),
   Schema.Struct({ type: Schema.Literal("approved"), ...sent, head: CommitSha }),
   Schema.Struct({ type: Schema.Literal("closed"), ...sent })
@@ -91,6 +99,7 @@ const commentsIn = (event: SessionEvent) => {
     case "answer":
       return 1
     case "chat":
+    case "describe_prs":
     case "approved":
     case "closed":
       return 0

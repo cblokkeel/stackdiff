@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -9,7 +9,7 @@ const cli = fileURLToPath(new URL("./main.ts", import.meta.url))
 let repo = ""
 
 const run = (command: string, args: ReadonlyArray<string>) => {
-  const result = Bun.spawnSync([command, ...args], { cwd: repo })
+  const result = Bun.spawnSync([command, ...args], { cwd: repo, env: process.env })
   return { exitCode: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() }
 }
 
@@ -258,4 +258,82 @@ describe("stackdiff stack-tool", () => {
   it("refuses the old detect", () => {
     expect(stackdiff("stack-tool", "detect").exitCode).not.toBe(0)
   }, 30_000)
+})
+
+const fakeGh = (directory: string) => {
+  const log = join(directory, "gh.jsonl")
+  const script = join(directory, "gh")
+  const answers = {
+    "pr create": "https://github.invalid/acme/greeting/pull/1290",
+    "pr list": "[]",
+    "pr view": JSON.stringify({ number: 1290, state: "OPEN", isDraft: true, reviewDecision: "", comments: [], reviews: [] })
+  }
+  writeFileSync(script, [
+    `#!${process.execPath}`,
+    "import { appendFileSync } from \"node:fs\"",
+    "const args = process.argv.slice(2)",
+    `appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n")`,
+    `console.log(${JSON.stringify(answers)}[args.slice(0, 2).join(" ")] ?? "")`
+  ].join("\n"))
+  chmodSync(script, 0o755)
+  return (): ReadonlyArray<ReadonlyArray<string>> =>
+    readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line))
+}
+
+describe("PR descriptions (the agent writes them after Ship)", () => {
+  it("Ship asks the live agent to describe the PR it opened, and describe writes the body with gh", async () => {
+    const tools = mkdtempSync(join(tmpdir(), "stackdiff-gh-"))
+    const ghCalls = fakeGh(tools)
+    const origin = mkdtempSync(join(tmpdir(), "stackdiff-origin-"))
+    run("git", ["init", "--quiet", "--bare", origin])
+    git("remote", "add", "origin", origin)
+    const path = process.env.PATH
+    process.env.PATH = `${tools}:${path}`
+    try {
+      stackdiff("stop")
+      const plan = {
+        agent: "Claude Code",
+        chunks: [
+          { id: "constant", title: "Bump the constant", summary: "Sets a to 2.", owns: [{ path: "a.ts" }] },
+          { id: "hello", title: "Say hello", summary: "Adds a greeting.", owns: [{ path: "b.ts" }] }
+        ]
+      }
+      const session = stackdiff("open", "--no-browser", "--plan", writePlan("ship.json", plan)).stdout.split(" ")[1]
+      const change = { branch: "feature", base: "main", head: statusJson().head }
+      const [constant] = (await viewJson()).chunks
+      await post("/review/approve", { change, chunk: constant.id, hash: constant.hash })
+      const waiting = waitInBackground("--timeout", "60s")
+      await untilWaiting()
+      await post("/prs", {
+        change,
+        id: "ship-cli",
+        chunks: ["constant"],
+        settings: { tool: "git", branchTemplate: "WRK-1-{chunk}", titleTemplate: "WRK-1: {title}", instructions: "Lead with why." }
+      })
+
+      const heard = await waiting
+      expect([heard.exitCode, JSON.parse(heard.stdout)]).toEqual([0, {
+        type: "describe_prs",
+        id: "ship-cli-describe",
+        session,
+        instructions: "Lead with why.",
+        template: null,
+        prs: [{ number: 1290, branch: "WRK-1-constant", chunk: "constant", title: "Bump the constant", summary: "Sets a to 2.", files: ["a.ts"] }]
+      }])
+      const body = "Why: `a` was 1.\n\n- [ ] run it"
+      const described = stackdiff("describe", "1290", body)
+      expect([described.exitCode, described.stderr]).toEqual([0, ""])
+      expect(stackdiff("describe", "999", "Nope").exitCode).toBe(7)
+      expect(ghCalls().find((call) => call[1] === "create")).toEqual(expect.arrayContaining(["--title", "WRK-1: Bump the constant"]))
+      expect(ghCalls().filter((call) => call[1] === "edit")).toEqual([["pr", "edit", "1290", "--body", body]])
+      expect((await viewJson()).prs.map((pr: { number: number; described: boolean }) => [pr.number, pr.described]))
+        .toEqual([[1290, true]])
+      expect(stackdiff("close").exitCode).toBe(0)
+    } finally {
+      stackdiff("stop")
+      process.env.PATH = path
+      rmSync(tools, { recursive: true, force: true })
+      rmSync(origin, { recursive: true, force: true })
+    }
+  }, 60_000)
 })

@@ -25,6 +25,7 @@ import {
   type WriteChat,
   type WriteChatAnswer,
   type WriteComment,
+  type WriteDescription,
   type WriteReply,
   type WritePlan,
   type WriteSend,
@@ -106,6 +107,8 @@ import {
   type NextStep,
   notClosed,
   PrActionFailed,
+  prsToDescribe,
+  prTemplatePaths,
   prText,
   prTitle,
   type PrView,
@@ -199,6 +202,11 @@ export class ChangeState extends Context.Service<ChangeState, {
   ) => Effect.Effect<ReadonlyArray<{ number: PrNumber; url: string }>, ChangeMoved | BadSelection | ShipBlocked | PrActionFailed>
   readonly pushPr: (number: PrNumber, write: WritePush) => Effect.Effect<void, ChangeMoved | PrNotFound | PrActionFailed>
   readonly retargetPr: (number: PrNumber, write: WritePush) => Effect.Effect<void, ChangeMoved | PrNotFound | PrActionFailed>
+  readonly describePr: (
+    number: PrNumber,
+    write: WriteDescription
+  ) => Effect.Effect<void, ChangeMoved | PrNotFound | PrActionFailed>
+  readonly askForDescriptions: (write: WriteToAgent) => Effect.Effect<void, ChangeMoved | SessionEnded>
   readonly refreshPrs: Effect.Effect<void>
   readonly shipSettings: Effect.Effect<ShipSettingsView>
   readonly setStackTool: (tool: StackToolSetting) => Effect.Effect<ShipSettingsView>
@@ -770,6 +778,33 @@ export class ChangeState extends Context.Service<ChangeState, {
           }, yield* now)
         })
 
+        const prTemplate = Effect.fnUntraced(function*(head: CommitSha) {
+          for (const path of prTemplatePaths) {
+            const text = yield* git.readFile(head, path).pipe(Effect.orElseSucceed(() => ""))
+            if (text.trim() !== "") return text
+          }
+          return null
+        })
+
+        const askToDescribe = Effect.fnUntraced(function*(id: EventId, prs: ReadonlyArray<PrView>) {
+          const current = yield* SubscriptionRef.get(state)
+          const session = openSessionIn(current)
+          const asking = prsToDescribe(prs, current.view.chunks)
+          if (session === null || asking.length === 0) return
+          const { instructions } = yield* store.shipSettings(changeOf(current.current))
+          yield* store.tell(
+            yield* toAgent({
+              type: "describe_prs",
+              id,
+              session: session.id,
+              instructions,
+              template: yield* prTemplate(current.current.position.head),
+              prs: asking
+            }, [])
+          )
+          yield* refresh
+        })
+
         const shipSettingsView = Effect.map(
           Effect.all({
             settings: Effect.flatMap(SubscriptionRef.get(state), (current) => store.shipSettings(changeOf(current.current))),
@@ -1005,11 +1040,26 @@ export class ChangeState extends Context.Service<ChangeState, {
               }
               yield* afterPrAction
             }
+            const shipped = (yield* SubscriptionRef.get(state)).view.prs.filter((pr) => write.chunks.includes(pr.chunk))
+            yield* askToDescribe(EventId.make(`${write.id}-describe`), shipped)
             yield* moveHeadOnto(notClosed((yield* SubscriptionRef.get(state)).view.prs))
             return opened((yield* store.facts(write.change)).shipped)
           }, onePrActionAtATime.withPermit),
           pushPr: (number, write) => updatePr(number, write, "Push").pipe(onePrActionAtATime.withPermit),
           retargetPr: (number, write) => updatePr(number, write, "Retarget").pipe(onePrActionAtATime.withPermit),
+          describePr: Effect.fn("ChangeState.describePr")(function*(number, write) {
+            yield* against(write.change)
+            const shipped = (yield* store.facts(write.change)).shipped.findLast((pr) => pr.number === number)
+            if (shipped === undefined) return yield* new PrNotFound({ number })
+            yield* stackTool.describe(number, write.body)
+            yield* store.describe(shipped.id, yield* now)
+            yield* refresh
+          }),
+          askForDescriptions: Effect.fn("ChangeState.askForDescriptions")(function*(write) {
+            const current = yield* against(write.change)
+            yield* liveSession(current)
+            yield* askToDescribe(write.id, current.view.prs)
+          }),
           refreshPrs,
           shipSettings: shipSettingsView,
           setStackTool: (tool) => store.setStackTool(tool).pipe(Effect.andThen(shipSettingsView)),

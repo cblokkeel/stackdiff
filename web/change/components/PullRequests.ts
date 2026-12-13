@@ -3,14 +3,46 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Popover } from "effect/ui/kit"
-import type { PrStatus, PrView } from "../../../src/domain/ship"
+import { EventId } from "../../../src/domain/ids"
+import { ChangeAt } from "../../../src/domain/review"
+import { askBlocked, type PrStatus, type PrView, undescribed } from "../../../src/domain/ship"
+import { changeAt, type ChangeView } from "../../../src/domain/view"
+import { Button } from "../../kit/Button"
 import { TagLink, type TagTone } from "../../kit/Tag"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
 import "./PullRequests.css"
 
-export const PullRequestsMessage = UiSchema.TaggedEnum({ Checked: {}, RequestedOpen: {}, RequestedClose: {} })
+export const PullRequestsMessage = UiSchema.TaggedEnum({
+  Checked: {},
+  RequestedOpen: {},
+  RequestedClose: {},
+  PressedAsk: {},
+  Asked: {},
+  Failed: { reason: Schema.String },
+  Dismissed: {}
+})
 type PullRequestsMessage = typeof PullRequestsMessage.Type
+
+const failed = (reason: string) => Effect.succeed(PullRequestsMessage.Failed({ reason }))
+
+export class AskForDescriptions extends Command.Service<AskForDescriptions>()("stackdiff/web/change/AskForDescriptions", {
+  args: { change: ChangeAt },
+  success: PullRequestsMessage
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const api = yield* ApiClient
+    return ({ change }) =>
+      api.prs.askForDescriptions({ payload: { change, id: EventId.make(crypto.randomUUID()) } }).pipe(
+        Effect.as(PullRequestsMessage.Asked()),
+        Effect.catchTags({
+          SessionEnded: () => failed("No agent is connected. Nothing was asked."),
+          ChangeMoved: () => failed("The branch changed. Nothing was asked.")
+        }),
+        Effect.catch(() => failed("Couldn't reach the review server."))
+      )
+  }))
+}
 
 export class CheckGitHub extends Command.Service<CheckGitHub>()("stackdiff/web/change/CheckGitHub", {
   args: {},
@@ -43,9 +75,30 @@ const statusTag = (status: PrStatus | null): { readonly tone: TagTone; readonly 
 const Chip = <M>(h: Html.H<M>, pr: PrView) => {
   const { tone, label } = statusTag(pr.status)
   return h.span.key(String(pr.number)).class("prs-chip").children(
-    TagLink(h, { tone, label: `#${pr.number} ${label}`, href: pr.url })
+    TagLink(h, { tone, label: `#${pr.number} ${label}`, href: pr.url }),
+    pr.described && h.span.class("prs-described").children("description written")
   )
 }
+
+const Ask = (h: Html.H<PullRequestsMessage>, view: ChangeView, model: Model) => {
+  const blocked = askBlocked(view.session)
+  return undescribed(view.prs).length > 0 && h.span.class("prs-ask").children(
+    Button(h, {
+      tone: "ghost",
+      label: model.asking ? "Asking…" : "Ask agent for descriptions",
+      onClick: PullRequestsMessage.PressedAsk(),
+      busy: model.asking,
+      ...(blocked === null ? {} : { disabled: blocked })
+    })
+  )
+}
+
+const Failure = (h: Html.H<PullRequestsMessage>, reason: string) =>
+  h.span.class("prs-failed").children(
+    h.span.class("prs-failed-text").attr("role", "alert").children(reason),
+    h.button.class("prs-dismiss").attr("type", "button").attr("aria-label", "Dismiss")
+      .on("click", PullRequestsMessage.Dismissed())
+  )
 
 const Unreachable = <M>(h: Html.H<M>, prs: ReadonlyArray<PrView>) => {
   const reason = prs.find((pr) => pr.unreachable !== null)?.unreachable ?? null
@@ -74,28 +127,44 @@ const Collapsed = (h: Html.H<PullRequestsMessage>, prs: ReadonlyArray<PrView>, o
       )
   })
 
+const Model = Schema.Struct({ open: Schema.Boolean, asking: Schema.Boolean, failed: Schema.NullOr(Schema.String) })
+type Model = typeof Model.Type
+
 export const PullRequestsNoDeps = Html.component({
   name: "PullRequests",
-  model: Schema.Struct({ open: Schema.Boolean }),
+  model: Model,
   message: PullRequestsMessage,
   queries: { change: { query: LiveChange, args: () => ({}) } }
 }).make({
-  init: ($) => $.set({ open: false }).run(CheckGitHub.make({})),
+  init: ($) => $.set({ open: false, asking: false, failed: null }).run(CheckGitHub.make({})),
   update: {
     Checked: ($) => $.model,
     RequestedOpen: ($) => $.evolve({ open: true }),
-    RequestedClose: ($) => $.evolve({ open: false })
+    RequestedClose: ($) => $.evolve({ open: false }),
+    PressedAsk: ($) => {
+      const view = AsyncResult.isSuccess($.queries.change) ? $.queries.change.value : undefined
+      if (view === undefined || $.model.asking || askBlocked(view.session) !== null) return $.model
+      return $.evolve({ asking: true, failed: null }).run(AskForDescriptions.make({ change: changeAt(view) }))
+    },
+    Asked: ($) => $.evolve({ asking: false }),
+    Failed: ($, { reason }) => $.evolve({ asking: false, failed: reason }),
+    Dismissed: ($) => $.evolve({ failed: null })
   },
   view: (h, model) => {
     if (!AsyncResult.isSuccess(h.queries.change)) return h.span.class("prs")
-    const { prs } = h.queries.change.value
+    const view = h.queries.change.value
+    const { prs } = view
     return h.span.class("prs").children(
       Unreachable(h, prs),
-      prs.length > 1 ? Collapsed(h, prs, model.open) : prs.map((pr) => Chip(h, pr))
+      prs.length > 1 ? Collapsed(h, prs, model.open) : prs.map((pr) => Chip(h, pr)),
+      Ask(h, view, model),
+      model.failed !== null && Failure(h, model.failed)
     )
   }
 })
 
 export const PullRequests = PullRequestsNoDeps.pipe(
-  Component.provide(Layer.mergeAll(LiveChange.layer, CheckGitHub.layer).pipe(Layer.provide(ApiClient.layer)))
+  Component.provide(
+    Layer.mergeAll(LiveChange.layer, CheckGitHub.layer, AskForDescriptions.layer).pipe(Layer.provide(ApiClient.layer))
+  )
 )

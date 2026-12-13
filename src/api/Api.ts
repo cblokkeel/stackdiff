@@ -125,6 +125,9 @@ export type WriteChat = typeof WriteChat.Type
 export const WriteChatAnswer = Schema.Struct({ change: Change, id: MessageId, body: Text })
 export type WriteChatAnswer = typeof WriteChatAnswer.Type
 
+export const WriteDescription = Schema.Struct({ change: Change, body: Text })
+export type WriteDescription = typeof WriteDescription.Type
+
 export const WriteToAgent = Schema.Struct({ change: ChangeAt, id: EventId })
 export type WriteToAgent = typeof WriteToAgent.Type
 
@@ -155,6 +158,8 @@ export type SessionStatus = typeof SessionStatus.Type
 const WriteOnComment = Schema.Struct({ change: ChangeAt })
 
 const OnComment = { params: { comment: CommentId }, error: [ChangeMoved, CommentNotFound] }
+
+const PrNumberParam = Schema.NumberFromString.pipe(Schema.decodeTo(PrNumber))
 
 export const ChunkDiffQuery = Schema.Struct({
   head: CommitSha,
@@ -221,12 +226,17 @@ class SessionGroup extends HttpApiGroup.make("session")
       payload: WriteChatAnswer,
       error: [ChangeMoved, SessionEnded, MessageNotFound]
     }),
+    HttpApiEndpoint.put("describe", "/session/prs/:number/description", {
+      params: { number: PrNumberParam },
+      payload: WriteDescription,
+      error: [ChangeMoved, PrNotFound, PrActionFailed]
+    }),
     HttpApiEndpoint.get("status", "/session/status", { success: SessionStatus }),
     HttpApiEndpoint.post("close", "/session/close", { payload: CloseSession, error: ChangeMoved })
   )
 {}
 
-const OnPr = { params: { number: Schema.NumberFromString.pipe(Schema.decodeTo(PrNumber)) }, payload: WritePush }
+const OnPr = { params: { number: PrNumberParam }, payload: WritePush }
 
 class PrGroup extends HttpApiGroup.make("prs")
   .add(
@@ -237,6 +247,10 @@ class PrGroup extends HttpApiGroup.make("prs")
     }),
     HttpApiEndpoint.post("push", "/prs/:number/push", { ...OnPr, error: [ChangeMoved, PrNotFound, PrActionFailed] }),
     HttpApiEndpoint.post("retarget", "/prs/:number/retarget", { ...OnPr, error: [ChangeMoved, PrNotFound, PrActionFailed] }),
+    HttpApiEndpoint.post("askForDescriptions", "/prs/descriptions/ask", {
+      payload: WriteToAgent,
+      error: [ChangeMoved, SessionEnded]
+    }),
     HttpApiEndpoint.post("refresh", "/prs/refresh", {}),
     HttpApiEndpoint.get("shipSettings", "/settings/ship", { success: ShipSettingsView }),
     HttpApiEndpoint.put("setStackTool", "/settings/stack-tool", { payload: Schema.Struct({ tool: StackToolSetting }), success: ShipSettingsView })

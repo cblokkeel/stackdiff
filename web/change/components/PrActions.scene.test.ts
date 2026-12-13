@@ -84,7 +84,8 @@ const shipped = (number: number, status: PrStatus, next: NextStep = { _tag: "Non
     chunk: ChunkId.make(chunk),
     status,
     unreachable: null,
-    next
+    next,
+    described: false
   }
 }
 

@@ -28,6 +28,7 @@ const noFacts: ReviewFacts = {
   handed: [],
   shipped: [],
   pushes: [],
+  described: [],
   session: null,
   lastVisit: null
 }

@@ -196,7 +196,8 @@ describe("Rail", () => {
     chunk: chunk.id,
     status,
     unreachable: null,
-    next
+    next,
+    described: false
   })
 
   it.effect("S-20: shipped chunks read \"in #1291\"; merged or closed ones say so, and merged ones are greyed (section 13)", () =>

@@ -3,6 +3,7 @@ import { pathOnSide } from "./comments"
 import type { FileDiff, Hunk } from "./diff"
 import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, ShipId } from "./ids"
 import type { ChunkReview } from "./review"
+import type { SessionView } from "./session"
 import type { Chunk } from "./stack"
 
 export const Shipped = Schema.Struct({
@@ -69,7 +70,8 @@ export const PrView = Schema.Struct({
   chunk: ChunkId,
   status: Schema.NullOr(PrStatus),
   unreachable: Schema.NullOr(Schema.String),
-  next: NextStep
+  next: NextStep,
+  described: Schema.Boolean
 })
 export type PrView = typeof PrView.Type
 
@@ -118,6 +120,7 @@ const behind = (chunk: ChunkId, last: Pushed, chunks: ReadonlyArray<Hashed>) =>
 export const prViews = (input: {
   readonly shipped: ReadonlyArray<Shipped>
   readonly pushes: ReadonlyArray<Pushed>
+  readonly described: ReadonlyArray<ShipId>
   readonly chunks: ReadonlyArray<Hashed>
   readonly base: CommitSha
   readonly baseRef: string
@@ -150,6 +153,7 @@ export const prViews = (input: {
       status,
       unreachable: fetched?.unreachable ?? null,
       next,
+      described: input.described.includes(shipped.id),
       behind: isBehind
     })
   }
@@ -525,7 +529,48 @@ export const graphiteLink = (githubUrl: string) => {
   return match === null ? githubUrl : `https://app.graphite.com/github/pr/${match[1]}/${match[2]}/${match[3]}`
 }
 
+export const PrToDescribe = Schema.Struct({
+  number: PrNumber,
+  branch: Schema.String,
+  chunk: ChunkId,
+  title: Schema.String,
+  summary: Schema.NullOr(Schema.String),
+  files: Schema.Array(FilePath)
+})
+export type PrToDescribe = typeof PrToDescribe.Type
+
+export const undescribed = <P extends { readonly described: boolean; readonly status: PrStatus | null }>(prs: ReadonlyArray<P>) =>
+  prs.filter((pr) => !pr.described && !isFinished(pr))
+
+export const prsToDescribe = (
+  prs: ReadonlyArray<PrView>,
+  chunks: ReadonlyArray<{
+    readonly id: ChunkId
+    readonly title: string
+    readonly summary: string | null
+    readonly files: ReadonlyArray<{ readonly path: FilePath }>
+  }>
+): ReadonlyArray<PrToDescribe> =>
+  undescribed(prs).flatMap((pr) => {
+    const chunk = chunks.find((candidate) => candidate.id === pr.chunk)
+    return chunk === undefined ? [] : [{
+      number: pr.number,
+      branch: pr.head,
+      chunk: chunk.id,
+      title: chunk.title,
+      summary: chunk.summary,
+      files: chunk.files.map((file) => file.path)
+    }]
+  })
+
+export const prTemplatePaths = [".github", "", "docs"].flatMap((dir) =>
+  ["pull_request_template.md", "PULL_REQUEST_TEMPLATE.md"].map((name) => FilePath.make(dir === "" ? name : `${dir}/${name}`))
+)
+
+export const askBlocked = (session: SessionView | null) =>
+  session === null || session.status._tag === "Ended" ? "No agent is connected" : null
+
 export class PrActionFailed extends Schema.TaggedError<PrActionFailed>()("PrActionFailed", {
-  action: Schema.Literals(["open", "push", "retarget", "status"]),
+  action: Schema.Literals(["open", "push", "retarget", "status", "describe"]),
   reason: Schema.String
 }, { httpApiStatus: 502 }) {}

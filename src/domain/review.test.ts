@@ -223,6 +223,7 @@ describe("commitsIn (the commits facts point at, kept under refs/stackdiff)", ()
       },
       shipped: [],
       pushes: [{ id: PushId.make("p1"), pr: ShipId.make("p1"), commit: sha("pushed"), onto: "main", on: sha("base"), hashes: [] }],
+      described: [],
       lastVisit: null
     }
 

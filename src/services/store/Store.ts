@@ -4,7 +4,7 @@ import { SqlClient, SqlSchema } from "effect/sql"
 import { dirname, join } from "node:path"
 import { ChatMessage } from "../../domain/chat"
 import { Comment, Handed, LineRange, Reply, ReplyAuthor } from "../../domain/comments"
-import { type ChunkId, CommentId, type CommitSha, type EventId, SessionId } from "../../domain/ids"
+import { type ChunkId, CommentId, type CommitSha, type EventId, SessionId, ShipId } from "../../domain/ids"
 import { PlanFact, PlanJson } from "../../domain/plan"
 import { Approval, type Change, defaultDiffSettings, DiffSettings, Page, type ReviewFacts, type Send } from "../../domain/review"
 import { type SessionEvent, SessionEventJson } from "../../domain/session"
@@ -274,6 +274,10 @@ const migrations = SqliteMigrator.layer({
       const sql = yield* SqlClient.SqlClient
       yield* sql`ALTER TABLE ship_templates ADD COLUMN title_template TEXT`
       yield* sql`ALTER TABLE ship_templates ADD COLUMN instructions TEXT`
+    }),
+    "0019_pr_descriptions": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`CREATE TABLE pr_descriptions (pr TEXT PRIMARY KEY REFERENCES prs (id), created_at INTEGER NOT NULL)`
     })
   })
 })
@@ -362,6 +366,7 @@ export class Store extends Context.Service<Store, {
   readonly setStackTool: (tool: StackToolSetting) => Effect.Effect<void>
   readonly shipSettings: (change: Change) => Effect.Effect<ShipSettings>
   readonly setShipSettings: (change: Change, settings: ShipSettings) => Effect.Effect<void>
+  readonly describe: (pr: ShipId, at: number) => Effect.Effect<void>
   readonly follow: (from: Change, to: Change) => Effect.Effect<void>
 }>()("stackdiff/services/Store") {
   private static readonly make = Effect.gen(function*() {
@@ -471,6 +476,16 @@ export class Store extends Context.Service<Store, {
       Result: Shipped,
       execute: ({ branch, base }) =>
         sql`SELECT id, number, url, head, chunk FROM prs WHERE branch = ${branch} AND base = ${base} ORDER BY rowid`
+    })
+
+    const findDescribed = SqlSchema.findAll({
+      Request: ChangeRow,
+      Result: Schema.Struct({ pr: ShipId }),
+      execute: ({ branch, base }) =>
+        sql`
+          SELECT pr_descriptions.pr FROM pr_descriptions JOIN prs ON prs.id = pr_descriptions.pr
+          WHERE prs.branch = ${branch} AND prs.base = ${base} ORDER BY pr_descriptions.rowid
+        `
     })
 
     const findVisit = SqlSchema.findOneOption({
@@ -596,6 +611,7 @@ export class Store extends Context.Service<Store, {
             session: sessionOf(row),
             shipped: findShipped(row),
             pushes: findPushes(row),
+            described: findDescribed(row).pipe(Effect.map((rows) => rows.map((row) => row.pr))),
             lastVisit: findVisit(row).pipe(Effect.map(Option.match({ onNone: () => null, onSome: (visit) => visit.page })))
           }).pipe(Effect.orDie)),
       approve: (change, approval, telling) =>
@@ -783,6 +799,11 @@ export class Store extends Context.Service<Store, {
               template = excluded.template, title_template = excluded.title_template, instructions = excluded.instructions
           `
         }).pipe(sql.withTransaction, Effect.orDie),
+      describe: (pr, at) =>
+        sql`
+          INSERT INTO pr_descriptions ${sql.insert({ pr, created_at: at })}
+          ON CONFLICT (pr) DO UPDATE SET created_at = excluded.created_at
+        `.pipe(Effect.asVoid, Effect.orDie),
       follow: (from, to) =>
         Effect.gen(function*() {
           const review = yield* keyOf(from)
