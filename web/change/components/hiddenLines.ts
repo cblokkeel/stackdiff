@@ -63,3 +63,7 @@ export const expansionFor = (diff: FileDiffMetadata, lines: ReadonlyArray<FileLi
     const afterLastHunk = gap.index === diff.hunks.length
     return [[gap.index, afterLastHunk ? { fromStart: Math.max(...rows), fromEnd: 0 } : regionFor(gap.size, rows)] as const]
   }))
+
+export const sameExpansion = (a: ExpandedHunksMap, b: ExpandedHunksMap) =>
+  a.size === b.size &&
+  [...a].every(([gap, region]) => b.get(gap)?.fromStart === region.fromStart && b.get(gap)?.fromEnd === region.fromEnd)

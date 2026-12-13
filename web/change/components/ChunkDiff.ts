@@ -1,5 +1,5 @@
-import { type ExpandedHunksMap, FileDiff as DiffView, i18n, type SelectedLineRange } from "@pierre/diffs"
-import { Effect, Layer, Option, Queue, Schema, Stream } from "effect"
+import { type ExpandedHunksMap, FileDiff as DiffView, type FileDiffMetadata, i18n, type SelectedLineRange } from "@pierre/diffs"
+import { Effect, Equal, Layer, Option, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Mount, UiSchema, type View } from "effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
@@ -30,7 +30,7 @@ import { CommentComposer, nextFrame } from "./CommentComposer"
 import { CommentThread } from "./CommentThread"
 import { FileFocus, FileFocusMessage, FileInChunk } from "./FileFocus"
 import { JumpTo } from "./JumpTo"
-import { expansionFor, type FileLine, linesFrom, revealedLines } from "./hiddenLines"
+import { expansionFor, type FileLine, linesFrom, revealedLines, sameExpansion } from "./hiddenLines"
 import hiddenLinesCss from "./hiddenLines.css?inline"
 import oldNumbersCss from "./oldNumbers.css?inline"
 import { type AlignedFile, alignOld, toPierreDiff } from "./patch"
@@ -108,6 +108,19 @@ const selectedRange = (range: SelectedLineRange | null): LineRange | null => {
   }
 }
 
+interface Drawing {
+  readonly file: ChunkFile
+  readonly layout: typeof Layout.Type
+  readonly selectable: boolean
+  readonly annotations: ReadonlyArray<typeof Annotation.Type>
+}
+
+interface Drawn {
+  readonly drawing: Drawing
+  readonly aligned: AlignedFile
+  readonly fileDiff: FileDiffMetadata
+}
+
 export const RenderDiff = Mount.makeStream(
   "RenderDiff",
   {
@@ -125,7 +138,7 @@ export const RenderDiff = Mount.makeStream(
     Stream.callback<LineRange>(Effect.fnUntraced(function*(queue) {
       let revealed: Revealed | null = null
       let revealing = false
-      let aligned: AlignedFile | null = null
+      let drawn: Drawn | null = null
       const revealSelection = () => {
         const line = node.shadowRoot?.querySelector("[data-selected-line]")
         if (!revealing || line == null) return
@@ -134,7 +147,7 @@ export const RenderDiff = Mount.makeStream(
       }
       const events: DiffEvents = {
         onLineSelectionEnd: (range) => {
-          const picked = aligned === null ? null : oldLinesVia(aligned.baseLineOf, selectedRange(range))
+          const picked = drawn === null ? null : oldLinesVia(drawn.aligned.baseLineOf, selectedRange(range))
           if (picked !== null) Queue.offerUnsafe(queue, picked)
         },
         onPostRender: revealSelection
@@ -153,20 +166,25 @@ export const RenderDiff = Mount.makeStream(
             revealed = next
             revealing = true
           }
-          const current = alignOld(file)
-          aligned = current
-          view.setOptions(optionsFor(layout, selectable, events, baseNumbersCss(current)))
-          const fileDiff = toPierreDiff(current.chunkFile)
+          const drawing = { file, layout, selectable, annotations }
+          const kept = drawn !== null && Equal.equals(drawn.drawing, drawing) ? drawn : null
+          const current = kept?.aligned ?? alignOld(file)
+          const fileDiff = kept?.fileDiff ?? toPierreDiff(current.chunkFile)
           const shown = view.fileDiff === undefined ? [] : revealedLines(view.fileDiff, view.expanded)
           const commented = annotations.map(({ side, lineNumber }) => ({ side: sideOf(side), line: lineNumber }))
           const picked = oldLinesVia(current.pierreLineOf, selection)
-          view.expanded = expansionFor(fileDiff, [...shown, ...commented, ...linesOf(oldLinesVia(current.pierreLineOf, reveal))])
-          view.render({
-            fileDiff,
-            fileContainer: node,
-            lineAnnotations: [...annotations],
-            forceRender: true
-          })
+          const expanded = expansionFor(fileDiff, [...shown, ...commented, ...linesOf(oldLinesVia(current.pierreLineOf, reveal))])
+          if (kept === null || !sameExpansion(expanded, view.expanded)) {
+            drawn = { drawing, aligned: current, fileDiff }
+            view.setOptions(optionsFor(layout, selectable, events, baseNumbersCss(current)))
+            view.expanded = expanded
+            view.render({
+              fileDiff,
+              fileContainer: node,
+              lineAnnotations: [...annotations],
+              forceRender: true
+            })
+          }
           view.setSelectedLines(picked === null ? null : { start: picked.start, end: picked.end, side: pierreSide(picked.side) })
         }).pipe(Effect.andThen(nextFrame), Effect.andThen(Effect.sync(revealSelection)))).pipe(Effect.forkScoped)
     }))
@@ -508,7 +526,7 @@ export const ChunkDiffNoDeps = Html.component({
               ],
               selection: composing ? composer.range : reveal,
               reveal,
-              jump,
+              jump: reveal === null ? 0 : jump,
               selected: (range) =>
                 ChunkDiffMessage.SelectedLines({ path: pathOnSide(file, range.side) ?? file.path, range })
             })

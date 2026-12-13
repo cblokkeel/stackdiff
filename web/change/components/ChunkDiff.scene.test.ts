@@ -205,6 +205,21 @@ describe("ChunkDiff", () => {
         .expectMount(rendered([], first, first, 3))
     }))
 
+  it.effect("redraws only the file a jump goes to, never the other files of the chunk", () =>
+    Effect.gen(function*() {
+      const range = { side: "new", start: 2, end: 2 } as const
+      const otherFile = { ...chunkFile, file: Modified.make({ ...file, path: FilePath.make("src/frames/other.ts") }) }
+      const other = RenderDiff({ file: otherFile, layout: "unified", selectable: true, annotations: [], selection: null, reveal: null, jump: 0 })
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, { ...onCommit, shown: { path: commitPath, range } })
+      s.loaded("files", [chunkFile, otherFile]).loaded("change", viewWith([]))
+        .expectMount(WatchFileAtTop())
+        .expectMount(rendered([], range, range))
+        .expectMount(other)
+        .shared(JumpTo, { place: { chunk: commitChunk, path: commitPath, range }, count: 1, thread: null })
+        .expectMount(rendered([], range, range, 1))
+        .expectMount(other)
+    }))
+
   it.effect("ignores a jump to another chunk's lines", () =>
     Effect.gen(function*() {
       const range = { side: "new", start: 2, end: 2 } as const

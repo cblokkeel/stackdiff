@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Modified } from "../../../src/domain/diff"
 import { FilePath } from "../../../src/domain/ids"
-import { expansionFor, type FileLine, revealedLines } from "./hiddenLines"
+import { expansionFor, type FileLine, revealedLines, sameExpansion } from "./hiddenLines"
 import { toPierreDiff } from "./patch"
 
 const lines = (count: number, changed: ReadonlyArray<number>) =>
@@ -71,4 +71,17 @@ describe("hidden lines", () => {
   it("reaches a line of the old file", () => {
     assert.deepStrictEqual(expansionFor(diff, [{ side: "old", line: 50 }]), new Map([[2, { fromStart: 10, fromEnd: 0 }]]))
   })
+})
+
+describe("sameExpansion (a jump to lines already shown needs no redraw)", () => {
+  it("is the same when every gap opens the same lines", () =>
+    assert.deepStrictEqual(
+      [
+        sameExpansion(new Map([[0, { fromStart: 3, fromEnd: 0 }]]), new Map([[0, { fromStart: 3, fromEnd: 0 }]])),
+        sameExpansion(new Map([[0, { fromStart: 3, fromEnd: 0 }]]), new Map([[0, { fromStart: 4, fromEnd: 0 }]])),
+        sameExpansion(new Map([[0, { fromStart: 3, fromEnd: 0 }]]), new Map([[1, { fromStart: 3, fromEnd: 0 }]])),
+        sameExpansion(new Map(), new Map([[0, { fromStart: 1, fromEnd: 0 }]]))
+      ],
+      [true, false, false, false]
+    ))
 })
