@@ -14,12 +14,14 @@ import {
   threadLabel
 } from "../../../src/domain/view"
 import { twoDigits } from "../../kit/ChunkRow"
+import { Switch } from "../../kit/Switch"
 import { Tabs } from "../../kit/Tabs"
 import { AppRoute, linesHref } from "../../routes"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
 import { ChatPanel } from "./ChatPanel"
 import { JumpTo, JumpToMessage } from "./JumpTo"
+import { ResolvedShown } from "./ResolvedShown"
 import "./SidePanel.css"
 
 const Tab = Schema.Literals(["chat", "threads"])
@@ -61,12 +63,10 @@ const ThreadRow = <M>(h: Html.H<M>, comment: CommentView, group: ThreadGroup, ta
   return h.li.key(comment.id).children(
     RowLink(h, comment, group, target).class("thread-row").attr("data-state", label).children(
       h.span.class("thread-row-mark").attr("aria-hidden", "true").children(label === "resolved" ? "✓" : "●"),
-      h.span.class("thread-row-at").children(
-        `${fileName(at.path)}:${lineSpan(at.range)}`,
-        place === null && label !== "outdated" && h.span.class("thread-row-changed").children(" · code changed")
-      ),
+      h.span.class("thread-row-at").children(`${fileName(at.path)}:${lineSpan(at.range)}`),
       h.span.class("thread-row-state").children(label),
-      h.span.class("thread-row-body").children(`“${comment.body.split("\n")[0]}”`)
+      h.span.class("thread-row-body").children(`“${comment.body.split("\n")[0]}”`),
+      place === null && label !== "outdated" && h.span.class("thread-row-changed").children("code changed")
     )
   )
 }
@@ -94,9 +94,10 @@ const Threads = <M>(h: Html.H<M>, view: ChangeView, current: Page, options: {
   const resolved = groups.reduce((sum, group) => sum + group.resolved.length, 0)
   return h.div.class("threads").children(
     resolved > 0 &&
-      h.button.class("threads-toggle").attr("type", "button").attr("aria-expanded", `${options.showResolved}`)
-        .on("click", options.toggle)
-        .children(`${resolved} resolved`),
+      h.div.class("threads-resolved").children(
+        h.span.class("threads-resolved-label").children(`Show resolved · ${resolved}`),
+        Switch(h, { label: "Show resolved", on: options.showResolved, onClick: options.toggle })
+      ),
     groups.length === 0 &&
       h.p.class("threads-empty").children("No threads yet. Select lines in the diff to comment on them."),
     groups.map((group) =>
@@ -113,14 +114,15 @@ const pageKey = (page: Page) => page._tag === "Chunk" ? page.id : "overview"
 export const SidePanelNoDeps = Html.component({
   name: "SidePanel",
   props: Schema.Struct({ page: Page }),
-  model: Schema.Struct({ tab: Tab, showResolved: Schema.Boolean }),
+  model: Schema.Struct({ tab: Tab }),
   message: SidePanelMessage,
-  queries: { change: { query: LiveChange, args: () => ({}) } }
+  queries: { change: { query: LiveChange, args: () => ({}) } },
+  reads: { showResolved: ResolvedShown }
 }).make({
-  init: () => ({ tab: "chat" as const, showResolved: false }),
+  init: () => ({ tab: "chat" as const }),
   update: {
     ChoseTab: ($, { tab }) => $.evolve({ tab }),
-    ToggledResolved: ($) => $.evolve({ showResolved: !$.model.showResolved }),
+    ToggledResolved: ($) => $.run(ResolvedShown.set(!$.reads.showResolved)),
     PickedThread: ($, { thread, place }) => $.send(JumpTo, JumpToMessage.PickedThread({ thread, place }))
   },
   view: (h, model) => {
@@ -147,7 +149,7 @@ export const SidePanelNoDeps = Html.component({
       model.tab === "threads" && view !== undefined &&
         h.div.class("side-body").attr("role", "tabpanel").children(
           Threads(h, view, page, {
-            showResolved: model.showResolved,
+            showResolved: h.reads.showResolved,
             toggle: SidePanelMessage.ToggledResolved(),
             pick: (thread, place) => SidePanelMessage.PickedThread({ thread, place })
           })

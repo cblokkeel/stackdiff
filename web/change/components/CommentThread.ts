@@ -319,65 +319,68 @@ export const CommentThreadNoDeps = Html.component({
     const status = footerOf(comment, agent)
     const range = rangeLabel(placeOf(comment.state)?.range ?? comment.range)
     const jump = h.reads.jump?.thread === comment.id ? h.reads.jump : undefined
-    if (collapses(comment.state) && !model.expanded && jump === undefined) {
-      return h.button.class("thread-collapsed").attr("type", "button").attr("aria-expanded", "false")
-        .on("click", CommentThreadMessage.PressedToggle())
-        .children(
-          Tag(h, { tone: "neutral", label: status.label }),
-          h.span.class("thread-collapsed-range").children(range),
-          h.span.class("thread-collapsed-body").children(comment.body),
-          h.span.class("thread-collapsed-show").children("Show")
-        )
-    }
+    const folds = collapses(comment.state)
+    const open = !folds || model.expanded || jump !== undefined
     const resolved = comment.state._tag === "Resolved"
     const article = h.article.class("thread").attr("aria-label", `Comment on ${range}`)
     const card = jump === undefined
       ? article
       : article.onMount(ShowCard({ jump: jump.count }).pipe(Mount.map(() => CommentThreadMessage.ReachedCard())))
     return card.children(
-      CommentCard(h, {
-        initials: "Y",
-        author: "You",
-        time: clockTime(comment.createdAt),
-        range,
-        body: comment.body
-      }),
-      comment.state._tag === "Outdated" &&
-        h.div.class("thread-written").children(
-          h.p.class("thread-written-note").children(
-            `Written on ${comment.commit.slice(0, 7)}, ${rangeLabel(comment.range)} of ${comment.path}:`
+      folds &&
+        h.button.class("thread-toggle").attr("type", "button").attr("aria-expanded", `${open}`)
+          .attr("title", open ? "Hide this comment" : "Show this comment")
+          .on("click", CommentThreadMessage.PressedToggle())
+          .children(
+            h.span.class("thread-toggle-chev").attr("aria-hidden", "true"),
+            Tag(h, { tone: "neutral", label: status.label }),
+            h.span.class("thread-toggle-range").children(range),
+            h.span.class("thread-toggle-body").children(comment.body)
           ),
-          h.pre.class("thread-written-lines").children(comment.lines.join("\n"))
-        ),
-      comment.replies.map((reply) =>
-        h.div.key(reply.id).children(
-          ReplyRow(h, comment, reply),
-          FixUnder(h, comment, reply, { opened: model.fixesOpened, shown: model.fixesShown })
-        )
-      ),
-      model.replying &&
-        ReplyBox(h, model.draft, {
-          change: (text) => CommentThreadMessage.ChangedDraft({ text }),
-          cancel: CommentThreadMessage.CancelledReply(),
-          submit: CommentThreadMessage.SubmittedReply()
+      open && h.div.class("thread-body").children(
+        CommentCard(h, {
+          initials: "Y",
+          author: "You",
+          time: clockTime(comment.createdAt),
+          range,
+          body: comment.body
         }),
-      ThreadFooter(h, {
-        ...status,
-        actions: [
-          collapses(comment.state) && Button(h, { tone: "ghost", label: "Hide", onClick: CommentThreadMessage.PressedToggle() }),
-          !model.replying && Button(h, { tone: "ghost", label: "Reply", onClick: CommentThreadMessage.PressedReply() }),
-          agent !== null && comment.unsent &&
-            Button(h, { tone: "ghost", label: "Send to agent", onClick: CommentThreadMessage.PressedSendToAgent() }),
-          comment.deletable && !resolved
-            ? Button(h, { tone: "secondary", label: "Delete", busy: model.deleting, onClick: CommentThreadMessage.PressedDelete() })
-            : Button(h, {
-              tone: "secondary",
-              label: resolved ? "Unresolve" : "Resolve",
-              onClick: CommentThreadMessage.PressedResolution({ resolution: resolved ? "unresolve" : "resolve" })
-            })
-        ]
-      }),
-      model.failed !== null && h.p.class("thread-error").attr("role", "alert").children(failureNote[model.failed])
+        comment.state._tag === "Outdated" &&
+          h.div.class("thread-written").children(
+            h.p.class("thread-written-note").children(
+              `Written on ${comment.commit.slice(0, 7)}, ${rangeLabel(comment.range)} of ${comment.path}:`
+            ),
+            h.pre.class("thread-written-lines").children(comment.lines.join("\n"))
+          ),
+        comment.replies.map((reply) =>
+          h.div.key(reply.id).children(
+            ReplyRow(h, comment, reply),
+            FixUnder(h, comment, reply, { opened: model.fixesOpened, shown: model.fixesShown })
+          )
+        ),
+        model.replying &&
+          ReplyBox(h, model.draft, {
+            change: (text) => CommentThreadMessage.ChangedDraft({ text }),
+            cancel: CommentThreadMessage.CancelledReply(),
+            submit: CommentThreadMessage.SubmittedReply()
+          }),
+        ThreadFooter(h, {
+          ...status,
+          actions: [
+            !model.replying && Button(h, { tone: "ghost", label: "Reply", onClick: CommentThreadMessage.PressedReply() }),
+            agent !== null && comment.unsent &&
+              Button(h, { tone: "ghost", label: "Send to agent", onClick: CommentThreadMessage.PressedSendToAgent() }),
+            comment.deletable && !resolved
+              ? Button(h, { tone: "secondary", label: "Delete", busy: model.deleting, onClick: CommentThreadMessage.PressedDelete() })
+              : Button(h, {
+                tone: "secondary",
+                label: resolved ? "Unresolve" : "Resolve",
+                onClick: CommentThreadMessage.PressedResolution({ resolution: resolved ? "unresolve" : "resolve" })
+              })
+          ]
+        }),
+        model.failed !== null && h.p.class("thread-error").attr("role", "alert").children(failureNote[model.failed])
+      )
     )
   }
 })

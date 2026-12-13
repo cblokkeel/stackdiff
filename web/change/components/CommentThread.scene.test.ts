@@ -73,15 +73,30 @@ describe("CommentThread (S-25)", () => {
         .resolve(SetResolution, CommentThreadMessage.SucceededResolution())
     }))
 
-  it.effect("collapses an outdated comment, and shows the lines it was written on when opened", () =>
+  it.effect("folds an outdated comment under its top row, and the same row opens and folds it again", () =>
     Effect.gen(function*() {
+      const toggle = HtmlLocator.role("button", { name: /Outdated.*L2–3.*VersionConflict should carry frameId/ })
       const s = yield* HtmlScene.make(CommentThreadNoDeps, { comment: commentAt("c2", { _tag: "Outdated" }), change, agent: null })
-      s.expect(HtmlLocator.role("button", { name: /Outdated.*Show/ })).toExist()
+      s.expect(toggle).toHaveAttribute("aria-expanded", "false")
+        .expect(toggle).toHaveAttribute("title", "Show this comment")
         .expect(Locator.className("cc")).toHaveCount(0)
-        .click(HtmlLocator.role("button", { name: /Outdated/ }))
+        .click(toggle)
+        .expect(toggle).toHaveAttribute("aria-expanded", "true")
+        .expect(toggle).toHaveAttribute("title", "Hide this comment")
         .expect(Locator.className("thread-written-lines"))
         .toHaveText("if (stale) { throw new VersionConflict()")
         .expect(Locator.className("tf-badge")).toHaveText("Outdated")
+        .expect(HtmlLocator.role("button", { name: "Hide" })).toHaveCount(0)
+        .click(toggle)
+        .expect(toggle).toHaveAttribute("aria-expanded", "false")
+        .expect(Locator.className("cc")).toHaveCount(0)
+    }))
+
+  it.effect("has no fold row on an open comment", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(CommentThreadNoDeps, { comment: open, change, agent: null })
+      s.expect(Locator.className("thread-toggle")).toHaveCount(0)
+        .expect(Locator.className("cc")).toHaveCount(1)
     }))
 
   it.effect("unresolves a resolved comment", () =>
@@ -141,6 +156,7 @@ describe("CommentThread (S-25)", () => {
         .sent(JumpTo, JumpToMessage.ReachedThread({ thread: resolved.id }))
         .shared(JumpTo, { count: 1, place: null, thread: null })
         .expect(Locator.className("cc-body")).toHaveText("VersionConflict should carry frameId")
+        .expect(Locator.className("thread-toggle")).toHaveAttribute("aria-expanded", "true")
     }))
 
   it.effect("stays folded when a row jumps to another thread", () =>

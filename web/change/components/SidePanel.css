@@ -94,6 +94,8 @@ a.thread-row:focus-visible {
   color: var(--color-ink-muted);
 }
 .thread-row-changed {
+  grid-column: 2 / -1;
+  font: var(--text-xs) / 1.4 var(--font-mono);
   color: var(--color-ink-faint);
 }
 .thread-row-state {
@@ -129,39 +131,19 @@ a.thread-row:focus-visible {
 .thread-row[data-state="resolved"] .thread-row-mark {
   font-size: var(--text-sm);
 }
-.threads-toggle {
+.threads-resolved {
   position: sticky;
   top: 0;
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: 6px;
-  width: 100%;
+  justify-content: space-between;
+  gap: 12px;
   padding: 10px 16px;
-  font: var(--text-sm) / 1 var(--font-mono);
-  color: var(--color-ink-faint);
-  text-align: left;
   background: var(--color-surface);
-  border: 0;
   border-bottom: 1px solid var(--color-line);
-  cursor: pointer;
 }
-.threads-toggle::after {
-  content: "";
-  width: 10px;
-  height: 10px;
-  background: currentColor;
-  -webkit-mask: url("../../kit/icons/chevron-down.svg") center / contain no-repeat;
-  mask: url("../../kit/icons/chevron-down.svg") center / contain no-repeat;
-  transform: rotate(-90deg);
-}
-.threads-toggle[aria-expanded="true"]::after {
-  transform: none;
-}
-.threads-toggle:hover {
+.threads-resolved-label {
+  font: var(--text-sm) / 1 var(--font-sans);
   color: var(--color-ink-muted);
-}
-.threads-toggle:focus-visible {
-  outline: 1px solid var(--color-accent);
-  outline-offset: -1px;
 }

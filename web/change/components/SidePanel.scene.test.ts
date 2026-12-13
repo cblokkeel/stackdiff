@@ -1,5 +1,6 @@
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Component } from "effect/ui"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
 import type { CommentView } from "../../../src/domain/comments"
@@ -8,6 +9,7 @@ import type { Page } from "../../../src/domain/review"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
 import { AppRoute, linesHref } from "../../routes"
 import { JumpTo, JumpToMessage } from "./JumpTo"
+import { ResolvedShown } from "./ResolvedShown"
 import { SidePanelNoDeps } from "./SidePanel"
 import { commentAt, commitChunk, commitPath, openAt } from "./testComments"
 
@@ -52,12 +54,13 @@ const unsent = { ...openAt("c2", 12, 12), unsent: true, body: "Retry on conflict
 const resolved = commentAt("c3", { _tag: "Resolved", place: null })
 const outdated = commentAt("c4", { _tag: "Outdated" })
 const threadsTab = HtmlLocator.role("tab", { name: /Threads/ })
+const opened = HtmlScene.make(SidePanelNoDeps, { page }).pipe(Effect.map((s) => s.shared(ResolvedShown, false)))
 const rows = Locator.className("thread-row")
 
 describe("SidePanel", () => {
   it.effect("shows Chat first, with the open thread count on the Threads tab", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(SidePanelNoDeps, { page })
+      const s = yield* opened
       s.loaded("change", viewWith([open, unsent, resolved, outdated]))
         .expect(HtmlLocator.role("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true")
         .expect(threadsTab).toHaveText("Threads2")
@@ -66,7 +69,7 @@ describe("SidePanel", () => {
 
   it.effect("lists threads by chunk, open first, outdated marked, and links each to its lines", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(SidePanelNoDeps, { page })
+      const s = yield* opened
       s.loaded("change", viewWith([outdated, open, unsent, resolved]))
         .click(threadsTab)
         .expect(threadsTab).toHaveAttribute("aria-selected", "true")
@@ -85,7 +88,7 @@ describe("SidePanel", () => {
     Effect.gen(function*() {
       const link = HtmlLocator.role("link", { name: /commit\.ts:41–43/ })
       const picked = JumpToMessage.PickedThread({ thread: open.id, place: { chunk: commitChunk, path: commitPath, range: open.range } })
-      const s = yield* HtmlScene.make(SidePanelNoDeps, { page })
+      const s = yield* opened
       s.loaded("change", viewWith([open]))
         .click(threadsTab)
         .click(link)
@@ -97,35 +100,39 @@ describe("SidePanel", () => {
   it.effect("sends a thread whose code changed to its card too, and says the code changed", () =>
     Effect.gen(function*() {
       const link = HtmlLocator.role("link", { name: /commit\.ts:2–3/ })
-      const s = yield* HtmlScene.make(SidePanelNoDeps, { page })
+      const s = yield* opened
       s.loaded("change", viewWith([resolved]))
         .click(threadsTab)
-        .click(HtmlLocator.role("button", { name: "1 resolved" }))
-        .expect(Locator.className("thread-row-changed")).toHaveText("· code changed")
+        .shared(ResolvedShown, true)
+        .expect(Locator.className("thread-row-changed")).toHaveText("code changed")
         .expect(link).toHaveAttribute("href", AppRoute.Chunk.href({ params: { id: commitChunk } }))
         .click(link)
         .sent(JumpTo, JumpToMessage.PickedThread({ thread: resolved.id, place: null }))
     }))
 
-  it.effect("folds resolved threads under a toggle at the top, and shows them in their chunk when open", () =>
+  it.effect("hides resolved threads until you switch on Show resolved at the top, then shows them in their chunk", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(SidePanelNoDeps, { page })
-      const toggle = HtmlLocator.role("button", { name: "1 resolved" })
+      const s = yield* opened
+      const toggle = HtmlLocator.role("switch", { name: "Show resolved" })
       s.loaded("change", viewWith([open, resolved]))
         .click(threadsTab)
-        .expect(Locator.className("threads")).toHaveText(/^1 resolved02/)
+        .expect(Locator.className("threads")).toHaveText(/^Show resolved · 102/)
         .expect(rows).toHaveCount(1)
-        .expect(toggle).toHaveAttribute("aria-expanded", "false")
+        .expect(toggle).toHaveAttribute("aria-checked", "false")
         .click(toggle)
-        .expect(Locator.className("threads")).toHaveText(/^1 resolved02/)
+        .expectExact(ResolvedShown.set(true))
+        .resolve(ResolvedShown.set(true), Component.noop)
+        .shared(ResolvedShown, true)
+        .expect(toggle).toHaveAttribute("aria-checked", "true")
+        .expect(Locator.className("threads")).toHaveText(/^Show resolved · 102/)
         .expect(Locator.className("threads-rows")).toHaveText(
-          "●commit.ts:41–43open“why not keep the enum check?”✓commit.ts:2–3 · code changedresolved“VersionConflict should carry frameId”"
+          "●commit.ts:41–43open“why not keep the enum check?”✓commit.ts:2–3resolved“VersionConflict should carry frameId”code changed"
         )
     }))
 
   it.effect("says how to start a thread when there is none", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(SidePanelNoDeps, { page })
+      const s = yield* opened
       s.loaded("change", viewWith([]))
         .click(threadsTab)
         .expect(threadsTab).toHaveText("Threads0")
