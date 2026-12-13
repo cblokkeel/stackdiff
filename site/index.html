@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>stackdiff: review your agent's code, one chunk at a time</title>
+    <meta
+      name="description"
+      content="stackdiff splits your coding agent's change into an ordered stack of chunks, shows how they connect, and sends your comments back to the agent before anything reaches GitHub."
+    />
+    <meta name="theme-color" content="#0A0A0A" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="canonical" href="https://stackdiff.cblokkeel.dev/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://stackdiff.cblokkeel.dev/" />
+    <meta property="og:title" content="stackdiff: review your agent's code, one chunk at a time" />
+    <meta
+      property="og:description"
+      content="Your agent wrote 2,400 lines. Review them as chunks that wire together, on your machine, before you ship."
+    />
+    <meta property="og:image" content="https://stackdiff.cblokkeel.dev/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="stylesheet" href="./site.css" />
+    <script type="module" src="./main.ts"></script>
+  </head>
+  <body>
+    <header class="hero">
+      <div class="hero-grid" aria-hidden="true"></div>
+
+      <div class="nav-wrap">
+        <nav class="snav" aria-label="Main">
+          <a class="snav-mark" href="/">stackdiff</a>
+          <div class="snav-links">
+            <a class="snav-link" href="#how">How it works</a>
+            <a class="snav-link" href="#agent">Agent loop</a>
+          </div>
+          <a class="snav-gh" href="https://github.com/cblokkeel/stackdiff" aria-label="stackdiff on GitHub">
+            <span class="icon" style="--icon: url(/icons/github.svg)"></span>
+          </a>
+          <a class="btn" data-tone="primary" href="#install">Install</a>
+        </nav>
+      </div>
+
+      <div class="hero-diff">
+        <div class="fh" aria-hidden="true">
+          <svg class="fh-chev" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" stroke-width="1.2" />
+          </svg>
+          <span>why-stackdiff.md</span>
+          <span class="fh-add">+2</span>
+          <span class="fh-del">-1</span>
+          <span class="fh-space"></span>
+          <span class="fh-viewed"><span class="fh-box"></span>Viewed</span>
+        </div>
+        <h1 class="dls">
+          <span class="dl" data-kind="ctx" aria-hidden="true">
+            <span class="dl-n">12</span><span class="dl-n">12</span><span class="dl-s"></span>
+            <span class="dl-t">Your agent wrote 2,400 lines.</span>
+          </span>
+          <del class="dl" data-kind="del" aria-hidden="true">
+            <span class="dl-n">13</span><span class="dl-n"></span><span class="dl-s">−</span>
+            <span class="dl-t">Skim it in one long scroll</span>
+          </del>
+          <ins class="dl" data-kind="add" aria-hidden="true">
+            <span class="dl-n"></span><span class="dl-n">13</span><span class="dl-s">+</span>
+            <span class="dl-t">Review it as <span class="dl-hl">chunks</span></span>
+          </ins>
+          <ins class="dl" data-kind="add" aria-hidden="true">
+            <span class="dl-n"></span><span class="dl-n">14</span><span class="dl-s">+</span>
+            <span class="dl-t">that wire together.</span>
+          </ins>
+          <span class="sr-only">Your agent wrote 2,400 lines. Review it as chunks that wire together.</span>
+        </h1>
+      </div>
+
+      <p class="hero-lead">
+        stackdiff splits your coding agent's change into an ordered stack of chunks, shows how they connect, and
+        sends your comments back to the agent before anything reaches GitHub.
+      </p>
+
+      <div class="install" id="install">
+        <code class="install-cmd"><span class="install-prompt">$</span> <span data-copy-source>curl -fsSL https://stackdiff.cblokkeel.dev/install.sh | sh</span></code>
+        <button class="install-copy" type="button" data-copy aria-label="Copy install command">
+          <span class="icon copy-icon" style="--icon: url(/icons/copy.svg)"></span>
+          <span class="icon copied-icon" style="--icon: url(/icons/check.svg)"></span>
+        </button>
+      </div>
+      <p class="hero-note">macOS and Linux · then tell your agent to use the <code>stackdiff</code> skill</p>
+
+      <div class="works-with">
+        <span class="works-with-label">Works with</span>
+        <span class="logo"><span class="icon" style="--icon: url(/icons/claude.svg)"></span>Claude Code</span>
+        <span class="logo"><span class="icon" style="--icon: url(/icons/openai.svg)"></span>Codex</span>
+        <span class="logo"><span class="icon" style="--icon: url(/icons/cursor.svg)"></span>Cursor</span>
+        <span class="logo"><span class="icon" style="--icon: url(/icons/googlegemini.svg)"></span>Gemini CLI</span>
+        <span class="works-with-label">+ any agent with a shell</span>
+      </div>
+
+      <figure class="shot" id="how">
+        <img
+          src="/shots/review.webp"
+          width="2880"
+          height="1800"
+          alt="stackdiff reviewing chunk 02 of 5: the chunk rail on the left, the diff for Commit a batch in one transaction with a comment the agent addressed, and the chat on the right"
+        />
+      </figure>
+    </header>
+
+    <main>
+      <div class="captions">
+        <p class="caption" data-reveal="stagger"><span class="caption-num">01</span> <b>Chunk rail.</b> The change in the order it was built, one idea per row.</p>
+        <p class="caption" data-reveal="stagger"><span class="caption-num">02</span> <b>One chunk on screen.</b> Every file it touches, nothing it doesn't.</p>
+        <p class="caption" data-reveal="stagger"><span class="caption-num">03</span> <b>Chat per chunk.</b> Select lines and ask why they are there.</p>
+      </div>
+
+      <section class="section split split-overview">
+        <div>
+          <span class="eyebrow" data-reveal>Overview</span>
+          <h2 data-reveal class="section-title">Start with how the pieces fit, then read them in order</h2>
+          <p class="section-body" data-reveal>
+            Before a single diff, your agent draws the write path: which chunk adds what, which code it plugs into,
+            what it deletes. Then it lists the handoffs, the symbols one chunk defines and later ones use.
+          </p>
+          <div class="tiles">
+            <div class="tile" data-reveal="stagger">
+              <div class="tile-title">WriteBatch</div>
+              <div class="tile-route">01<span class="icon" style="--icon: url(/icons/arrow-right.svg)"></span>02 · 04</div>
+              <div class="tile-note">The unit later chunks pass around.</div>
+            </div>
+            <div class="tile" data-reveal="stagger">
+              <div class="tile-title">retryCommit()</div>
+              <div class="tile-route">03<span class="icon" style="--icon: url(/icons/arrow-right.svg)"></span>04</div>
+              <div class="tile-note">Wraps every commit the writer makes.</div>
+            </div>
+          </div>
+        </div>
+        <figure class="framed-shot" data-reveal>
+          <img
+            src="/shots/overview.webp"
+            width="1364"
+            height="1671"
+            loading="lazy"
+            alt="The stackdiff Overview: a write path from FrameWriter.write() through retryCommit() and commitDraft() to the store, with the removed flushNow() and legacyFlush(), and the handoffs between chunks"
+          />
+        </figure>
+      </section>
+
+      <section class="section split split-agent" id="agent">
+        <div>
+          <span class="eyebrow" data-reveal>Agent loop</span>
+          <h2 data-reveal class="section-title">Your comments go back to the agent that wrote the code</h2>
+          <ol class="steps">
+            <li class="step" data-reveal="stagger">
+              <span class="step-num">01</span>
+              <div>
+                <h3 class="step-title">The agent opens the review</h3>
+                <p class="step-body">Once it's done, it splits its change into chunks, opens stackdiff and waits for you.</p>
+              </div>
+            </li>
+            <li class="step" data-reveal="stagger">
+              <span class="step-num">02</span>
+              <div>
+                <h3 class="step-title">You read, comment, send</h3>
+                <p class="step-body">Send comments hands all your open comments to the agent at once, with the file, lines and code.</p>
+              </div>
+            </li>
+            <li class="step" data-reveal="stagger">
+              <span class="step-num">03</span>
+              <div>
+                <h3 class="step-title">It fixes, or asks first</h3>
+                <p class="step-body">It edits the files and replies in the thread, or asks you when the call is yours. Nothing gets committed: stackdiff reads the files as they are.</p>
+              </div>
+            </li>
+            <li class="step" data-reveal="stagger">
+              <span class="step-num">04</span>
+              <div>
+                <h3 class="step-title">You approve chunk by chunk</h3>
+                <p class="step-body">Approve each chunk once you've read it, then ship the approved ones as stacked PRs. The agent never pushes.</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+        <div class="session" data-reveal>
+          <div class="session-head">
+            <span class="session-id">session s_4ab8a959 · 5 chunks</span>
+            <span class="agent" data-state="working">
+              <span class="icon" style="--icon: url(/icons/terminal-box.svg)"></span>
+              <span class="agent-name">Claude Code</span>
+              <span class="agent-dot"></span>
+              <span class="agent-label">1 comment</span>
+            </span>
+          </div>
+          <figure class="term">
+            <div class="term-bar">
+              <span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="term-title">claude-code · ~/code/frames</span>
+            </div>
+<pre class="term-body"><span class="term-line"><span class="p">$</span> <span class="c">stackdiff open --plan .stackdiff/plan.json</span></span><span class="term-line">session s_4ab8a959 · 5 chunks · opened in stackdiff</span><span class="term-line"><span class="p">$</span> <span class="c">stackdiff wait</span>              <span class="n"># blocks until you send something</span></span><span class="term-line">{<span class="k">"type"</span>:<span class="s">"review_comments"</span>,<span class="k">"comments"</span>:[{<span class="k">"id"</span>:<span class="s">"c-1"</span>,<span class="k">"chunk"</span>:<span class="s">"commit-draft"</span>,</span><span class="term-line">  <span class="k">"file"</span>:<span class="s">"src/frames/commit.ts"</span>,<span class="k">"lines"</span>:<span class="s">"7-9"</span>,</span><span class="term-line">  <span class="k">"body"</span>:<span class="s">"Sort the frames before the transaction starts…"</span>}]}</span><span class="term-line"><span class="p">$</span> <span class="c">stackdiff reply c-1 --fixed "Sorted before transaction() opens"</span></span><span class="term-line"><span class="p">$</span> <span class="c">stackdiff wait</span></span><span class="term-line">{<span class="k">"type"</span>:<span class="s">"approved"</span>,<span class="k">"head"</span>:<span class="s">"55164fc"</span>}</span></pre>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section split split-fix" id="threads">
+        <div class="split-fix-text">
+          <span class="eyebrow" data-reveal>Threads</span>
+          <h2 data-reveal class="section-title">See what each fix changed, answer what the agent asks</h2>
+          <p class="section-body" data-reveal>
+            When the agent fixes a comment, Show fix opens only the lines it changed for that comment, not the whole
+            chunk again. A fix that lands in another chunk says so and links there.
+          </p>
+          <div class="tiles">
+            <div class="tile" data-reveal="stagger">
+              <div class="tile-title"><span class="reply-tag" data-kind="fixed">Addressed</span></div>
+              <div class="tile-note">The agent's claim, not your sign-off. Check the fix, then resolve. Only you resolve.</div>
+            </div>
+            <div class="tile" data-reveal="stagger">
+              <div class="tile-title"><span class="reply-tag" data-kind="asked">Agent asked</span></div>
+              <div class="tile-note">When the call is yours, the agent asks in the thread. Your answer goes to it at once.</div>
+            </div>
+          </div>
+        </div>
+        <figure class="framed-shot" data-reveal>
+          <img
+            src="/shots/fix.webp"
+            width="1320"
+            height="2304"
+            loading="lazy"
+            alt="Two comment threads on commit.ts: the agent asks whether to add an InvalidBatch error that retry skips, and below, an addressed comment with Show fix open on the two lines the agent changed"
+          />
+        </figure>
+      </section>
+
+      <section class="section split split-ship" id="ship">
+        <div>
+          <span class="eyebrow" data-reveal>Ship</span>
+          <h2 data-reveal class="section-title">Approved chunks go out as a stack of PRs</h2>
+          <p class="section-body" data-reveal>
+            Each chunk becomes one draft PR on top of the one below it, one commit each. Then the agent writes each PR's
+            description from your notes. Your files stay put: <code>git status</code> shows only what you haven't
+            shipped.
+          </p>
+          <div class="tiles">
+            <div class="tile" data-reveal="stagger">
+              <div class="tile-title">Graphite · gh stack · git + gh</div>
+              <div class="tile-note">Auto picks the stack tool your repo already uses.</div>
+            </div>
+            <div class="tile" data-reveal="stagger">
+              <div class="tile-title">LIN-482: {title}</div>
+              <div class="tile-note">Name every branch and title after the ticket, once.</div>
+            </div>
+            <div class="tile" data-reveal="stagger">
+              <div class="tile-title">Push #1291</div>
+              <div class="tile-note">A late fix rebuilds that PR and every one above it, in one atomic push.</div>
+            </div>
+            <div class="tile" data-reveal="stagger">
+              <div class="tile-title">Restack #1292</div>
+              <div class="tile-note">When the PR below merges, the ones above move onto main.</div>
+            </div>
+          </div>
+        </div>
+        <figure class="framed-shot" data-reveal>
+          <img
+            src="/shots/ship.webp"
+            width="1360"
+            height="1542"
+            loading="lazy"
+            alt="The Ship stack dialog: stack tool Auto, git + gh, branch name LIN-482-{chunk}, and chunks 01 to 03 each opening a PR on the one below, with 04 and 05 left to ship later"
+          />
+        </figure>
+      </section>
+
+      <section class="section">
+        <span class="eyebrow" data-reveal>And the rest</span>
+        <h2 data-reveal class="section-title section-title-narrow">Built for the second read, not just the first</h2>
+        <div class="features">
+          <article class="feature" data-reveal="stagger">
+            <div class="feature-top">
+              <span class="feature-num">01</span>
+              <span class="icon" style="--icon: url(/icons/lock.svg)"></span>
+            </div>
+            <h3 class="feature-title">Local only</h3>
+            <p class="feature-body">Review state, comments and chat stay on your machine. GitHub only sees the PRs you ship.</p>
+          </article>
+          <article class="feature" data-reveal="stagger">
+            <div class="feature-top">
+              <span class="feature-num">02</span>
+              <span class="icon" style="--icon: url(/icons/pull-request.svg)"></span>
+            </div>
+            <h3 class="feature-title">Ship what you've read</h3>
+            <p class="feature-body">Each approved chunk becomes its own PR, stacked in order. The rest stays under review.</p>
+          </article>
+          <article class="feature" data-reveal="stagger">
+            <div class="feature-top">
+              <span class="feature-num">03</span>
+              <span class="icon" style="--icon: url(/icons/git-compare.svg)"></span>
+            </div>
+            <h3 class="feature-title">Interdiffs, not re-reads</h3>
+            <p class="feature-body">A fix clears approval only on the chunks whose lines changed. The rest stay approved.</p>
+          </article>
+          <article class="feature" data-reveal="stagger">
+            <div class="feature-top">
+              <span class="feature-num">04</span>
+              <span class="icon" style="--icon: url(/icons/keyboard.svg)"></span>
+            </div>
+            <h3 class="feature-title">Keyboard first</h3>
+            <p class="feature-body">J and K to move, A to approve a chunk, S to send your comments.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="cta">
+        <div class="cta-glow" aria-hidden="true"></div>
+        <h2 class="cta-title" data-reveal>Read the change<br /><span class="cta-faint">before you ship it.</span></h2>
+        <div class="install">
+          <code class="install-cmd"><span class="install-prompt">$</span> <span data-copy-source>curl -fsSL https://stackdiff.cblokkeel.dev/install.sh | sh</span></code>
+          <button class="install-copy" type="button" data-copy aria-label="Copy install command">
+            <span class="icon copy-icon" style="--icon: url(/icons/copy.svg)"></span>
+            <span class="icon copied-icon" style="--icon: url(/icons/check.svg)"></span>
+          </button>
+        </div>
+        <p class="hero-note">Runs locally · nothing from your review leaves the machine</p>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span class="foot-mark">stackdiff</span>
+      <nav class="foot-links" aria-label="Footer">
+        <a href="https://github.com/cblokkeel/stackdiff">GitHub</a>
+      </nav>
+      <span class="foot-platforms">macOS · Linux</span>
+    </footer>
+  </body>
+</html>
