@@ -11,6 +11,8 @@ import {
   numberRanges,
   type Onto,
   parseTemplate,
+  parseTitleTemplate,
+  prTitle,
   type PrView,
   type Readiness,
   rebuiltChunks,
@@ -43,6 +45,8 @@ export const PrActionsMessage = UiSchema.TaggedEnum({
   LeftNext: {},
   PickedTool: { tool: StackToolSetting },
   EditedTemplate: { text: Schema.String },
+  EditedTitle: { text: Schema.String },
+  EditedInstructions: { text: Schema.String },
   MadePushId: { id: PushId },
   Updated: {},
   Confirmed: {},
@@ -120,11 +124,13 @@ const Model = Schema.Struct({
   sending: Schema.Boolean,
   failed: Schema.NullOr(Schema.String),
   tool: Schema.NullOr(StackToolSetting),
-  template: Schema.NullOr(Schema.String)
+  template: Schema.NullOr(Schema.String),
+  title: Schema.NullOr(Schema.String),
+  instructions: Schema.NullOr(Schema.String)
 })
 type Model = typeof Model.Type
 
-const closedDraft = { tool: null, template: null } as const
+const closedDraft = { tool: null, template: null, title: null, instructions: null } as const
 
 const toolNames: Record<Tool, string> = { graphite: "Graphite", "gh-stack": "gh stack", git: "git + gh" }
 
@@ -135,17 +141,23 @@ const draftOf = (view: ChangeView, model: Model, saved: ShipSettingsView) => {
   const plan = planOf(view)
   const tool = model.tool ?? saved.settings.tool
   const text = model.template ?? saved.settings.branchTemplate
+  const titleText = model.title ?? saved.settings.titleTemplate
+  const instructions = model.instructions ?? saved.settings.instructions
   const template = parseTemplate(text)
+  const titleTemplate = parseTitleTemplate(titleText)
   const names = Result.flatMap(template, (parsed) =>
     branchNames(parsed, { branch: view.branch ?? "", baseRef: view.base.ref, prs: view.prs, chunks: plan.shipping }))
-  const settings = Result.map(template, (branchTemplate): ShipSettings => ({ tool, branchTemplate }))
+  const titles = Result.map(titleTemplate, (parsed) => plan.shipping.map((chunk) => prTitle(parsed, chunk)))
+  const settings = Result.all({ branchTemplate: template, titleTemplate }).pipe(
+    Result.map((templates): ShipSettings => ({ tool, ...templates, instructions }))
+  )
   const { readiness } = toolFor(tool, saved)
   const shippable = plan.shipping.length === 0
     ? Result.fail("Nothing to ship")
     : readiness._tag === "Blocked"
     ? Result.fail(readiness.reason)
     : Result.flatMap(names, () => settings)
-  return { ...plan, tool, text, names, shippable }
+  return { ...plan, tool, text, titleText, instructions, names, titles, shippable }
 }
 
 type Draft = ReturnType<typeof draftOf>
@@ -219,6 +231,7 @@ const Dialog = (h: Html.H<PrActionsMessage>, view: ChangeView, model: Model, sav
   const draft = saved === null ? null : draftOf(view, model, saved)
   const { shipping, bottom, later } = draft ?? planOf(view)
   const names = draft !== null && Result.isSuccess(draft.names) ? draft.names.success : []
+  const titles = draft !== null && Result.isSuccess(draft.titles) ? draft.titles.success : []
   const close = PrActionsMessage.Closed()
   const confirm = PrActionsMessage.Confirmed()
   const refusal = draft === null
@@ -242,6 +255,23 @@ const Dialog = (h: Html.H<PrActionsMessage>, view: ChangeView, model: Model, sav
           value: draft.text,
           error: Result.isFailure(draft.names) ? draft.names.failure : null,
           onInput: (text) => PrActionsMessage.EditedTemplate({ text })
+        }),
+        Field(h, {
+          label: "Title",
+          hint: "{title}",
+          value: draft.titleText,
+          placeholder: "{title}",
+          error: Result.isFailure(draft.titles) ? draft.titles.failure : null,
+          onInput: (text) => PrActionsMessage.EditedTitle({ text })
+        }),
+        Field(h, {
+          label: "Description",
+          hint: "for the agent",
+          value: draft.instructions,
+          placeholder: "Follow .github/pull_request_template.md. Lead with why, list how to test.",
+          error: null,
+          rows: 3,
+          onInput: (text) => PrActionsMessage.EditedInstructions({ text })
         })
       ),
       h.div.class("op-head").children(
@@ -252,7 +282,7 @@ const Dialog = (h: Html.H<PrActionsMessage>, view: ChangeView, model: Model, sav
           const below = shipping[index - 1]
           return ShipChunkRow(h, {
             num: chunk.num,
-            title: chunk.title,
+            title: titles[index] ?? chunk.title,
             branch: names[index] ?? null,
             onto: below === undefined ? ontoLabel(bottom) : twoDigits(below.num),
             adds: chunk.adds,
@@ -310,6 +340,8 @@ export const PrActionsNoDeps = Html.component({
       PickedTool: ({ tool }) =>
         tool !== "auto" && saved?.readiness[tool]._tag === "Blocked" ? $.model : $.evolve({ tool }),
       EditedTemplate: ({ text }) => $.evolve({ template: text }),
+      EditedTitle: ({ text }) => $.evolve({ title: text }),
+      EditedInstructions: ({ text }) => $.evolve({ instructions: text }),
       PressedNext: ({ number }) => {
         const pr = view?.prs.find((candidate) => candidate.number === number)
         const id = $.model.pushId

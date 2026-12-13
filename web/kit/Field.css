@@ -31,6 +31,14 @@
   border-radius: var(--radius-base);
   outline: none;
 }
+textarea.fld-box {
+  resize: vertical;
+  font-family: var(--font-sans);
+  line-height: 1.45;
+}
+.fld-box::placeholder {
+  color: var(--color-ink-faint);
+}
 .fld-box:focus {
   border-color: var(--color-accent);
 }

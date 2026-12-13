@@ -1,4 +1,4 @@
-import { Result, Schema } from "effect"
+import { Effect, Result, Schema } from "effect"
 import { pathOnSide } from "./comments"
 import type { FileDiff, Hunk } from "./diff"
 import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, ShipId } from "./ids"
@@ -350,6 +350,28 @@ export const prText = (chunk: {
   body: chunk.summary ?? `Changes ${chunk.files.map((file) => `\`${file.path}\``).join(", ")}.`
 })
 
+const titleField = /\{title\}/g
+
+const titleTemplateProblem = (text: string) => {
+  const rest = text.replace(titleField, "")
+  const unknown = /\{([^{}]*)\}/.exec(rest)
+  if (unknown !== null) return `{${unknown[1]}} is not a field: use {title}`
+  return /[{}]/.test(rest) ? "Close every { with a }" : undefined
+}
+
+export const TitleTemplate = Schema.String.check(Schema.makeFilter((text: string) => titleTemplateProblem(text) ?? true)).pipe(
+  Schema.brand("TitleTemplate")
+)
+export type TitleTemplate = typeof TitleTemplate.Type
+
+export const parseTitleTemplate = (text: string): Result.Result<TitleTemplate, string> => {
+  const problem = titleTemplateProblem(text)
+  return problem === undefined ? Result.succeed(TitleTemplate.make(text)) : Result.fail(problem)
+}
+
+export const prTitle = (template: TitleTemplate, chunk: { readonly title: string }) =>
+  template.trim() === "" ? chunk.title : template.replace(titleField, () => chunk.title)
+
 export const commitMessage = (chunk: Parameters<typeof prText>[0]) => {
   const { title, body } = prText(chunk)
   return `${title}\n\n${body}`
@@ -439,10 +461,20 @@ export type Tool = typeof Tool.Type
 export const StackToolSetting = Schema.Literals(["auto", ...Tool.literals])
 export type StackToolSetting = typeof StackToolSetting.Type
 
-export const ShipSettings = Schema.Struct({ tool: StackToolSetting, branchTemplate: BranchTemplate })
+export const ShipSettings = Schema.Struct({
+  tool: StackToolSetting,
+  branchTemplate: BranchTemplate,
+  titleTemplate: TitleTemplate.pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
+  instructions: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")))
+})
 export type ShipSettings = typeof ShipSettings.Type
 
-export const defaultShipSettings: ShipSettings = { tool: "auto", branchTemplate: BranchTemplate.make("{chunk}") }
+export const defaultShipSettings: ShipSettings = {
+  tool: "auto",
+  branchTemplate: BranchTemplate.make("{chunk}"),
+  titleTemplate: TitleTemplate.make(""),
+  instructions: ""
+}
 
 export const Readiness = Schema.Union([
   Schema.TaggedStruct("Ready", {}),

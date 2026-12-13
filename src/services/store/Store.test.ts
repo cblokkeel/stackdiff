@@ -25,11 +25,16 @@ import {
 import type { PlanFact } from "../../domain/plan"
 import { type Approval, type Change, defaultDiffSettings, type Send } from "../../domain/review"
 import { type SessionEvent, SessionEventJson } from "../../domain/session"
-import { BranchTemplate, defaultShipSettings, type Pushed, type ShipSettings, type Shipped } from "../../domain/ship"
+import { BranchTemplate, defaultShipSettings, type Pushed, type ShipSettings, type Shipped, TitleTemplate } from "../../domain/ship"
 import { Store, type Telling } from "./Store"
 
 const approvalsOf = (store: Store["Service"], change: Change) =>
   store.facts(change).pipe(Effect.map((facts) => facts.approvals))
+
+const undoMigrationsFrom18 = (db: Database) => {
+  db.run("ALTER TABLE ship_templates DROP COLUMN title_template")
+  db.run("ALTER TABLE ship_templates DROP COLUMN instructions")
+}
 
 const feature = { branch: "feature", base: "main" }
 const other = { branch: "other", base: "main" }
@@ -141,26 +146,60 @@ describe("Store", () => {
       ])
     }).pipe(Effect.provide(Store.layerMemory)))
 
-  it.effect("starts with Auto and {chunk}, keeps the template per review and offers the last one to a new review", () =>
+  it.effect("starts with Auto and {chunk}, keeps the templates per review and offers the last ones to a new review", () =>
     Effect.gen(function*() {
       const store = yield* Store
       const before = yield* store.shipSettings(feature)
-      const chosen = { tool: "graphite", branchTemplate: BranchTemplate.make("LIN-482-{chunk}") } as const
+      const chosen: ShipSettings = {
+        tool: "graphite",
+        branchTemplate: BranchTemplate.make("LIN-482-{chunk}"),
+        titleTemplate: TitleTemplate.make("LIN-482: {title}"),
+        instructions: "Link LIN-482."
+      }
       yield* store.setShipSettings(feature, chosen)
-      const later = { tool: "graphite", branchTemplate: BranchTemplate.make("LIN-9-{chunk}") } as const
+      const later: ShipSettings = {
+        tool: "graphite",
+        branchTemplate: BranchTemplate.make("LIN-9-{chunk}"),
+        titleTemplate: TitleTemplate.make("LIN-9: {title}"),
+        instructions: "Link LIN-9."
+      }
       yield* store.setShipSettings(other, later)
       yield* store.setStackTool("git")
 
       assert.deepStrictEqual(
         [before, yield* store.shipSettings(feature), yield* store.shipSettings(other), yield* store.shipSettings({ branch: "new", base: "main" })],
-        [
-          defaultShipSettings,
-          { tool: "git", branchTemplate: chosen.branchTemplate },
-          { tool: "git", branchTemplate: later.branchTemplate },
-          { tool: "git", branchTemplate: later.branchTemplate }
-        ]
+        [defaultShipSettings, { ...chosen, tool: "git" }, { ...later, tool: "git" }, { ...later, tool: "git" }]
       )
     }).pipe(Effect.provide(Store.layerMemory)))
+
+  it.effect("reads ship settings saved before titles and instructions: the review's branch template, the repo's title", () =>
+    Effect.gen(function*() {
+      const directory = mkdtempSync(join(tmpdir(), "stackdiff-store-"))
+      const filename = join(directory, "review.db")
+      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(directory, { recursive: true, force: true })))
+      const withStore = <A>(use: (store: Store["Service"]) => Effect.Effect<A>) =>
+        Effect.flatMap(Store, use).pipe(Effect.provide(Store.layerAt(filename)))
+      yield* withStore((store) => store.shipSettings(feature))
+      const db = new Database(filename)
+      db.run("INSERT INTO settings (name, value) VALUES ('ship', ?)", [JSON.stringify({ tool: "git", branchTemplate: "LIN-1-{chunk}" })])
+      db.run("INSERT INTO ship_templates (branch, base, template) VALUES ('feature', 'main', 'LIN-2-{chunk}')")
+      db.close()
+
+      const saved = yield* withStore((store) => store.shipSettings(feature))
+      yield* withStore((store) =>
+        store.setShipSettings(other, { ...saved, titleTemplate: TitleTemplate.make("LIN-3: {title}"), instructions: "Lead with why." }))
+      const afterOther = yield* withStore((store) => store.shipSettings(feature))
+
+      assert.deepStrictEqual([saved, afterOther], [
+        { tool: "git", branchTemplate: BranchTemplate.make("LIN-2-{chunk}"), titleTemplate: TitleTemplate.make(""), instructions: "" },
+        {
+          tool: "git",
+          branchTemplate: BranchTemplate.make("LIN-2-{chunk}"),
+          titleTemplate: TitleTemplate.make("LIN-3: {title}"),
+          instructions: "Lead with why."
+        }
+      ])
+    }).pipe(Effect.scoped))
 
   it.effect("reads a stack tool saved before ship settings existed: detect becomes auto", () =>
     Effect.gen(function*() {
@@ -222,6 +261,7 @@ describe("Store", () => {
           db.run("UPDATE prs SET url = ?", [shipped.url])
           db.run("DELETE FROM effect_sql_migrations WHERE migration_id >= 16")
           db.run("DROP TABLE deletions")
+          undoMigrationsFrom18(db)
           db.close()
           const facts = yield* Effect.flatMap(Store, (store) => store.facts(feature)).pipe(Effect.provide(Store.layerAt(filename)))
           return facts.shipped.map((pr) => pr.url)
@@ -374,6 +414,7 @@ describe("Store", () => {
         db.run("INSERT INTO session_events (id, session, event, created_at) VALUES ('m1', ?, ?, 2)", [session, eventBefore])
         db.run("DELETE FROM effect_sql_migrations WHERE migration_id >= 15")
         db.run("DROP TABLE deletions")
+        undoMigrationsFrom18(db)
         db.close()
 
         assert.deepStrictEqual(yield* read, [[asked(null)], [{ event: chatEvent, delivered: false }]])

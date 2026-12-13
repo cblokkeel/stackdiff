@@ -16,7 +16,8 @@ import {
   Pushed,
   ShipSettings,
   Shipped,
-  type StackToolSetting
+  type StackToolSetting,
+  TitleTemplate
 } from "../../domain/ship"
 import { Git } from "../git/Git"
 
@@ -268,6 +269,11 @@ const migrations = SqliteMigrator.layer({
     "0017_deletions": Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       yield* sql`CREATE TABLE deletions (comment TEXT PRIMARY KEY REFERENCES comments (id))`
+    }),
+    "0018_title_and_instructions": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`ALTER TABLE ship_templates ADD COLUMN title_template TEXT`
+      yield* sql`ALTER TABLE ship_templates ADD COLUMN instructions TEXT`
     })
   })
 })
@@ -527,10 +533,18 @@ export class Store extends Context.Service<Store, {
         Effect.orDie
       )
 
-    const findTemplate = SqlSchema.findOneOption({
+    const findTemplates = SqlSchema.findOneOption({
       Request: ChangeRow,
-      Result: Schema.Struct({ template: BranchTemplate }),
-      execute: ({ branch, base }) => sql`SELECT template FROM ship_templates WHERE branch = ${branch} AND base = ${base}`
+      Result: Schema.Struct({
+        branchTemplate: BranchTemplate,
+        titleTemplate: Schema.NullOr(TitleTemplate),
+        instructions: Schema.NullOr(Schema.String)
+      }),
+      execute: ({ branch, base }) =>
+        sql`
+          SELECT template AS branchTemplate, title_template AS titleTemplate, instructions
+          FROM ship_templates WHERE branch = ${branch} AND base = ${base}
+        `
     })
 
     const repoShipSettings = findShipSettings(undefined).pipe(
@@ -742,15 +756,31 @@ export class Store extends Context.Service<Store, {
       setStackTool: (tool) =>
         repoShipSettings.pipe(Effect.flatMap((settings) => saveShipSettings({ ...settings, tool })), Effect.orDie),
       shipSettings: (change) =>
-        Effect.all({ repo: repoShipSettings, review: keyOf(change).pipe(Effect.flatMap(findTemplate), Effect.orDie) }).pipe(
-          Effect.map(({ repo, review }) => Option.match(review, { onNone: () => repo, onSome: ({ template }) => ({ ...repo, branchTemplate: template }) }))
+        Effect.all({ repo: repoShipSettings, review: keyOf(change).pipe(Effect.flatMap(findTemplates), Effect.orDie) }).pipe(
+          Effect.map(({ repo, review }) =>
+            Option.match(review, {
+              onNone: () => repo,
+              onSome: (saved) => ({
+                ...repo,
+                branchTemplate: saved.branchTemplate,
+                titleTemplate: saved.titleTemplate ?? repo.titleTemplate,
+                instructions: saved.instructions ?? repo.instructions
+              })
+            })
+          )
         ),
       setShipSettings: (change, settings) =>
         Effect.gen(function*() {
           yield* saveShipSettings(settings)
+          const templates = {
+            template: settings.branchTemplate,
+            title_template: settings.titleTemplate,
+            instructions: settings.instructions
+          }
           yield* sql`
-            INSERT INTO ship_templates ${sql.insert({ ...yield* keyOf(change), template: settings.branchTemplate })}
-            ON CONFLICT (branch, base) DO UPDATE SET template = excluded.template
+            INSERT INTO ship_templates ${sql.insert({ ...yield* keyOf(change), ...templates })}
+            ON CONFLICT (branch, base) DO UPDATE SET
+              template = excluded.template, title_template = excluded.title_template, instructions = excluded.instructions
           `
         }).pipe(sql.withTransaction, Effect.orDie),
       follow: (from, to) =>

@@ -5,7 +5,15 @@ import { Locator } from "effect/ui/testing"
 import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, ShipId } from "../../../src/domain/ids"
 import type { ChunkReview } from "../../../src/domain/review"
 import type { ShipSettingsView } from "../../../src/api/Api"
-import { BranchTemplate, defaultShipSettings, type NextStep, type PrStatus, type PrView, toolChoices } from "../../../src/domain/ship"
+import {
+  BranchTemplate,
+  defaultShipSettings,
+  type NextStep,
+  type PrStatus,
+  type PrView,
+  TitleTemplate,
+  toolChoices
+} from "../../../src/domain/ship"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
 import {
   NewPushId,
@@ -308,11 +316,59 @@ describe("PrActions (S-20 to S-22)", () => {
           change: { branch: "LIN-482-frames", base: "origin/main", head },
           id: shipId,
           chunks: [ChunkId.make("write-batch"), ChunkId.make("commit-draft"), ChunkId.make("retry-commit")],
-          settings: { tool: "git", branchTemplate: BranchTemplate.make("LIN-482-{chunk}") }
+          settings: { ...defaultShipSettings, tool: "git", branchTemplate: BranchTemplate.make("LIN-482-{chunk}") }
         }))
         .resolve(OpenPullRequest, PrActionsMessage.Opened())
         .resolve(NewShipId, PrActionsMessage.MadeShipId({ id: ShipId.make("ship-2") }))
         .expect(dialog).toHaveCount(0)
+    }))
+
+  it.effect("titles each row from the title template as you type, and ships with it and the description instructions", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      const title = HtmlLocator.role("textbox", { name: /Title/ })
+      const instructions = HtmlLocator.role("textbox", { name: /Description/ })
+      const saved = savedWith({ ...defaultShipSettings, instructions: "Follow the PR template." })
+      s.loaded("change", viewOf(chunks(1, 2))).loaded("saved", saved)
+        .click(openButton(/^Ship 2 chunks$/))
+        .expect(title).toHaveValue("")
+        .expect(title).toHaveAttribute("placeholder", "{title}")
+        .expect(instructions).toHaveValue("Follow the PR template.")
+        .expect(Locator.className("op-rows")).toHaveText(/^01Queue frames in a WriteBatch.*02Commit a batch in one transaction/)
+        .type(title, "WRK-2749: {title}")
+        .expect(Locator.className("op-rows")).toHaveText(
+          /^01WRK-2749: Queue frames in a WriteBatch.*02WRK-2749: Commit a batch in one transaction/
+        )
+        .type(instructions, "Lead with why.\nLink WRK-2749.")
+        .click(Locator.inside(dialog, openButton(/^Open 2 PRs/)))
+        .expectExact(OpenPullRequest.make({
+          change: { branch: "feature", base: "origin/main", head },
+          id: shipId,
+          chunks: [ChunkId.make("write-batch"), ChunkId.make("commit-draft")],
+          settings: {
+            ...defaultShipSettings,
+            tool: "auto",
+            titleTemplate: TitleTemplate.make("WRK-2749: {title}"),
+            instructions: "Lead with why.\nLink WRK-2749."
+          }
+        }))
+        .resolve(OpenPullRequest, PrActionsMessage.Opened())
+        .resolve(NewShipId, PrActionsMessage.MadeShipId({ id: ShipId.make("ship-2") }))
+    }))
+
+  it.effect("refuses a title template with a field it doesn't know: inline error, Open off", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      const title = HtmlLocator.role("textbox", { name: /Title/ })
+      const openPrs = Locator.inside(dialog, openButton(/^Open 1 PR/))
+      s.loaded("change", viewOf(chunks(1))).loaded("saved", viaGraphite)
+        .click(openButton(/^Ship 1 chunk$/))
+        .type(title, "{chunk}: {title}")
+        .expect(Locator.className("fld-error")).toHaveText("{chunk} is not a field: use {title}")
+        .expect(title).toHaveAttribute("aria-invalid", "true")
+        .expect(openPrs).toHaveAttribute("title", "{chunk} is not a field: use {title}")
+        .click(openPrs)
+        .expectIgnored()
     }))
 
   it.effect("refuses a template that names no valid, distinct branches: inline error, Open off", () =>

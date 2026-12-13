@@ -6,7 +6,7 @@ import { join } from "node:path"
 import type { LineRange } from "../domain/comments"
 import { CommentId, type CommitSha, FilePath, PrNumber, PushId, ShipId } from "../domain/ids"
 import type { ChangeView } from "../domain/view"
-import { BranchTemplate, PrActionFailed } from "../domain/ship"
+import { BranchTemplate, defaultShipSettings, PrActionFailed } from "../domain/ship"
 import { Git } from "../services/git/Git"
 import { StackTool } from "../services/stack-tool/StackTool"
 import { Store } from "../services/store/Store"
@@ -67,7 +67,7 @@ describe("shipping uncommitted work", () => {
         change,
         id: ShipId.make("ship-1"),
         chunks: [a!.id, b!.id, c!.id],
-        settings: { tool: "git", branchTemplate: BranchTemplate.make("LIN-1-{chunk}") }
+        settings: { ...defaultShipSettings, tool: "git", branchTemplate: BranchTemplate.make("LIN-1-{chunk}") }
       })
       const after = yield* latest
 
@@ -283,7 +283,7 @@ describe("pushing and restacking shipped PRs: one commit each", () => {
       change,
       id: ShipId.make("ship-1"),
       chunks: [a!.id, b!.id, c!.id],
-      settings: { tool: "git", branchTemplate: BranchTemplate.make("LIN-1-{chunk}") }
+      settings: { ...defaultShipSettings, tool: "git", branchTemplate: BranchTemplate.make("LIN-1-{chunk}") }
     })
   })
 

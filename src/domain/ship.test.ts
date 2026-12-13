@@ -15,9 +15,11 @@ import {
   numberRanges,
   isBranchName,
   parseTemplate,
+  parseTitleTemplate,
   prStatus,
   type PrStatus,
   prText,
+  prTitle,
   type PrView,
   prViews,
   type Pushed,
@@ -535,6 +537,27 @@ describe("prText (each PR's title and body come from its chunk)", () => {
       body: "Changes `src/a.ts`."
     })
   })
+})
+
+describe("parseTitleTemplate and prTitle (each PR's title from the title template)", () => {
+  const cases: ReadonlyArray<readonly [string, string, string | ReadonlyArray<string>]> = [
+    ["empty: the chunk's title", "", ["Queue frames", "Retry a commit"]],
+    ["only spaces: the chunk's title", "  ", ["Queue frames", "Retry a commit"]],
+    ["a ticket before the title", "WRK-2749: {title}", ["WRK-2749: Queue frames", "WRK-2749: Retry a commit"]],
+    ["the title twice", "{title} ({title})", ["Queue frames (Queue frames)", "Retry a commit (Retry a commit)"]],
+    ["plain text names every PR the same", "WRK-2749", ["WRK-2749", "WRK-2749"]],
+    ["a branch field", "{chunk}: {title}", "{chunk} is not a field: use {title}"],
+    ["an unclosed brace", "{title", "Close every { with a }"]
+  ]
+  for (const [name, text, expected] of cases) {
+    it(name, () => {
+      const titles = Result.map(
+        parseTitleTemplate(text),
+        (template) => ["Queue frames", "Retry a commit"].map((title) => prTitle(template, { title }))
+      )
+      assert.deepStrictEqual(Result.isSuccess(titles) ? titles.success : titles.failure, expected)
+    })
+  }
 })
 
 describe("shipBlocked", () => {

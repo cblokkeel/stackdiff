@@ -6,7 +6,7 @@ import { TestClock } from "effect/testing"
 import { Api, ShipBlocked } from "../api/Api"
 import { Added, type FileDiff, Modified } from "../domain/diff"
 import { type ChunkId, CommitSha, FilePath, PrNumber, PushId, ShipId } from "../domain/ids"
-import { BranchName, BranchTemplate, defaultShipSettings, type GitHubPr, PrActionFailed, type ShipSettings, toolChoices } from "../domain/ship"
+import { BranchName, BranchTemplate, defaultShipSettings, type GitHubPr, PrActionFailed, type ShipSettings, TitleTemplate, toolChoices } from "../domain/ship"
 import { type BranchMove, Git, type TestRepo } from "../services/git/Git"
 import { type NewPr, type Retarget, StackTool } from "../services/stack-tool/StackTool"
 import { Store } from "../services/store/Store"
@@ -134,7 +134,7 @@ const approveFirst = Effect.fnUntraced(function*(head: CommitSha, count: number)
   return view.chunks.map((chunk) => chunk.id)
 })
 
-const featureSettings: ShipSettings = { tool: "auto", branchTemplate: BranchTemplate.make("feature-{chunk}") }
+const featureSettings: ShipSettings = { ...defaultShipSettings, branchTemplate: BranchTemplate.make("feature-{chunk}") }
 
 const open = (id: string, chunks: ReadonlyArray<ChunkId>, head = first.head, settings = featureSettings) =>
   Effect.gen(function*() {
@@ -433,17 +433,28 @@ describe("PR handlers (S-20 to S-23)", () => {
       }).pipe(Effect.scoped)
     ))
 
-  it.effect("names each PR's branch from the template it ships with, and keeps those settings", () =>
+  it.effect("names each PR's branch and title from the templates it ships with, and keeps those settings", () =>
     withRepo((_, github) =>
       Effect.gen(function*() {
         const api = yield* client
         const [a, b] = yield* approveFirst(first.head, 2)
-        const settings = { tool: "git", branchTemplate: BranchTemplate.make("stack/{n}-{chunk}") } as const
+        const settings: ShipSettings = {
+          tool: "git",
+          branchTemplate: BranchTemplate.make("stack/{n}-{chunk}"),
+          titleTemplate: TitleTemplate.make("WRK-2749: {title}"),
+          instructions: "Lead with why."
+        }
         yield* open("sh-1", [a!, b!], first.head, settings)
 
         assert.deepStrictEqual(
-          [(yield* Ref.get(github.calls)).open.map((call) => [call.branch, call.onto]), (yield* api.prs.shipSettings()).settings],
-          [[["stack/01-file-a-ts", "main"], ["stack/02-file-b-ts", "stack/01-file-a-ts"]], settings]
+          [
+            (yield* Ref.get(github.calls)).open.map((call) => [call.branch, call.onto, call.title]),
+            (yield* api.prs.shipSettings()).settings
+          ],
+          [[
+            ["stack/01-file-a-ts", "main", "WRK-2749: a.ts"],
+            ["stack/02-file-b-ts", "stack/01-file-a-ts", "WRK-2749: b.ts"]
+          ], settings]
         )
       })
     ))
@@ -453,7 +464,7 @@ describe("PR handlers (S-20 to S-23)", () => {
       Effect.gen(function*() {
         const [a] = yield* approveFirst(first.head, 1)
         const invalid = yield* Effect.flip(
-          open("sh-1", [a!], first.head, { tool: "auto", branchTemplate: BranchTemplate.make("{chunk}..x") })
+          open("sh-1", [a!], first.head, { ...defaultShipSettings, branchTemplate: BranchTemplate.make("{chunk}..x") })
         )
         const noGt = yield* Effect.flip(open("sh-2", [a!], first.head, { ...defaultShipSettings, tool: "graphite" }))
 

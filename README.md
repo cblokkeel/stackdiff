@@ -197,11 +197,11 @@ stackdiff ships a stack: one draft PR per chunk, each on the PR of the chunk
 below it. Once 01 is approved, **Ship 3 chunks** shows in the top bar. It counts
 the approved run from 01 up, with no gap, minus chunks already in a PR: with
 01–03 and 05 approved it reads "Ship 3 chunks". Its dialog (**Ship stack**)
-starts with two settings, then lists those chunks with the branch each one gets
+starts with its settings, then lists those chunks with the title and branch each one gets
 and the PR it sits on ("PR on main", "PR on 01", "PR on 02"), and says what is
 left ("04–09 not approved yet: ship them later on top"). **Open 3 PRs**
-(Cmd+Enter) opens them, saves the tool for the repo and the branch name for this
-review; Cancel drops your edits. Comments and approvals never go with the PRs.
+(Cmd+Enter) opens them, saves the tool for the repo and the branch name and
+title for this review; Cancel drops your edits. Comments and approvals never go with the PRs.
 
 - **Stack tool**: Auto (the default; it shows what it picks, e.g. "Auto · git +
   gh"), Graphite, gh stack or git + gh. A tool that can't run says why and can't
@@ -217,12 +217,16 @@ review; Cancel drops your edits. Comments and approvals never go with the PRs.
   unknown field, has neither `{chunk}` nor `{n}` (every PR would get the same
   branch), makes an invalid branch name, gives two PRs the same branch, or names
   the current or base branch. PRs already open keep their branch.
+- **Title**: a template with `{title}` (the chunk title), kept like the branch
+  name. `WRK-2749: {title}` titles the PRs `WRK-2749: Queue frames in a
+  WriteBatch`… Left empty, each PR takes its chunk title. Each row shows its
+  title as you type; an unknown field keeps Open off with the reason.
 
 - **Each chunk is its own PR**: stackdiff builds a commit per chunk, the merge
   base plus exactly the lines of that chunk and the ones below it, in a temporary
   index, makes a local branch for it, pushes it to the branch the template names
   (a chunk whose PR was closed ships again on `…-2`) and opens a draft PR titled
-  with the chunk title, its body the chunk summary (or the file it changes, for
+  from the title template, its body the chunk summary (or the file it changes, for
   per-file chunks). The rail marks each chunk "in #1290".
 - **Your work then sits on top of the PRs.** Once they open, stackdiff checks
   that your files are the top PR plus the chunks left, points `HEAD` at the top

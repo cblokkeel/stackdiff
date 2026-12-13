@@ -107,6 +107,7 @@ import {
   notClosed,
   PrActionFailed,
   prText,
+  prTitle,
   type PrView,
   type Pushed,
   rebuildFrom,
@@ -713,19 +714,26 @@ export class ChangeState extends Context.Service<ChangeState, {
           const { shipping, bottom } = shipPlan({ ...input, chunks: view.chunks })
           const names = branchNames(settings.branchTemplate, { ...input, chunks: shipping })
           if (Result.isFailure(names)) return yield* new ShipBlocked({ reason: names.failure })
-          return { onto: bottom.branch, levels: shipping.map((chunk, index) => ({ chunk, branch: names.success[index]! })) }
+          return {
+            onto: bottom.branch,
+            levels: shipping.map((chunk, index) => ({
+              chunk,
+              branch: names.success[index]!,
+              title: prTitle(settings.titleTemplate, chunk)
+            }))
+          }
         })
 
         const shipLevel = Effect.fnUntraced(function*(
           current: State,
-          level: { readonly chunk: ChunkSummary; readonly branch: BranchName },
+          level: { readonly chunk: ChunkSummary; readonly branch: BranchName; readonly title: string },
           onto: string,
           id: ShipId
         ) {
           const { view } = current
           const { position, stack } = current.current
           const inStack = notClosed(view.prs)
-          const { title, body } = prText(level.chunk)
+          const { body } = prText(level.chunk)
           const parent = lastUnmerged(inStack)?.commit ?? (inStack.length === 0 ? position.base : yield* git.fetch(onto).pipe(prFailure("open")))
           const commit = yield* buildLevel({
             stack,
@@ -742,7 +750,7 @@ export class ChangeState extends Context.Service<ChangeState, {
             commit,
             onto,
             trunk: trunkOf(baseRef),
-            title,
+            title: level.title,
             body,
             below: view.prs.filter((pr) => !isFinished(pr)).map((pr) => pr.number)
           })
