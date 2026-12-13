@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type CommitSha, PrNumber, PushId, ShipId } from "../domain/ids"
+import type { ChangeView } from "../domain/view"
 import { BranchTemplate, PrActionFailed } from "../domain/ship"
 import { Git } from "../services/git/Git"
 import { StackTool } from "../services/stack-tool/StackTool"
@@ -97,6 +98,78 @@ describe("serving a chunk's files", () => {
         [["b.ts", "", "export const b = 1\n"]]
       ])
     }).pipe(Effect.provide(layer))
+  }, 30_000)
+})
+
+const indentedWork = () => {
+  const directory = mkdtempSync(join(tmpdir(), "stackdiff-whitespace-"))
+  directories.push(directory)
+  git(directory, "init", "--quiet", "--initial-branch", "main")
+  writeFileSync(join(directory, "a.ts"), "export const a = {\n  one: 1\n}\n")
+  writeFileSync(join(directory, "config.yaml"), "a:\n  one: 1\n")
+  git(directory, "add", "--all")
+  git(directory, "commit", "--quiet", "--message", "start")
+  git(directory, "switch", "--quiet", "--create", "feature")
+  writeFileSync(join(directory, "a.ts"), "export const a = {\n  one: 1,\n  two: 2\n}\n")
+  writeFileSync(join(directory, "config.yaml"), "a:\n  one: 1\n  two: 2\n")
+  return directory
+}
+
+const reviewsOf = (view: ChangeView) => view.chunks.map((chunk) => [chunk.title, chunk.review._tag])
+
+const viewAfter = (head: CommitSha) =>
+  Effect.flatMap(ChangeState, (state) =>
+    state.views.pipe(Stream.filter((view) => view.head !== head), Stream.runHead, Effect.flatMap(Effect.fromOption)))
+
+const edit = Effect.fnUntraced(function*(directory: string, files: Record<string, string>) {
+  const before = yield* latest
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(directory, name), text)
+  return yield* viewAfter(before.head)
+})
+
+describe("carrying an approval over a whitespace-only edit", () => {
+  it.live("keeps a re-indented chunk approved while whitespace is hidden, but not a YAML chunk, nor any chunk once whitespace is shown, and adds nothing on restart", () => {
+    const directory = indentedWork()
+    const serving = ChangeState.layer({ baseRef: "main" })
+    return Effect.gen(function*() {
+      const store = yield* Store
+      const approvals = Effect.map(store.facts({ branch: "feature", base: "main" }), (facts) => facts.approvals)
+
+      const reindented = yield* Effect.gen(function*() {
+        const state = yield* ChangeState
+        const view = yield* latest
+        const change = { branch: "feature", base: "main", head: view.head }
+        for (const chunk of view.chunks) yield* state.approve({ change, chunk: chunk.id, hash: chunk.hash })
+        return yield* edit(directory, {
+          "a.ts": "export const a = {\n    one: 1,\n    two: 2\n}\n",
+          "config.yaml": "a:\n    one: 1\n    two: 2\n"
+        })
+      }).pipe(Effect.provide(serving))
+      const carried = yield* approvals
+
+      const restarted = yield* latest.pipe(Effect.provide(serving))
+      const afterRestart = yield* approvals
+
+      const shown = yield* Effect.gen(function*() {
+        const state = yield* ChangeState
+        yield* state.setDiffSettings({ layout: "unified", whitespace: "show" })
+        return yield* edit(directory, { "a.ts": "export const a = {\n  one: 1,\n  two: 2\n}\n" })
+      }).pipe(Effect.provide(serving))
+
+      assert.deepStrictEqual(reviewsOf(reindented), [["a.ts", "Approved"], ["config.yaml", "Changed"]])
+      assert.deepStrictEqual(reindented.chunks[1]?.review, {
+        _tag: "Changed",
+        since: carried.find((approval) => approval.chunk === "file:config.yaml")!.head,
+        interdiff: { adds: 0, dels: 0 }
+      })
+      assert.deepStrictEqual(carried.map((approval) => [approval.chunk, approval.head === reindented.head]), [
+        ["file:a.ts", true],
+        ["file:config.yaml", false]
+      ])
+      assert.deepStrictEqual([reviewsOf(restarted), afterRestart], [reviewsOf(reindented), carried])
+      assert.deepStrictEqual(reviewsOf(shown), [["a.ts", "Changed"], ["config.yaml", "Changed"]])
+      assert.deepStrictEqual(shown.chunks[0]?.review, { _tag: "Changed", since: reindented.head, interdiff: { adds: 2, dels: 2 } })
+    }).pipe(Effect.provide([Git.layerAt(directory), Store.layerMemory, opening]))
   }, 30_000)
 })
 

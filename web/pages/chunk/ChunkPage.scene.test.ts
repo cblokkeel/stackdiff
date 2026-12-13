@@ -205,15 +205,18 @@ describe("ChunkPage", () => {
         .expect(HtmlLocator.role("button", { name: "Show the full chunk" })).toExist()
     }))
 
-  it.effect("does not flag a chunk where only whitespace changed since approval while whitespace is hidden", () =>
+  it.effect("flags a whitespace-only change it could not carry over, and shows that whitespace even while whitespace is hidden", () =>
     Effect.gen(function*() {
-      const spaced = chunk(1, "src/a.ts", { _tag: "Changed", since: CommitSha.make("3e1a9f0aaaa"), interdiff: { adds: 0, dels: 0 } })
-      const next = chunk(2, "src/b.ts", { _tag: "Changed", since: CommitSha.make("3e1a9f0aaaa"), interdiff: { adds: 0, dels: 0 } })
-      const hidden = { ...viewOf(spaced, next), settings: { layout: "unified", whitespace: "hide" } } as const
+      const spaced = chunk(1, "deploy/config.yaml", { _tag: "Changed", since: CommitSha.make("3e1a9f0aaaa"), interdiff: { adds: 0, dels: 0 } })
+      const hidden = { ...viewOf(spaced, third), settings: { layout: "unified", whitespace: "hide" } } as const
       const s = yield* opened(spaced.id, hidden)
-      s
-        .expect(HtmlLocator.role("status")).toHaveCount(0)
-        .expect(HtmlLocator.role("link", { name: /^Next: src\/b\.ts/ })).toExist()
+      s.expect(HtmlLocator.role("status")).toHaveText(
+        "Whitespace changed since you approved · it can matter in this chunk's filesShow the full chunk"
+      )
+      const diffProps = () => s.get(Locator.tag("article")).children?.find((child) => "key" in child)?.props
+      assert.deepInclude(diffProps(), { since: "3e1a9f0aaaa", whitespace: "show" })
+      s.click(HtmlLocator.role("button", { name: "Show the full chunk" }))
+      assert.deepInclude(diffProps(), { since: null, whitespace: "hide" })
     }))
 
   it.effect("shows the full chunk when the approved commit is gone", () =>

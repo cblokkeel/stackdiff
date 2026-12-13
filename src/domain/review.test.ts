@@ -1,8 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
+import { type FileDiff, Modified } from "./diff"
 import { ChunkId, CommentId, CommitSha, ContentHash, EventId, FilePath, PushId, ReplyId, SessionId, ShipId } from "./ids"
 import {
   allApproved,
   type Approval,
+  carriedOver,
+  type Changed,
   changedSinceApproval,
   type ChunkReview,
   chunkReview,
@@ -11,8 +14,8 @@ import {
   type DiffSettings,
   firstToApprove,
   nextToApprove,
-  progress,
-  shownAsChanged
+  onlyWhitespaceChanged,
+  progress
 } from "./review"
 
 const id = ChunkId.make
@@ -56,23 +59,75 @@ describe("changedSinceApproval", () => {
   })
 })
 
-describe("shownAsChanged: a chunk changed since approval is flagged unless only hidden whitespace changed", () => {
+describe("onlyWhitespaceChanged: a chunk changed since approval reads as a whitespace change when hidden whitespace is all that moved", () => {
   const hide = { layout: "unified", whitespace: "hide" } as const
   const show = { layout: "unified", whitespace: "show" } as const
-  const cases: ReadonlyArray<readonly [string, ChunkReview, DiffSettings, boolean]> = [
-    ["never approved", unreviewed, hide, false],
-    ["still approved", approved, hide, false],
-    ["code changed, whitespace hidden", changed({ adds: 1, dels: 1 }), hide, true],
-    ["only whitespace changed, whitespace hidden", changed({ adds: 0, dels: 0 }), hide, false],
-    ["only whitespace changed, whitespace shown", changed({ adds: 0, dels: 0 }), show, true],
-    ["the approved commit is gone, so nothing tells us it was only whitespace", changed(null), hide, true]
+  const since = (interdiff: Counts | null): Changed => ({ _tag: "Changed", since: approvedAt, interdiff })
+  const cases: ReadonlyArray<readonly [string, Changed, DiffSettings, boolean]> = [
+    ["code changed, whitespace hidden", since({ adds: 1, dels: 1 }), hide, false],
+    ["only whitespace changed, whitespace hidden", since({ adds: 0, dels: 0 }), hide, true],
+    ["whitespace shown, so its changes are lines like any other", since({ adds: 0, dels: 0 }), show, false],
+    ["the approved commit is gone, so nothing tells us it was only whitespace", since(null), hide, false]
   ]
 
   for (const [name, review, settings, expected] of cases) {
     it(name, () => {
-      assert.strictEqual(shownAsChanged(review, settings), expected)
+      assert.strictEqual(onlyWhitespaceChanged(review, settings), expected)
     })
   }
+})
+
+describe("carriedOver: an approval moves to the chunk's new hash when only hidden whitespace changed", () => {
+  const head = CommitSha.make("9b0c1d2")
+  const fileAt = (path: string): FileDiff => Modified.make({ path: FilePath.make(path), hunks: [] })
+  const chunkOf = (name: string, hash: string, ...paths: ReadonlyArray<string>) => ({
+    ...chunk(name, hash),
+    files: paths.map(fileAt)
+  })
+  const nothing = { adds: 0, dels: 0 }
+  const carry = (input: {
+    readonly chunks: ReadonlyArray<ReturnType<typeof chunkOf>>
+    readonly interdiff?: Counts | null
+    readonly whitespace?: DiffSettings["whitespace"]
+  }) =>
+    carriedOver({
+      chunks: input.chunks,
+      approvals: [approvalOf("04", "old")],
+      interdiffs: new Map(input.interdiff === null ? [] : [[id("04"), input.interdiff ?? nothing]]),
+      whitespace: input.whitespace ?? "hide",
+      head
+    })
+
+  it("carries the approval to the new hash and head when only whitespace changed", () => {
+    assert.deepStrictEqual(carry({ chunks: [chunkOf("04", "new", "src/a.ts")] }), [
+      { chunk: id("04"), hash: ContentHash.make("new"), head }
+    ])
+  })
+
+  it("keeps the approval off when code changed", () => {
+    assert.deepStrictEqual(carry({ chunks: [chunkOf("04", "new", "src/a.ts")], interdiff: { adds: 1, dels: 1 } }), [])
+  })
+
+  it("keeps the approval off when whitespace is shown", () => {
+    assert.deepStrictEqual(carry({ chunks: [chunkOf("04", "new", "src/a.ts")], whitespace: "show" }), [])
+  })
+
+  it("keeps the approval off when the approved commit is gone", () => {
+    assert.deepStrictEqual(carry({ chunks: [chunkOf("04", "new", "src/a.ts")], interdiff: null }), [])
+  })
+
+  it("keeps the approval off when any file in the chunk is whitespace-sensitive", () => {
+    assert.deepStrictEqual(carry({ chunks: [chunkOf("04", "new", "src/a.ts", "deploy/config.yaml")] }), [])
+  })
+
+  it("leaves a chunk alone when its approval still matches, so a second run or a restart adds nothing", () => {
+    const chunks = [chunkOf("04", "new", "src/a.ts")]
+    const approvals = carry({ chunks })
+    assert.deepStrictEqual(
+      carriedOver({ chunks, approvals, interdiffs: new Map([[id("04"), nothing]]), whitespace: "hide", head }),
+      []
+    )
+  })
 })
 
 const stack = (...reviews: ReadonlyArray<ChunkReview>) =>

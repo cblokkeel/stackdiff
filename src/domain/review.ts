@@ -1,8 +1,10 @@
 import { Schema } from "effect"
 import { Comment, fixOf, Handed, Reply } from "./comments"
+import { type FileDiff, pathsOf } from "./diff"
 import { ChunkId, CommentId, CommitSha, ContentHash, SendId } from "./ids"
 import { SessionFacts } from "./session"
 import { Pushed, Shipped } from "./ship"
+import { whitespaceSensitive } from "./whitespace"
 
 export const Change = Schema.Struct({ branch: Schema.NullOr(Schema.String), base: Schema.String })
 export type Change = typeof Change.Type
@@ -73,8 +75,21 @@ export type Changed = Extract<ChunkReview, { _tag: "Changed" }>
 
 const nothingShown = (counts: Counts | null) => counts !== null && counts.adds === 0 && counts.dels === 0
 
-export const shownAsChanged = (review: ChunkReview, settings: DiffSettings): review is Changed =>
-  review._tag === "Changed" && !(settings.whitespace === "hide" && nothingShown(review.interdiff))
+export const onlyWhitespaceChanged = (review: Changed, settings: DiffSettings) =>
+  settings.whitespace === "hide" && nothingShown(review.interdiff)
+
+export const carriedOver = (input: {
+  readonly chunks: ReadonlyArray<Hashed & { readonly files: ReadonlyArray<FileDiff> }>
+  readonly approvals: ReadonlyArray<Approval>
+  readonly interdiffs: ReadonlyMap<ChunkId, Counts | null>
+  readonly whitespace: DiffSettings["whitespace"]
+  readonly head: CommitSha
+}): ReadonlyArray<Approval> =>
+  input.whitespace === "show" ? [] : changedSinceApproval(input.chunks, input.approvals)
+    .filter(({ chunk }) =>
+      nothingShown(input.interdiffs.get(chunk.id) ?? null) && !pathsOf(chunk.files).some(whitespaceSensitive)
+    )
+    .map(({ chunk }) => ({ chunk: chunk.id, hash: chunk.hash, head: input.head }))
 
 const toApprove = (chunk: Reviewable) => chunk.review._tag !== "Approved"
 

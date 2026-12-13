@@ -4,7 +4,7 @@ import { Command, Component, Mount, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { ChunkId, type PrNumber } from "../../../src/domain/ids"
 import { askedIn, type CommentView, openCommentsIn } from "../../../src/domain/comments"
-import { type DiffSettings, firstToApprove, shownAsChanged } from "../../../src/domain/review"
+import { type DiffSettings, firstToApprove, onlyWhitespaceChanged } from "../../../src/domain/review"
 import { prOf, type PrView, rebuiltBy, waitingPr } from "../../../src/domain/ship"
 import { type ChangeView, type Chunker, type ChunkSummary, neighbour } from "../../../src/domain/view"
 import { ChunkRow, type ChunkRowState, fileCount } from "../../kit/ChunkRow"
@@ -42,9 +42,11 @@ export const chunkRowState = (chunk: ChunkSummary, current: ChunkId | null): Chu
 }
 
 const changedTag = (chunk: ChunkSummary, settings: DiffSettings) => {
-  if (!shownAsChanged(chunk.review, settings)) return undefined
-  const { interdiff } = chunk.review
-  return interdiff === null ? "changed" : `changed +${interdiff.adds} −${interdiff.dels}`
+  const { review } = chunk
+  if (review._tag !== "Changed") return undefined
+  if (review.interdiff === null) return "changed"
+  if (onlyWhitespaceChanged(review, settings)) return "whitespace changed"
+  return `changed +${review.interdiff.adds} −${review.interdiff.dels}`
 }
 
 const commentNote = (comments: ReadonlyArray<CommentView>, chunk: ChunkId) => {

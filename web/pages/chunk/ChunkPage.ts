@@ -5,7 +5,7 @@ import { Html, HtmlSubscription } from "effect/ui/html"
 import { WriteApproval, WriteUnapproval } from "../../../src/api/Api"
 import { Anchor } from "../../../src/domain/comments"
 import { ChunkId } from "../../../src/domain/ids"
-import { ChangeAt, type Changed, type DiffSettings, nextToApprove, shownAsChanged } from "../../../src/domain/review"
+import { ChangeAt, type Changed, type ChunkReview, type DiffSettings, nextToApprove, onlyWhitespaceChanged } from "../../../src/domain/review"
 import { changeAt, type ChangeView, type ChunkSummary, neighbour, readOnly } from "../../../src/domain/view"
 import { ChunkDiff } from "../../change/components/ChunkDiff"
 import { RemovedChunkComments } from "../../change/components/RemovedChunkComments"
@@ -121,15 +121,19 @@ const toggleLabel = { interdiff: "Show the full chunk", full: "Show only what ch
 const ChangedBanner = <M>(
   h: Html.H<M>,
   review: Changed,
+  settings: DiffSettings,
   showing: Showing,
   choose: (showing: Showing) => M
-) =>
-  h.div.class("chunk-changed").attr("role", "status").children(
+) => {
+  const onlyWhitespace = onlyWhitespaceChanged(review, settings)
+  return h.div.class("chunk-changed").attr("role", "status").children(
     h.span.class("chunk-changed-dot").attr("aria-hidden", "true"),
     h.p.class("chunk-changed-text").children(
-      h.strong("Changed since you approved"),
+      h.strong(onlyWhitespace ? "Whitespace changed since you approved" : "Changed since you approved"),
       review.interdiff === null
         ? [" · the commit you approved, ", h.code(shortSha(review.since)), ", is gone, so this is the full chunk"]
+        : onlyWhitespace
+        ? " · it can matter in this chunk's files"
         : [
           " · ",
           h.span.class("chunk-add").children(`+${review.interdiff.adds}`),
@@ -140,14 +144,14 @@ const ChangedBanner = <M>(
     review.interdiff !== null &&
       Button(h, { tone: "secondary", label: toggleLabel[showing], onClick: choose(toggled[showing]) })
   )
+}
 
-const sinceFor = (chunk: ChunkSummary, settings: DiffSettings, showing: Showing) =>
-  shownAsChanged(chunk.review, settings) && chunk.review.interdiff !== null && showing === "interdiff"
-    ? chunk.review.since
-    : null
+const shownDiff = (review: ChunkReview, settings: DiffSettings, showing: Showing) =>
+  review._tag === "Changed" && review.interdiff !== null && showing === "interdiff"
+    ? { since: review.since, whitespace: onlyWhitespaceChanged(review, settings) ? "show" as const : settings.whitespace }
+    : { since: null, whitespace: settings.whitespace }
 
-const nextLabel = (next: ChunkSummary, settings: DiffSettings) =>
-  `${shownAsChanged(next.review, settings) ? "Next changed" : "Next"}: ${next.title}`
+const nextLabel = (next: ChunkSummary) => `${next.review._tag === "Changed" ? "Next changed" : "Next"}: ${next.title}`
 
 const Actions = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary, onApprove: M) => {
   const next = neighbour(view.chunks, chunk.id, 1)
@@ -164,7 +168,7 @@ const Actions = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary, onAppro
     next !== undefined &&
       ButtonLink(h, {
         tone: "secondary",
-        label: nextLabel(next, view.settings),
+        label: nextLabel(next),
         kbd: "J",
         href: AppRoute.Chunk.href({ params: { id: next.id } })
       })
@@ -228,17 +232,17 @@ export const ChunkPageNoDeps = Html.component({
         if (chunk === undefined) return Missing(h, view)
         return h.article.class("chunk").children(
           ChunkHeading(h, view, chunk),
-          shownAsChanged(chunk.review, view.settings) &&
-            ChangedBanner(h, chunk.review, model.showing, (showing) => ChunkPageMessage.ChoseShowing({ showing })),
+          chunk.review._tag === "Changed" &&
+            ChangedBanner(h, chunk.review, view.settings, model.showing, (showing) => ChunkPageMessage.ChoseShowing({ showing })),
           ChunkDiff(h, {
             key: chunk.id,
             props: {
               chunk: chunk.id,
               hash: chunk.hash,
               head: view.head,
-              since: sinceFor(chunk, view.settings, model.showing),
               shown: h.props.shown,
-              ...view.settings
+              ...view.settings,
+              ...shownDiff(chunk.review, view.settings, model.showing)
             }
           }),
           view.overview === null && chunk.num === 1 && RemovedChunkComments(h, view),

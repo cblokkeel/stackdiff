@@ -66,6 +66,7 @@ import {
 } from "../domain/ids"
 import {
   allApproved,
+  carriedOver,
   type Change,
   type ChangeAt,
   changedSinceApproval,
@@ -300,19 +301,28 @@ export class ChangeState extends Context.Service<ChangeState, {
         const deriveView = Effect.fnUntraced(function*(seen: Seen, last: ChangeView | null) {
           const { position, stack } = seen
           const change = changeOf(seen)
-          const facts = yield* store.facts(change)
-          const chat = yield* store.chatMessages(change)
-          const plan = seen.plan === null ? [] : [seen.plan.head, seen.plan.base]
-          yield* git.keep([...commitsIn(facts), ...quotedCommits(chat), ...plan]).pipe(
-            Effect.catch((error) => Effect.logWarning("stackdiff could not keep the review's commits", error))
-          )
+          const read = yield* store.facts(change)
           const settings = yield* store.diffSettings
           const interdiffs = new Map(
-            yield* Effect.forEach(changedSinceApproval(stack.chunks, facts.approvals), ({ chunk, since }) =>
+            yield* Effect.forEach(changedSinceApproval(stack.chunks, read.approvals), ({ chunk, since }) =>
               git.diff({ from: since, to: position.head, whitespace: settings.whitespace, paths: pathsOf(chunk.files) }).pipe(
                 Effect.map((diff) => [chunk.id, lineCounts(clipToChunk(stack, chunk, diff.files))] as const),
                 Effect.orElseSucceed(() => [chunk.id, null] as const)
               ))
+          )
+          const carried = carriedOver({
+            chunks: stack.chunks,
+            approvals: read.approvals,
+            interdiffs,
+            whitespace: settings.whitespace,
+            head: position.head
+          })
+          yield* Effect.forEach(carried, (approval) => store.approve(change, approval, null))
+          const facts = carried.length === 0 ? read : yield* store.facts(change)
+          const chat = yield* store.chatMessages(change)
+          const plan = seen.plan === null ? [] : [seen.plan.head, seen.plan.base]
+          yield* git.keep([...commitsIn(facts), ...quotedCommits(chat), ...plan]).pipe(
+            Effect.catch((error) => Effect.logWarning("stackdiff could not keep the review's commits", error))
           )
           const placed = yield* placeComments(seen, facts.comments)
           const goneNow = facts.comments
