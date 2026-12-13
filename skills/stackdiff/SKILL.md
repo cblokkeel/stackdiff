@@ -138,7 +138,10 @@ listening. The same event can come twice: skip an `id` you already handled.
 - `review_comments` / `comment`: take the comments one at a time. Edit the
   files to fix it (don't commit), then right away
   `stackdiff reply <id> --fixed "<what you changed>"`; stackdiff records your
-  files as they are then, so reply before you start the next fix. To disagree
+  files as they are then. Always reply to a comment before you touch the next
+  one: its "Show fix" shows the user what changed since the send or your
+  previous `--fixed` reply, so batched fixes all land under the first comment
+  you answer. To disagree
   or explain without a change: `stackdiff reply <id> "<why>"`. To ask the user:
   `stackdiff reply <id> --question "<question>"`; the answer comes back as an
   `answer` event. `--fixed` and `--question` don't go together.
