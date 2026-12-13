@@ -434,7 +434,7 @@ describe("Comments over the api", () => {
       Effect.gen(function*() {
         const api = yield* client
         const error = yield* Effect.flip(
-          api.change.send({ payload: { change: changeAt(written.head, "other"), id: SendId.make("s1"), summary: null } })
+          api.change.send({ payload: { change: changeAt(written.head, "other"), id: SendId.make("s1"), summary: null, chunk: null } })
         )
 
         assert.deepStrictEqual([error._tag, (yield* latestView).unsent], ["ChangeMoved", 0])
@@ -458,11 +458,42 @@ describe("Comments over the api", () => {
         const api = yield* client
         yield* writeNit()
         const before = (yield* latestView).unsent
-        const send = { change: changeAt(written.head), id: SendId.make("s1"), summary: "One nit" }
+        const send = { change: changeAt(written.head), id: SendId.make("s1"), summary: "One nit", chunk: null }
         yield* api.change.send({ payload: send })
         yield* api.change.send({ payload: send })
 
         assert.deepStrictEqual([before, (yield* latestView).unsent], [1, 0])
+      })
+    ))
+
+  it.effect("sends only one chunk's open comments when the send names it, and the agent gets only those", () =>
+    withRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        yield* api.session.open({ payload: { change: changeAt(first.head), agent: "Claude Code" } })
+        const [a, b] = (yield* latestView).chunks
+        const commentOn = (id: string, chunk: ChunkSummary, path: string) =>
+          api.change.comment({
+            payload: {
+              change: changeAt(first.head),
+              id: CommentId.make(id),
+              chunk: chunk.id,
+              path: FilePath.make(path),
+              range: { side: "new", start: 1, end: 1 },
+              body: `nit on ${path}`
+            }
+          })
+        yield* commentOn("on-a", a!, "a.ts")
+        yield* commentOn("on-b", b!, "b.ts")
+        yield* api.change.send({ payload: { change: changeAt(first.head), id: SendId.make("s1"), summary: null, chunk: a!.id } })
+        const view = yield* latestView
+        const { events } = yield* waitFor()
+
+        assert.deepStrictEqual(view.comments.map((comment) => [comment.id, comment.unsent]), [["on-a", false], ["on-b", true]])
+        assert.deepStrictEqual(
+          events.map((event) => event.type === "review_comments" ? event.comments.map((comment) => comment.id) : []),
+          [["on-a"]]
+        )
       })
     ))
 
@@ -471,7 +502,7 @@ describe("Comments over the api", () => {
       Effect.gen(function*() {
         const api = yield* client
         yield* writeNit()
-        yield* api.change.send({ payload: { change: changeAt(written.head), id: SendId.make("s1"), summary: null } })
+        yield* api.change.send({ payload: { change: changeAt(written.head), id: SendId.make("s1"), summary: null, chunk: null } })
         const [chunk] = (yield* latestView).chunks
         yield* api.change.approve({ payload: approvalOf(chunk!, written.head) })
         const view = yield* latestView
@@ -609,7 +640,7 @@ const statusIs = (tag: AgentStatus["_tag"]) => viewWhere((view) => view.session?
 
 const sendAll = (id: string, head = written.head) =>
   Effect.flatMap(client, (api) =>
-    api.change.send({ payload: { change: changeAt(head), id: SendId.make(id), summary: "One nit" } }))
+    api.change.send({ payload: { change: changeAt(head), id: SendId.make(id), summary: "One nit", chunk: null } }))
 
 const agentReply = (id: string, kind: WriteAgentReply["kind"], comment = commentId) =>
   Effect.flatMap(client, (api) =>

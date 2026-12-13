@@ -50,3 +50,8 @@
   color: var(--color-ink-muted);
   white-space: nowrap;
 }
+.ra-send {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

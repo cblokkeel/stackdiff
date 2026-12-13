@@ -76,6 +76,13 @@ describe("ChunkPage", () => {
       assert.strictEqual(diff?.props?.["hash"], edited.hash)
     }))
 
+  it.effect("offers to send this chunk's own comments next to Approve", () =>
+    Effect.gen(function*() {
+      const s = yield* opened(first.id, view)
+      const send = s.get(Locator.className("chunk-actions")).children?.find((child) => "key" in child && child.key === "send-chunk")
+      assert.deepStrictEqual(send?.props, { chunk: first.id })
+    }))
+
   it.effect("shows the plan's summary under the title and links what it relies on (S-09)", () =>
     Effect.gen(function*() {
       const planned = {

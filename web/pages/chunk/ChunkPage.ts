@@ -9,6 +9,7 @@ import { ChangeAt, type Changed, type ChunkReview, type DiffSettings, nextToAppr
 import { changeAt, type ChangeView, type ChunkSummary, neighbour, readOnly } from "../../../src/domain/view"
 import { ChunkDiff } from "../../change/components/ChunkDiff"
 import { RemovedChunkComments } from "../../change/components/RemovedChunkComments"
+import { SendButton } from "../../change/components/SendButton"
 import { LiveChange } from "../../change/queries/LiveChange"
 import { ApiClient, settleWrite, WriteFailure } from "../../change/services/ApiClient"
 import { RecordVisit } from "../../change/services/RecordVisit"
@@ -171,7 +172,8 @@ const Actions = <M>(h: Html.H<M>, view: ChangeView, chunk: ChunkSummary, onAppro
         label: nextLabel(next),
         kbd: "J",
         href: AppRoute.Chunk.href({ params: { id: next.id } })
-      })
+      }),
+    SendButton(h, { key: "send-chunk", props: { chunk: chunk.id } })
   )
 }
 

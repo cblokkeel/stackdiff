@@ -8,6 +8,7 @@ import {
   type Comment,
   commentState,
   type CommentState,
+  type CommentView,
   fixedSince,
   type Handed,
   LineRange,
@@ -19,7 +20,8 @@ import {
   relocate,
   type Reply,
   type Side,
-  type Thread
+  type Thread,
+  unsentFrom
 } from "./comments"
 import { Added, Deleted, type FileDiff, type Hunk, type Line, Modified, Renamed } from "./diff"
 import { ChunkId, CommentId, CommitSha, FilePath, ReplyId } from "./ids"
@@ -299,4 +301,42 @@ describe("fixedSince (§10: a fix covers what changed since the comment went to 
   for (const [name, handed, replies, expected] of cases) {
     it(name, () => assert.strictEqual(fixedSince(comment, handed, replies), expected))
   }
+})
+
+const viewOf = (id: string, unsent: boolean, state: CommentState): CommentView => ({
+  id: CommentId.make(id),
+  chunk: ChunkId.make("a"),
+  path,
+  range: { side: "new", start: 1, end: 1 },
+  commit: CommitSha.make("written"),
+  lines: ["a"],
+  body: "…",
+  createdAt: 0,
+  replies: [],
+  state,
+  unsent,
+  deletable: false,
+  fixedIn: []
+})
+
+const placeIn = (chunk: string, file = path): Place => ({
+  chunk: ChunkId.make(chunk),
+  path: file,
+  range: { side: "new", start: 1, end: 1 }
+})
+
+describe("unsentFrom (Send all, or Send from this chunk)", () => {
+  const comments = [
+    viewOf("a1", true, { _tag: "Open", place: placeIn("a") }),
+    viewOf("a2", false, { _tag: "Sent", place: placeIn("a") }),
+    viewOf("b1", true, { _tag: "Open", place: placeIn("b") }),
+    viewOf("written-in-a", true, { _tag: "Open", place: placeIn("b") })
+  ]
+  const ids = (chunk: string | null) =>
+    unsentFrom(comments, chunk === null ? null : ChunkId.make(chunk)).map((comment) => comment.id)
+
+  it("takes every unsent comment without a chunk", () => assert.deepStrictEqual(ids(null), ["a1", "b1", "written-in-a"]))
+
+  it("takes only the unsent comments shown in the chunk", () =>
+    assert.deepStrictEqual([ids("a"), ids("b"), ids("c")], [["a1"], ["b1", "written-in-a"], []]))
 })

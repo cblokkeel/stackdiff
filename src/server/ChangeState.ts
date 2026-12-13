@@ -50,7 +50,8 @@ import {
   type Quote,
   type Reply,
   showsFile,
-  type Side
+  type Side,
+  unsentFrom
 } from "../domain/comments"
 import { quotedCommits } from "../domain/chat"
 import { type ChunkFile, type Diff, type FileDiff, lineCounts, pathsOf } from "../domain/diff"
@@ -826,7 +827,7 @@ export class ChangeState extends Context.Service<ChangeState, {
           send: Effect.fn("ChangeState.send")(function*(write) {
             const { current, seen } = yield* seenAt(write.change)
             yield* unlocked(current)
-            const unsent = current.view.comments.filter((comment) => comment.unsent)
+            const unsent = unsentFrom(current.view.comments, write.chunk)
             const session = openSessionIn(current)
             const telling = session === null || unsent.length === 0 ? null : yield* toAgent({
               type: "review_comments",

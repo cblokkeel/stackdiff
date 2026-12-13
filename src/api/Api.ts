@@ -78,7 +78,12 @@ export type WriteComment = typeof WriteComment.Type
 export const WriteReply = Schema.Struct({ change: ChangeAt, id: ReplyId, body: Text })
 export type WriteReply = typeof WriteReply.Type
 
-export const WriteSend = Schema.Struct({ change: ChangeAt, id: SendId, summary: Schema.NullOr(Text) })
+export const WriteSend = Schema.Struct({
+  change: ChangeAt,
+  id: SendId,
+  summary: Schema.NullOr(Text),
+  chunk: Schema.NullOr(ChunkId).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null)))
+})
 export type WriteSend = typeof WriteSend.Type
 
 export const WriteApproval = Schema.Struct({ change: ChangeAt, chunk: ChunkId, hash: ContentHash })

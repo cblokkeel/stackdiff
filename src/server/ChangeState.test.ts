@@ -239,7 +239,7 @@ describe("ChangeState agent sessions", () => {
           range: { side: "new", start: 1, end: 1 },
           body: "Name it better"
         })
-        yield* state.send({ change, id: SendId.make("s1"), summary: null })
+        yield* state.send({ change, id: SendId.make("s1"), summary: null, chunk: null })
         return yield* waitOnce
       }).pipe(Effect.provide(server))
       const afterRestart = yield* waitOnce.pipe(Effect.provide(server))

@@ -224,6 +224,9 @@ export const fixedSince = (
   return fixesSince.at(-1)?.commit ?? handing.head
 }
 
+export const unsentFrom = (comments: ReadonlyArray<CommentView>, chunk: ChunkId | null) =>
+  comments.filter((comment) => comment.unsent && (chunk === null || shownIn(comment) === chunk))
+
 export interface Placement {
   readonly exact: Place | null
   readonly near: Place | null
