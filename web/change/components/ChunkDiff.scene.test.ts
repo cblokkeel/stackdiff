@@ -5,9 +5,9 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
 import type { LineRange } from "../../../src/domain/comments"
 import { Modified } from "../../../src/domain/diff"
-import { ChunkId, CommitSha, ContentHash } from "../../../src/domain/ids"
+import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
 import type { ChangeView } from "../../../src/domain/view"
-import { ChunkDiffNoDeps, RenderDiff, WatchFileAtTop } from "./ChunkDiff"
+import { ChunkDiffNoDeps, maxSkeletonRows, RenderDiff, skeletonRows, WatchFileAtTop } from "./ChunkDiff"
 import { CommentComposer, CommentComposerEvents } from "./CommentComposer"
 import { FileFocus, FileFocusMessage } from "./FileFocus"
 import { JumpTo } from "./JumpTo"
@@ -351,4 +351,41 @@ describe("ChunkDiff", () => {
         .shared(FileFocus, { reading: picked, jump: picked })
         .expectExact()
     }))
+
+  it.effect("draws the chunk's file headers with grey lines while its files load, sized by each file's changes", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(ChunkDiffNoDeps, props)
+      const summary = {
+        id: props.chunk,
+        hash: props.hash,
+        num: 1,
+        title: "a.ts",
+        summary: null,
+        dependsOn: [],
+        files: [
+          { _tag: "Modified" as const, path: commitPath, adds: 2, dels: 1 },
+          { _tag: "Added" as const, path: FilePath.make("src/frames/huge.ts"), adds: 4000, dels: 0 }
+        ],
+        review: { _tag: "Unreviewed" as const },
+        adds: 4002,
+        dels: 1
+      }
+      s.keepPending("files").loaded("change", { ...viewWith([]), chunks: [summary] })
+        .expect(Locator.className("chunk-files")).toHaveAttribute("aria-busy", "true")
+        .expect(HtmlLocator.role("button", { name: /huge\.ts\s*\+4000/ })).toHaveAttribute("aria-expanded", "true")
+        .expect(Locator.className("fh-path")).toHaveCount(2)
+        .expect(Locator.className("chunk-skeleton-line")).toHaveCount(skeletonRows({ adds: 2, dels: 1 }, "unified") + maxSkeletonRows)
+    }))
+})
+
+describe("skeletonRows", () => {
+  it("counts a row per changed line plus some context, side by side in split, and caps a huge file", () =>
+    assert.deepStrictEqual(
+      [
+        skeletonRows({ adds: 2, dels: 1 }, "unified"),
+        skeletonRows({ adds: 2, dels: 1 }, "split"),
+        skeletonRows({ adds: 4000, dels: 0 }, "unified")
+      ],
+      [9, 8, maxSkeletonRows]
+    ))
 })

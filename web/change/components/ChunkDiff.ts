@@ -16,8 +16,9 @@ import {
 } from "../../../src/domain/comments"
 import { ChunkFile, type FileDiff, lineCounts, textLines } from "../../../src/domain/diff"
 import { ChunkId, CommitSha, ContentHash, FilePath } from "../../../src/domain/ids"
-import { type ChangeAt, DiffSettings } from "../../../src/domain/review"
-import { changeAt, listeningAgent } from "../../../src/domain/view"
+import { type ChangeAt, type Counts, DiffSettings } from "../../../src/domain/review"
+import { changeAt, type ChunkSummary, listeningAgent } from "../../../src/domain/view"
+import { ShowAfter } from "../../components/ShowAfter"
 import { FileHeader } from "../../kit/FileHeader"
 import { ChunkFiles, chunkFilesArgs } from "../queries/ChunkFiles"
 import { LiveChange } from "../queries/LiveChange"
@@ -228,7 +229,45 @@ const ChunkDiffMessage = UiSchema.TaggedEnum({
   JumpedToLines: { place: Place }
 })
 
-export const shownPath = (file: FileDiff) => file._tag === "Renamed" ? `${file.from} → ${file.path}` : file.path
+export const shownPath = (file: FileDiff | ChunkSummary["files"][number]) => file._tag === "Renamed" ? `${file.from} → ${file.path}` : file.path
+
+export const skeletonDelay = 150
+
+const contextRows = 6
+
+export const maxSkeletonRows = 24
+
+export const skeletonRows = (counts: Counts, layout: typeof Layout.Type) =>
+  Math.min(maxSkeletonRows, (layout === "split" ? Math.max(counts.adds, counts.dels) : counts.adds + counts.dels) + contextRows)
+
+const barWidth = (row: number) => 28 + ((row * 47) % 61)
+
+const Skeleton = <M>(h: Html.H<M>, input: {
+  readonly files: ChunkSummary["files"]
+  readonly layout: typeof Layout.Type
+  readonly untracked: ReadonlyArray<FilePath>
+  readonly collapsed: ReadonlyArray<FilePath>
+  readonly toggled: (path: FilePath) => M
+}) =>
+  h.div.class("chunk-files").attr("aria-busy", "true").children(
+    input.files.map((file) => {
+      const collapsed = input.collapsed.includes(file.path)
+      return h.section.key(file.path).class("chunk-file").children(
+        FileHeader(h, {
+          path: shownPath(file),
+          adds: file.adds,
+          dels: file.dels,
+          untracked: input.untracked.includes(file.path),
+          collapsed,
+          onToggle: input.toggled(file.path)
+        }),
+        h.div.class("chunk-file-diff chunk-skeleton").attr("hidden", collapsed ? "hidden" : undefined).children(
+          Array.from({ length: skeletonRows(file, input.layout) }, (_, row) =>
+            h.div.key(String(row)).class("chunk-skeleton-line").attr("style", `width: ${barWidth(row)}%`))
+        )
+      )
+    })
+  )
 
 const drawnIn = ({ chunkFile, pierreLineOf }: AlignedFile, place: Place, since: CommitSha | null) =>
   place.range.side === "new"
@@ -395,7 +434,23 @@ export const ChunkDiffNoDeps = Html.component({
   view: (h, model) => {
     const view = AsyncResult.isSuccess(h.queries.change) ? h.queries.change.value : undefined
     return AsyncResult.match(h.queries.files, {
-      onInitial: () => h.p.class("chunk-diff-note").children("Loading the diff…"),
+      onInitial: () => {
+        const summary = view?.chunks.find((chunk) => chunk.id === h.props.chunk)
+        if (summary === undefined) return h.p.class("chunk-diff-note").children("Loading the diff…")
+        return ShowAfter(h, {
+          key: "skeleton",
+          props: { millis: skeletonDelay },
+          slots: {
+            body: Skeleton(h, {
+              files: summary.files,
+              layout: h.props.layout,
+              untracked: view?.untracked ?? [],
+              collapsed: model.collapsed,
+              toggled: (path) => ChunkDiffMessage.ToggledFile({ path })
+            })
+          }
+        })
+      },
       onFailure: (failure) =>
         h.p.class("chunk-diff-note").attr("role", "alert").children(
           Option.exists(AsyncResult.error(failure), (error) => error._tag === "ChunkNotFound")

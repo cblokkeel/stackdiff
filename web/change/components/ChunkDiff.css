@@ -55,3 +55,22 @@
   top: calc(-1 * var(--app-main-padding-y));
   z-index: 1;
 }
+.chunk-skeleton {
+  padding: 8px 16px 8px 72px;
+}
+.chunk-skeleton-line {
+  height: 8px;
+  margin: 6px 0;
+  background: var(--color-surface-raised);
+  animation: chunk-skeleton-pulse 1.6s ease-in-out infinite alternate;
+}
+@keyframes chunk-skeleton-pulse {
+  to {
+    opacity: 0.5;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chunk-skeleton-line {
+    animation: none;
+  }
+}
