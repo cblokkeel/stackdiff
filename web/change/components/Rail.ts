@@ -41,10 +41,10 @@ export const chunkRowState = (chunk: ChunkSummary, current: ChunkId | null): Chu
   return chunk.review._tag === "Approved" ? "approved" : "unreviewed"
 }
 
-const rowMeta = (chunk: ChunkSummary, settings: DiffSettings) => {
-  if (!shownAsChanged(chunk.review, settings)) return fileCount(chunk.files.length)
+const changedTag = (chunk: ChunkSummary, settings: DiffSettings) => {
+  if (!shownAsChanged(chunk.review, settings)) return undefined
   const { interdiff } = chunk.review
-  return interdiff === null ? "changed since approval" : `+${interdiff.adds} −${interdiff.dels} since approval`
+  return interdiff === null ? "changed" : `changed +${interdiff.adds} −${interdiff.dels}`
 }
 
 const commentNote = (comments: ReadonlyArray<CommentView>, chunk: ChunkId) => {
@@ -96,7 +96,8 @@ const Row = <M>(
         state: chunkRowState(chunk, current),
         num: chunk.num,
         title: chunk.title,
-        meta: rowMeta(chunk, view.settings),
+        meta: fileCount(chunk.files.length),
+        changed: changedTag(chunk, view.settings),
         note: rowNote(view, chunk.id),
         adds: chunk.adds,
         dels: chunk.dels

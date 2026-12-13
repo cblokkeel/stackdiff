@@ -92,7 +92,7 @@ describe("Rail", () => {
         .expectExact()
     }))
 
-  it.effect("shows approved rows, and what changed since approval in place of the file count", () =>
+  it.effect("shows approved rows, and a changed tag with what changed since approval in place of the file count", () =>
     Effect.gen(function*() {
       const approved = { ...first, review: { _tag: "Approved" as const } }
       const changed = {
@@ -105,7 +105,8 @@ describe("Rail", () => {
         .expect(rowOf(/b\.ts/, "cr")).toHaveAttribute("data-state", "current")
         .expect(rowOf(/c\.ts/, "cr")).toHaveAttribute("data-state", "unreviewed")
         .expect(rowOf(/a\.ts/, "cr-file")).toHaveText("1 file")
-        .expect(rowOf(/c\.ts/, "cr-file")).toHaveText("+1 −1 since approval")
+        .expect(rowOf(/c\.ts/, "cr-changed")).toHaveText("changed +1 −1")
+        .expect(rowOf(/c\.ts/, "cr-file")).toHaveCount(0)
     }))
 
   it.effect("shows the file count when only whitespace changed since approval and whitespace is hidden", () =>
@@ -116,7 +117,7 @@ describe("Rail", () => {
       s.loaded("change", { ...view, chunks, settings: { layout: "unified", whitespace: "hide" } }).expectMount(ScrollIntoView())
         .expect(rowOf(/c\.ts/, "cr-file")).toHaveText("1 file")
         .loaded("change", { ...view, chunks, settings: { layout: "unified", whitespace: "show" } })
-        .expect(rowOf(/c\.ts/, "cr-file")).toHaveText("+0 −0 since approval")
+        .expect(rowOf(/c\.ts/, "cr-changed")).toHaveText("changed +0 −0")
     }))
 
   it.effect("ignores J while typing in a field", () =>

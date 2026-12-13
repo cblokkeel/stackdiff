@@ -198,10 +198,11 @@ describe("ChunkPage", () => {
       const s = yield* opened(changed.id, viewOf(changed))
       s
         .expect(HtmlLocator.role("status"))
-        .toHaveText("Changed since you approved it. Showing what changed since 3e1a9f0, the commit you approved.InterdiffFull chunk")
-        .expect(HtmlLocator.role("button", { name: "Interdiff" })).toHaveAttribute("aria-pressed", "true")
-        .click(HtmlLocator.role("button", { name: "Full chunk" }))
-        .expect(HtmlLocator.role("button", { name: "Full chunk" })).toHaveAttribute("aria-pressed", "true")
+        .toHaveText("Changed since you approved · +1 −1Show the full chunk")
+        .click(HtmlLocator.role("button", { name: "Show the full chunk" }))
+        .expect(HtmlLocator.role("button", { name: "Show only what changed" })).toExist()
+        .click(HtmlLocator.role("button", { name: "Show only what changed" }))
+        .expect(HtmlLocator.role("button", { name: "Show the full chunk" })).toExist()
     }))
 
   it.effect("does not flag a chunk where only whitespace changed since approval while whitespace is hidden", () =>
@@ -221,8 +222,8 @@ describe("ChunkPage", () => {
       const s = yield* opened(changed.id, viewOf(changed))
       s
         .expect(HtmlLocator.role("status"))
-        .toHaveText("Changed since you approved it. The commit you approved, deadbee, is gone, so this is the full chunk.")
-        .expect(HtmlLocator.role("button", { name: "Interdiff" })).toHaveCount(0)
+        .toHaveText("Changed since you approved · the commit you approved, deadbee, is gone, so this is the full chunk")
+        .expect(HtmlLocator.role("button", { name: /Show/ })).toHaveCount(0)
     }))
 
   it.effect("links to the first chunk when the chunk is gone", () =>

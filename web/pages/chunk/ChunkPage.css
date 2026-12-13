@@ -76,29 +76,29 @@
 .chunk-changed {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   margin-bottom: 16px;
-  padding: 10px 12px 10px 14px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
+  padding: 8px 8px 8px 14px;
+  background: var(--color-accent-soft);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
   border-left: 2px solid var(--color-accent);
 }
-.chunk-changed-icon {
+.chunk-changed-dot {
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
   background: var(--color-accent);
-  mask: url(../../kit/icons/commit.svg) center / contain no-repeat;
 }
 .chunk-changed-text {
   flex: 1;
   min-width: 0;
-  line-height: 1.45;
+  font: var(--text-sm) / 1.45 var(--font-mono);
   color: var(--color-ink-muted);
 }
 .chunk-changed-text strong {
   font-weight: 500;
-  color: var(--color-ink);
+  color: var(--color-accent);
 }
 .chunk-changed-text code {
   font: var(--text-sm) var(--font-mono);

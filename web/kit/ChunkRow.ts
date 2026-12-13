@@ -8,6 +8,7 @@ type ChunkRowProps = {
   readonly num: number
   readonly title: string
   readonly meta: string
+  readonly changed?: string | undefined
   readonly note?: string | undefined
   readonly adds: number
   readonly dels: number
@@ -24,7 +25,9 @@ export const ChunkRow = <M>(h: Html.H<M>, props: ChunkRowProps) =>
     h.div.class("cr-body").children(
       h.div.class("cr-title").children(props.title),
       h.div.class("cr-meta").children(
-        h.span.class("cr-file").children(props.meta),
+        props.changed === undefined
+          ? h.span.class("cr-file").children(props.meta)
+          : h.span.class("cr-changed").children(props.changed),
         props.note !== undefined && h.span.class("cr-note").children(props.note)
       )
     ),

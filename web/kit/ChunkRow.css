@@ -32,7 +32,8 @@
 }
 .cr-meta {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 2px 8px;
   align-items: center;
   margin-top: 2px;
 }
@@ -76,4 +77,23 @@
   font: var(--text-xs) / 16px var(--font-mono);
   color: var(--color-accent);
   white-space: nowrap;
+}
+.cr-changed {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 16px;
+  padding: 0 5px;
+  font: var(--text-xs) / 16px var(--font-mono);
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  white-space: nowrap;
+}
+.cr-changed::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
 }

@@ -16,7 +16,6 @@ import { CodeText } from "../../components/CodeText"
 import { EmptyState, NoChanges } from "../../components/EmptyState"
 import { Button, ButtonLink } from "../../kit/Button"
 import { twoDigits } from "../../kit/ChunkRow"
-import { SegmentedControl } from "../../kit/SegmentedControl"
 import { AppNavigation, AppRoute } from "../../routes"
 import "./ChunkPage.css"
 
@@ -115,6 +114,10 @@ const chunkOf = (view: ChangeView, id: ChunkId) => view.chunks.find((chunk) => c
 
 const shortSha = (sha: string) => sha.slice(0, 7)
 
+const toggled = { interdiff: "full", full: "interdiff" } as const satisfies Record<Showing, Showing>
+
+const toggleLabel = { interdiff: "Show the full chunk", full: "Show only what changed" } satisfies Record<Showing, string>
+
 const ChangedBanner = <M>(
   h: Html.H<M>,
   review: Changed,
@@ -122,24 +125,20 @@ const ChangedBanner = <M>(
   choose: (showing: Showing) => M
 ) =>
   h.div.class("chunk-changed").attr("role", "status").children(
-    h.span.class("chunk-changed-icon").attr("aria-hidden", "true"),
+    h.span.class("chunk-changed-dot").attr("aria-hidden", "true"),
     h.p.class("chunk-changed-text").children(
-      h.strong("Changed since you approved it."),
-      " ",
+      h.strong("Changed since you approved"),
       review.interdiff === null
-        ? ["The commit you approved, ", h.code(shortSha(review.since)), ", is gone, so this is the full chunk."]
-        : showing === "interdiff"
-        ? ["Showing what changed since ", h.code(shortSha(review.since)), ", the commit you approved."]
-        : "Showing the full chunk."
+        ? [" · the commit you approved, ", h.code(shortSha(review.since)), ", is gone, so this is the full chunk"]
+        : [
+          " · ",
+          h.span.class("chunk-add").children(`+${review.interdiff.adds}`),
+          " ",
+          h.span.class("chunk-del").children(`−${review.interdiff.dels}`)
+        ]
     ),
     review.interdiff !== null &&
-      SegmentedControl(h, {
-        label: "Show",
-        segments: [
-          { label: "Interdiff", active: showing === "interdiff", onClick: choose("interdiff") },
-          { label: "Full chunk", active: showing === "full", onClick: choose("full") }
-        ]
-      })
+      Button(h, { tone: "secondary", label: toggleLabel[showing], onClick: choose(toggled[showing]) })
   )
 
 const sinceFor = (chunk: ChunkSummary, settings: DiffSettings, showing: Showing) =>
