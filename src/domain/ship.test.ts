@@ -1,13 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Result } from "effect"
 import type { FileDiff, Hunk } from "./diff"
-import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, SessionId, ShipId } from "./ids"
+import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, ShipId } from "./ids"
 import type { ChunkReview } from "./review"
-import type { SessionView } from "./session"
 import {
   approvedPrefix,
   applyHunks,
-  askBlocked,
   BranchTemplate,
   branchNames,
   type Fetched,
@@ -608,14 +606,6 @@ describe("PR descriptions: which PRs the agent is asked to describe, and when it
       "docs/pull_request_template.md",
       "docs/PULL_REQUEST_TEMPLATE.md"
     ])
-  })
-
-  it("can ask only while an agent session is live", () => {
-    const session = (status: SessionView["status"]): SessionView => ({ id: SessionId.make("s_1"), agent: "Claude Code", status })
-    assert.deepStrictEqual(
-      [null, session({ _tag: "Ended" }), session({ _tag: "Waiting" }), session({ _tag: "Offline", queued: 2 })].map(askBlocked),
-      ["No agent is connected", "No agent is connected", null, null]
-    )
   })
 })
 

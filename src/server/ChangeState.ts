@@ -205,7 +205,6 @@ export class ChangeState extends Context.Service<ChangeState, {
     number: PrNumber,
     write: WriteDescription
   ) => Effect.Effect<void, ChangeMoved | PrNotFound | PrActionFailed>
-  readonly askForDescriptions: (write: WriteToAgent) => Effect.Effect<void, ChangeMoved | SessionEnded>
   readonly refreshPrs: Effect.Effect<void>
   readonly shipSettings: Effect.Effect<ShipSettingsView>
   readonly setStackTool: (tool: StackToolSetting) => Effect.Effect<ShipSettingsView>
@@ -1041,11 +1040,6 @@ export class ChangeState extends Context.Service<ChangeState, {
             yield* stackTool.describe(number, write.body)
             yield* store.describe(shipped.id, yield* now)
             yield* refresh
-          }),
-          askForDescriptions: Effect.fn("ChangeState.askForDescriptions")(function*(write) {
-            const current = yield* against(write.change)
-            yield* liveSession(current)
-            yield* askToDescribe(write.id, current.view.prs)
           }),
           refreshPrs,
           shipSettings: shipSettingsView,

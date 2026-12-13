@@ -536,35 +536,44 @@ describe("PR descriptions written by the agent", () => {
       })
     ))
 
-  it.effect("asks nothing when no agent is connected; the button then asks for the PRs with no description yet", () =>
+  it.effect("an agent offline at Ship (its wait was cut) gets the ask queued, and hears it on its next wait", () =>
+    withRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const { session } = yield* withSession
+        const [a] = yield* approveFirst(first.head, 1)
+        yield* open("sh-1", [a!])
+        const atShip = (yield* api.session.status()).session?.status
+        const heard = yield* agentHears
+        const afterWait = (yield* api.session.status()).session?.status
+
+        assert.deepStrictEqual(
+          [atShip, heard.map((event) => [event.type, event.id, event.session]), afterWait?._tag],
+          [{ _tag: "Offline", queued: 1 }, [["describe_prs", "sh-1-describe", session]], "Working"]
+        )
+      })
+    ))
+
+  it.effect("asks nothing when no session exists at Ship: a session opened later has nothing queued", () =>
     withRepo((_, github) =>
       Effect.gen(function*() {
         const api = yield* client
-        const [a, b] = yield* approveFirst(first.head, 2)
-        yield* open("sh-1", [a!, b!])
+        const [a] = yield* approveFirst(first.head, 1)
+        yield* open("sh-1", [a!])
+        yield* withSession
         const view = yield* latestView
-        const at = { branch: view.branch, base: "origin/main", head: view.head }
-        const noAgent = yield* Effect.flip(api.prs.askForDescriptions({ payload: { change: at, id: EventId.make("ask-1") } }))
-        const { session } = yield* withSession
-        yield* api.session.describe({ params: { number: PrNumber.make(1290) }, payload: { change: at, body: "Why: a." } })
-        yield* api.prs.askForDescriptions({ payload: { change: at, id: EventId.make("ask-2") } })
-        const heard = yield* agentHears
+        yield* api.session.describe({
+          params: { number: PrNumber.make(1290) },
+          payload: { change: { branch: view.branch, base: "origin/main" }, body: "Why: a." }
+        })
 
         assert.deepStrictEqual(
           [
-            noAgent._tag,
-            heard.map((event) => [event.type, event.id, event.session, event.type === "describe_prs" ? event.prs.map((pr) => pr.number) : []]),
-            heard[0]?.type === "describe_prs" ? heard[0].template : "not asked",
+            (yield* api.session.status()).session?.status,
             (yield* Ref.get(github.calls)).describe,
             (yield* latestView).prs.map((pr) => [pr.number, pr.described])
           ],
-          [
-            "SessionEnded",
-            [["describe_prs", "ask-2", session, [PrNumber.make(1291)]]],
-            null,
-            [[PrNumber.make(1290), "Why: a."]],
-            [[PrNumber.make(1290), true], [PrNumber.make(1291), false]]
-          ]
+          [{ _tag: "Offline", queued: 0 }, [[PrNumber.make(1290), "Why: a."]], [[PrNumber.make(1290), true]]]
         )
       })
     ))

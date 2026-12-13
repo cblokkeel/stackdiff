@@ -247,10 +247,6 @@ class PrGroup extends HttpApiGroup.make("prs")
     }),
     HttpApiEndpoint.post("push", "/prs/:number/push", { ...OnPr, error: [ChangeMoved, PrNotFound, PrActionFailed] }),
     HttpApiEndpoint.post("retarget", "/prs/:number/retarget", { ...OnPr, error: [ChangeMoved, PrNotFound, PrActionFailed] }),
-    HttpApiEndpoint.post("askForDescriptions", "/prs/descriptions/ask", {
-      payload: WriteToAgent,
-      error: [ChangeMoved, SessionEnded]
-    }),
     HttpApiEndpoint.post("refresh", "/prs/refresh", {}),
     HttpApiEndpoint.get("shipSettings", "/settings/ship", { success: ShipSettingsView }),
     HttpApiEndpoint.put("setStackTool", "/settings/stack-tool", { payload: Schema.Struct({ tool: StackToolSetting }), success: ShipSettingsView })

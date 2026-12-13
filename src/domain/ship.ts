@@ -3,7 +3,6 @@ import { pathOnSide } from "./comments"
 import type { FileDiff, Hunk } from "./diff"
 import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, ShipId } from "./ids"
 import type { ChunkReview } from "./review"
-import type { SessionView } from "./session"
 import type { Chunk } from "./stack"
 
 export const Shipped = Schema.Struct({
@@ -539,9 +538,6 @@ export const PrToDescribe = Schema.Struct({
 })
 export type PrToDescribe = typeof PrToDescribe.Type
 
-export const undescribed = <P extends { readonly described: boolean; readonly status: PrStatus | null }>(prs: ReadonlyArray<P>) =>
-  prs.filter((pr) => !pr.described && !isFinished(pr))
-
 export const prsToDescribe = (
   prs: ReadonlyArray<PrView>,
   chunks: ReadonlyArray<{
@@ -551,9 +547,9 @@ export const prsToDescribe = (
     readonly files: ReadonlyArray<{ readonly path: FilePath }>
   }>
 ): ReadonlyArray<PrToDescribe> =>
-  undescribed(prs).flatMap((pr) => {
+  prs.flatMap((pr) => {
     const chunk = chunks.find((candidate) => candidate.id === pr.chunk)
-    return chunk === undefined ? [] : [{
+    return chunk === undefined || pr.described || isFinished(pr) ? [] : [{
       number: pr.number,
       branch: pr.head,
       chunk: chunk.id,
@@ -566,9 +562,6 @@ export const prsToDescribe = (
 export const prTemplatePaths = [".github", "", "docs"].flatMap((dir) =>
   ["pull_request_template.md", "PULL_REQUEST_TEMPLATE.md"].map((name) => FilePath.make(dir === "" ? name : `${dir}/${name}`))
 )
-
-export const askBlocked = (session: SessionView | null) =>
-  session === null || session.status._tag === "Ended" ? "No agent is connected" : null
 
 export class PrActionFailed extends Schema.TaggedError<PrActionFailed>()("PrActionFailed", {
   action: Schema.Literals(["open", "push", "retarget", "status", "describe"]),

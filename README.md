@@ -283,18 +283,19 @@ title for this review; Cancel drops your edits. Comments and approvals never go 
 
 ### Descriptions the agent writes
 
-The PRs open as drafts with the chunk summary as their body. If an agent session
-is live, stackdiff then asks the agent to write each description: `wait` prints
+The PRs open as drafts with the chunk summary as their body. If the review has
+an agent session, stackdiff then asks the agent to write each description. The
+ask joins the session's queue like a comment, so an agent that is offline at
+Ship (its `wait` was cut, say by a server restart) gets it on its next `wait`.
+`wait` prints
 a `describe_prs` event with each PR's number, branch, chunk id, title, summary
 and files, your Description instructions, and the repo's PR template
 (`.github/pull_request_template.md`, `pull_request_template.md` or
 `docs/pull_request_template.md`, in lower or upper case) or `null`. The agent
 answers with `stackdiff describe <pr> "<markdown>"` per PR, stackdiff runs `gh
 pr edit --body` (Graphite PRs are GitHub PRs too), and the PR reads
-"description written" in the top bar. With no live session nothing is asked:
-**Ask agent for descriptions** shows next to the PRs while an open PR has no
-description and sends the same event; it stays off, saying "No agent is
-connected", until a session is live.
+"description written" in the top bar. With no session, or one you ended,
+nothing is asked.
 
 ### When a PR below yours merges
 
