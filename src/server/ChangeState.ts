@@ -106,6 +106,8 @@ import {
   type NextStep,
   notClosed,
   PrActionFailed,
+  prCheckDue,
+  prCheckEvery,
   prsToDescribe,
   prTemplatePaths,
   prText,
@@ -219,6 +221,7 @@ export class ChangeState extends Context.Service<ChangeState, {
         const stackTool = yield* StackTool
         const { baseRef } = options
         const github = yield* Ref.make<ReadonlyMap<PrNumber, Fetched>>(new Map())
+        const layerScope = yield* Effect.scope
 
         const readPosition = Effect.all({
           snapshot: git.snapshot,
@@ -551,21 +554,31 @@ export class ChangeState extends Context.Service<ChangeState, {
           return JSON.stringify([...before]) !== JSON.stringify([...after])
         })
 
+        const lastPrCheck = yield* Ref.make<number | null>(null)
+
         const refreshPrs = Effect.gen(function*() {
+          yield* Ref.set(lastPrCheck, yield* now)
           const { view } = yield* SubscriptionRef.get(state)
           if (yield* fetchStatuses(view.prs.map((pr) => pr.number))) yield* refresh
         })
 
+        const claimPrCheck = Effect.flatMap(now, (at) =>
+          Ref.modify(lastPrCheck, (last) => prCheckDue(last, at) ? [true, at] : [false, last])
+        )
+
+        const refreshPrsIfDue = Effect.flatMap(claimPrCheck, (due) => due ? refreshPrs : Effect.void).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("stackdiff could not read PR status", cause))
+        )
+
         const viewers = yield* Ref.make(0)
 
         const watched = Effect.acquireRelease(
-          Ref.update(viewers, (count) => count + 1),
+          Ref.update(viewers, (count) => count + 1).pipe(Effect.andThen(Effect.forkIn(refreshPrsIfDue, layerScope))),
           () => Ref.update(viewers, (count) => count - 1)
         )
 
-        yield* Effect.flatMap(Ref.get(viewers), (count) => count === 0 ? Effect.void : refreshPrs).pipe(
-          Effect.repeat(Schedule.spaced("60 seconds")),
-          Effect.catchCause((cause) => Effect.logWarning("stackdiff could not read PR status", cause)),
+        yield* Effect.flatMap(Ref.get(viewers), (count) => count === 0 ? Effect.void : refreshPrsIfDue).pipe(
+          Effect.repeat(Schedule.spaced(prCheckEvery)),
           Effect.forkScoped
         )
 

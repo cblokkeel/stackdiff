@@ -1,4 +1,4 @@
-import { Effect, Result, Schema } from "effect"
+import { Duration, Effect, Result, Schema } from "effect"
 import { pathOnSide } from "./comments"
 import type { FileDiff, Hunk } from "./diff"
 import { ChunkId, CommitSha, ContentHash, FilePath, PrNumber, PushId, ShipId } from "./ids"
@@ -324,6 +324,11 @@ export const rebuildFrom = (prs: ReadonlyArray<PrView>, number: PrNumber, onto: 
 }
 
 export const waitingPr = (prs: ReadonlyArray<PrView>) => prs.find((pr) => pr.next._tag !== "None")
+
+export const prCheckEvery = Duration.minutes(1)
+
+export const prCheckDue = (lastCheck: number | null, now: number) =>
+  lastCheck === null || now - lastCheck >= Duration.toMillis(prCheckEvery)
 
 export const rebuiltChunks = <C extends { readonly id: ChunkId }>(
   chunks: ReadonlyArray<C>,

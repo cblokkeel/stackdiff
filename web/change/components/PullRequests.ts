@@ -1,6 +1,6 @@
-import { Effect, Layer, Schema } from "effect"
+import { Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Command, Component, UiSchema } from "effect/ui"
+import { Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Popover } from "effect/ui/kit"
 import type { PrStatus, PrView } from "../../../src/domain/ship"
@@ -9,18 +9,8 @@ import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
 import "./PullRequests.css"
 
-export const PullRequestsMessage = UiSchema.TaggedEnum({ Checked: {}, RequestedOpen: {}, RequestedClose: {} })
+export const PullRequestsMessage = UiSchema.TaggedEnum({ RequestedOpen: {}, RequestedClose: {} })
 type PullRequestsMessage = typeof PullRequestsMessage.Type
-
-export class CheckGitHub extends Command.Service<CheckGitHub>()("stackdiff/web/change/CheckGitHub", {
-  args: {},
-  success: PullRequestsMessage
-}) {
-  static readonly layer = this.toLayer(Effect.gen(function*() {
-    const api = yield* ApiClient
-    return () => api.prs.refresh().pipe(Effect.ignore, Effect.as(PullRequestsMessage.Checked()))
-  }))
-}
 
 const statusTag = (status: PrStatus | null): { readonly tone: TagTone; readonly label: string } => {
   if (status === null) return { tone: "neutral", label: "checking" }
@@ -81,9 +71,8 @@ export const PullRequestsNoDeps = Html.component({
   message: PullRequestsMessage,
   queries: { change: { query: LiveChange, args: () => ({}) } }
 }).make({
-  init: ($) => $.set({ open: false }).run(CheckGitHub.make({})),
+  init: () => ({ open: false }),
   update: {
-    Checked: ($) => $.model,
     RequestedOpen: ($) => $.evolve({ open: true }),
     RequestedClose: ($) => $.evolve({ open: false })
   },
@@ -98,5 +87,5 @@ export const PullRequestsNoDeps = Html.component({
 })
 
 export const PullRequests = PullRequestsNoDeps.pipe(
-  Component.provide(Layer.mergeAll(LiveChange.layer, CheckGitHub.layer).pipe(Layer.provide(ApiClient.layer)))
+  Component.provide(LiveChange.layer.pipe(Layer.provide(ApiClient.layer)))
 )

@@ -6,7 +6,7 @@ import { Locator } from "effect/ui/testing"
 import { ChunkId, CommitSha, PrNumber } from "../../../src/domain/ids"
 import type { NextStep, PrStatus, PrView } from "../../../src/domain/ship"
 import type { ChangeView } from "../../../src/domain/view"
-import { CheckGitHub, PullRequestsMessage, PullRequestsNoDeps } from "./PullRequests"
+import { PullRequestsNoDeps } from "./PullRequests"
 
 const head = CommitSha.make("3e1a9f0")
 
@@ -42,11 +42,10 @@ const viewWith = (prs: ReadonlyArray<PrView>): ChangeView => ({
   lastVisit: null
 })
 
-const mounted = Effect.map(HtmlScene.make(PullRequestsNoDeps, {}), (s) =>
-  s.expectExact(CheckGitHub.make({})).resolve(CheckGitHub, PullRequestsMessage.Checked()))
+const mounted = HtmlScene.make(PullRequestsNoDeps, {})
 
 describe("PullRequests (S-23)", () => {
-  it.effect("S-23: shows the PR's number and GitHub status next to the branch, linked to GitHub, checked on load", () =>
+  it.effect("S-23: shows the PR's number and GitHub status next to the branch, linked to GitHub", () =>
     Effect.gen(function*() {
       const s = yield* mounted
       s.loaded("change", viewWith([pr(1290, { _tag: "WaitingForChanges", comments: 3 })]))

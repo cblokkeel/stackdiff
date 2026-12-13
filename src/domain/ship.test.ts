@@ -17,6 +17,7 @@ import {
   isBranchName,
   parseTemplate,
   parseTitleTemplate,
+  prCheckDue,
   prStatus,
   prsToDescribe,
   prTemplatePaths,
@@ -799,4 +800,10 @@ describe("prSite (where a PR's link opens)", () => {
   it("names Graphite for a Graphite link", () =>
     assert.strictEqual(prSite("https://app.graphite.com/github/pr/acme/frames/30218"), "Graphite"))
   it("names GitHub for any other link", () => assert.strictEqual(prSite("https://github.com/acme/frames/pull/7"), "GitHub"))
+})
+
+describe("prCheckDue (GitHub is read at most once a minute)", () => {
+  it("is due when GitHub was never read", () => assert.isTrue(prCheckDue(null, 0)))
+  it("waits a minute after the last read", () =>
+    assert.deepStrictEqual([prCheckDue(1_000, 1_000), prCheckDue(1_000, 60_999), prCheckDue(1_000, 61_000)], [false, false, true]))
 })

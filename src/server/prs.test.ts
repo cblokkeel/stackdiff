@@ -50,6 +50,7 @@ interface Calls {
   readonly push: Array<ReadonlyArray<BranchMove>>
   readonly retarget: Array<Retarget>
   readonly describe: Array<readonly [PrNumber, string]>
+  readonly status: number
 }
 
 const pr = (number: number, overrides: Partial<GitHubPr> = {}): GitHubPr => ({
@@ -98,6 +99,7 @@ const fakeStackTool = (github: GitHub) =>
     status: (numbers) =>
       Effect.gen(function*() {
         const failing = yield* Ref.get(github.failing)
+        yield* Ref.update(github.calls, (calls) => ({ ...calls, status: calls.status + 1 }))
         if (failing !== null) return yield* new PrActionFailed({ action: "status", reason: failing })
         const prs = yield* Ref.get(github.prs)
         return numbers.flatMap((number) => prs.get(number) ?? [])
@@ -110,7 +112,7 @@ const withRepo = <A, E, R>(effect: (repo: Ref.Ref<TestRepo>, github: GitHub) => 
   Effect.gen(function*() {
     const repo = yield* Ref.make(first)
     const github: GitHub = {
-      calls: yield* Ref.make<Calls>({ open: [], push: [], retarget: [], describe: [] }),
+      calls: yield* Ref.make<Calls>({ open: [], push: [], retarget: [], describe: [], status: 0 }),
       prs: yield* Ref.make<ReadonlyMap<number, GitHubPr>>(new Map()),
       failing: yield* Ref.make<string | null>(null),
       refusing: yield* Ref.make<string | null>(null)
@@ -438,6 +440,35 @@ describe("PR handlers (S-20 to S-23)", () => {
 
         assert.deepStrictEqual([unwatched, (yield* latestView).prs[0]?.status], [{ _tag: "Draft" }, { _tag: "Published" }])
       }).pipe(Effect.scoped)
+    ))
+
+  it.effect("reads GitHub when a page opens, at most once a minute, without holding the page's request", () =>
+    withRepo((_, github) =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const [a] = yield* approveFirst(first.head, 1)
+        yield* open("sh-1", [a!])
+        const statusReads = Effect.map(Ref.get(github.calls), (calls) => calls.status)
+        const settled = Effect.repeat(Effect.yieldNow, { times: 20 })
+        const afterShip = yield* statusReads
+        yield* latestView
+        yield* settled
+        const pageWithinMinute = yield* statusReads
+        yield* Ref.update(github.prs, (prs) => new Map([...prs, [1290, pr(1290, { draft: false })]]))
+        yield* TestClock.adjust("60 seconds")
+        const published = yield* (yield* api.change.view()).pipe(
+          Stream.filter((view) => view.prs[0]?.status?._tag === "Published"),
+          Stream.runHead
+        )
+        const pageAfterMinute = yield* statusReads
+        yield* latestView
+        yield* settled
+
+        assert.deepStrictEqual(
+          [afterShip, pageWithinMinute, published._tag, pageAfterMinute, yield* statusReads],
+          [1, 1, "Some", 2, 2]
+        )
+      })
     ))
 
   it.effect("names each PR's branch and title from the templates it ships with, and keeps those settings", () =>
