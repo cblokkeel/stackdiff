@@ -12,13 +12,33 @@ path order.
 On macOS or Linux (arm64 or x64):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cblokkeel/stackdiff/main/scripts/install.sh | sh
+curl -fsSL https://stackdiff.cblokkeel.dev/install.sh | sh
 ```
 
-This downloads the latest release's `stackdiff` into `~/.local/bin` (set
-`STACKDIFF_BIN_DIR` for another folder, `STACKDIFF_VERSION=v0.3.0` for another
-release). It is one file with the web app inside; it needs nothing else but `git`
-(and `gh` for PRs).
+(The same script lives at
+`https://raw.githubusercontent.com/cblokkeel/stackdiff/main/scripts/install.sh`.)
+
+The script downloads the latest release's `stackdiff` for your machine and its
+`checksums.txt`, checks the file's sha256 and refuses to install it if they
+differ. It puts:
+
+- `stackdiff` in `~/.local/bin` (set `STACKDIFF_BIN_DIR` for another folder,
+  `STACKDIFF_VERSION=v0.3.0` for another release). It is one file with the web
+  app inside; it needs nothing else but `git` (and `gh` for PRs).
+- the agent skill in `~/.agents/skills/stackdiff` (read by Codex, Cursor, Gemini
+  CLI and other tools that follow the Agent Skills standard) and in
+  `~/.claude/skills/stackdiff` (Claude Code reads only its own folder). It runs
+  `stackdiff skill install` for this, which you can rerun at any time.
+
+The binary carries the skill, so the skill always matches the version you run.
+`stackdiff skill install` prints one line per folder: written, updated, or
+skipped with the reason. It leaves a folder that is a symlink alone.
+
+For any other agent with a shell:
+
+- `stackdiff skill` prints the skill, to paste or pipe where your agent reads it.
+- `stackdiff skill --to <dir>` writes it into `<dir>/stackdiff/`.
+- Other agents: `npx skills add cblokkeel/stackdiff`.
 
 From source:
 
@@ -345,8 +365,29 @@ bun run typecheck
 `bun run build` (Bun 1.3 or later) compiles one executable per platform into
 `dist/bin/` (`stackdiff-darwin-arm64`, `-darwin-x64`, `-linux-x64`,
 `-linux-arm64`) with the web app embedded; `bun run build bun-darwin-arm64`
-builds only that one. Pushing a `v*` tag runs `.github/workflows/release.yml`,
-which builds them and attaches them to a GitHub release.
+builds only that one.
+
+### Cut a release
+
+1. Set `version` in `package.json` to the new version (say `0.4.0`) and push
+   that commit to `main`.
+2. Tag it and push the tag:
+
+   ```sh
+   git tag v0.4.0
+   git push origin v0.4.0
+   ```
+
+The tag runs `.github/workflows/release.yml` on Linux: it type-checks, tests,
+refuses a tag that differs from `v` plus the `package.json` version, builds the
+four executables, writes `checksums.txt` (their sha256) and publishes a GitHub
+release with all five files. `install.sh` then picks it up as the latest.
+
+To try the workflow without publishing, run it from the Actions tab (Run
+workflow): it builds the same files and attaches them to the run as an artifact.
+`STACKDIFF_DOWNLOAD_URL` points `install.sh` at another host laid out like
+GitHub releases (`<url>/latest/download/<file>` and
+`<url>/download/<version>/<file>`), for testing it against a local server.
 
 ## Code map
 
@@ -365,6 +406,7 @@ The code uses [Effect](https://effect.website) 4 and runs on Bun.
 | `web/components/` | Components no slice owns. |
 | `web/change/` | The change slice: API client, live queries, rail, top bar, diff settings, chunk diff, comment threads, chat panel, send, PR actions and status, the wiring diagram. |
 | `scripts/` | `dev.ts`, `fixture.ts`, `build.ts` (the executables) and `install.sh`. |
+| `skills/stackdiff/` | The agent skill. `build.ts` embeds it in the executables for `stackdiff skill`. |
 
 Imports point one way:
 
@@ -372,7 +414,7 @@ Imports point one way:
 - `services` and `api` import `domain`.
 - `server` imports `api`, `services` and `domain`.
 - `cli` imports `api` and `domain`, plus `server/daemon` and `server/main` to start and run the
-  server, and `services/git` to read the worktree's branch.
+  server, `server/build` to find the skill files, and `services/git` to read the worktree's branch.
 - `web` imports `api` and `domain` types.
 
 Tests sit next to the file they test, as `*.test.ts`.
