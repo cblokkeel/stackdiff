@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { ChatEntry, chatEntries, type ChatMessage } from "./chat"
 import { type FileDiff, lineCounts } from "./diff"
 import {
+  canDelete,
   commentState,
   CommentView,
   type FixSite,
@@ -150,6 +151,7 @@ export const changeView = (input: {
       replies: thread.replies,
       state,
       unsent: needsSend(thread, state),
+      deletable: canDelete(thread),
       fixedIn: fixedElsewhere(thread.replies, home, input.fixes, chunks)
     }
   })

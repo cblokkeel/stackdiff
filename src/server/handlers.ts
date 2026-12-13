@@ -20,6 +20,7 @@ const ChangeHandlers = HttpApiBuilder.group(
       reply: ({ params, payload }) => state.reply(params.comment, payload),
       resolve: ({ params, payload }) => state.resolve(params.comment, payload.change),
       unresolve: ({ params, payload }) => state.unresolve(params.comment, payload.change),
+      deleteComment: ({ params, payload }) => state.deleteComment(params.comment, payload.change),
       send: ({ payload }) => state.send(payload),
       plan: ({ payload }) => state.plan(payload),
       sendToAgent: ({ params, payload }) => state.sendToAgent(params.comment, payload),

@@ -48,6 +48,10 @@ export class CommentResolved extends Schema.TaggedError<CommentResolved>()("Comm
   comment: CommentId
 }, { httpApiStatus: 409 }) {}
 
+export class CommentSent extends Schema.TaggedError<CommentSent>()("CommentSent", {
+  comment: CommentId
+}, { httpApiStatus: 409 }) {}
+
 export class ReviewLocked extends Schema.TaggedError<ReviewLocked>()("ReviewLocked", {
   reason: Schema.String
 }, { httpApiStatus: 409 }) {}
@@ -169,6 +173,11 @@ class ChangeGroup extends HttpApiGroup.make("change")
     HttpApiEndpoint.post("reply", "/comments/:comment/replies", { ...OnComment, payload: WriteReply }),
     HttpApiEndpoint.post("resolve", "/comments/:comment/resolve", { ...OnComment, payload: WriteOnComment }),
     HttpApiEndpoint.post("unresolve", "/comments/:comment/unresolve", { ...OnComment, payload: WriteOnComment }),
+    HttpApiEndpoint.post("deleteComment", "/comments/:comment/delete", {
+      ...OnComment,
+      payload: WriteOnComment,
+      error: [ChangeMoved, CommentNotFound, CommentSent]
+    }),
     HttpApiEndpoint.post("send", "/review/send", { payload: WriteSend, error: [ChangeMoved, ReviewLocked] }),
     HttpApiEndpoint.post("plan", "/plans", { payload: WritePlan, error: [ChangeMoved, PlanRefused] }),
     HttpApiEndpoint.post("sendToAgent", "/comments/:comment/send", {

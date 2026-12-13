@@ -7,6 +7,7 @@ import {
   type CloseSession,
   CommentNotFound,
   CommentResolved,
+  CommentSent,
   MessageNotFound,
   type OpenSession,
   PlanRefused,
@@ -166,6 +167,7 @@ export class ChangeState extends Context.Service<ChangeState, {
   readonly reply: (comment: CommentId, write: WriteReply) => Effect.Effect<void, ChangeMoved | CommentNotFound>
   readonly resolve: (comment: CommentId, change: ChangeAt) => Effect.Effect<void, ChangeMoved | CommentNotFound>
   readonly unresolve: (comment: CommentId, change: ChangeAt) => Effect.Effect<void, ChangeMoved | CommentNotFound>
+  readonly deleteComment: (comment: CommentId, change: ChangeAt) => Effect.Effect<void, ChangeMoved | CommentNotFound | CommentSent>
   readonly send: (write: WriteSend) => Effect.Effect<void, ChangeMoved | ReviewLocked>
   readonly plan: (write: WritePlan) => Effect.Effect<void, ChangeMoved | PlanRefused>
   readonly setDiffSettings: (settings: DiffSettings) => Effect.Effect<void>
@@ -815,6 +817,12 @@ export class ChangeState extends Context.Service<ChangeState, {
             onComment(comment, change).pipe(Effect.andThen(store.resolve(comment)), Effect.andThen(refresh)),
           unresolve: (comment, change) =>
             onComment(comment, change).pipe(Effect.andThen(store.unresolve(comment)), Effect.andThen(refresh)),
+          deleteComment: Effect.fn("ChangeState.deleteComment")(function*(comment, change) {
+            const found = yield* onComment(comment, change)
+            if (!found.comment.deletable) return yield* new CommentSent({ comment })
+            yield* store.deleteComment(comment)
+            yield* refresh
+          }),
           send: Effect.fn("ChangeState.send")(function*(write) {
             const { current, seen } = yield* seenAt(write.change)
             yield* unlocked(current)

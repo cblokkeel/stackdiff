@@ -172,6 +172,7 @@ describe("Store", () => {
         db.run("DELETE FROM settings")
         db.run("INSERT INTO settings (name, value) VALUES ('stack-tool', ?)", [JSON.stringify(value)])
         db.run("DELETE FROM effect_sql_migrations WHERE migration_id >= 11")
+        db.run("DROP TABLE deletions")
         db.run("ALTER TABLE handed DROP COLUMN head")
         db.run("DROP TABLE ship_templates")
         db.run("DROP TABLE review_moves")
@@ -220,6 +221,7 @@ describe("Store", () => {
           const db = new Database(filename)
           db.run("UPDATE prs SET url = ?", [shipped.url])
           db.run("DELETE FROM effect_sql_migrations WHERE migration_id >= 16")
+          db.run("DROP TABLE deletions")
           db.close()
           const facts = yield* Effect.flatMap(Store, (store) => store.facts(feature)).pipe(Effect.provide(Store.layerAt(filename)))
           return facts.shipped.map((pr) => pr.url)
@@ -371,6 +373,7 @@ describe("Store", () => {
         db.run("INSERT INTO chat_messages (id, branch, base, message) VALUES ('m1', 'feature', 'main', ?)", [before])
         db.run("INSERT INTO session_events (id, session, event, created_at) VALUES ('m1', ?, ?, 2)", [session, eventBefore])
         db.run("DELETE FROM effect_sql_migrations WHERE migration_id >= 15")
+        db.run("DROP TABLE deletions")
         db.close()
 
         assert.deepStrictEqual(yield* read, [[asked(null)], [{ event: chatEvent, delivered: false }]])

@@ -24,6 +24,9 @@ export const clockTime = (millis: number) =>
 
 const Resolution = Schema.Literals(["resolve", "unresolve"])
 
+const ThreadFailure = Schema.Literals([...WriteFailure.literals, "CommentSent"])
+type ThreadFailure = typeof ThreadFailure.Type
+
 export const CommentThreadMessage = UiSchema.TaggedEnum({
   PressedToggle: {},
   PressedReply: {},
@@ -37,11 +40,15 @@ export const CommentThreadMessage = UiSchema.TaggedEnum({
   SucceededSendToAgent: {},
   SucceededReply: {},
   SucceededResolution: {},
-  FailedWrite: { failure: WriteFailure }
+  PressedDelete: {},
+  CancelledDelete: {},
+  ConfirmedDelete: {},
+  SucceededDelete: {},
+  FailedWrite: { failure: ThreadFailure }
 })
 type CommentThreadMessage = typeof CommentThreadMessage.Type
 
-const failed = (failure: WriteFailure) => CommentThreadMessage.FailedWrite({ failure })
+const failed = (failure: ThreadFailure) => CommentThreadMessage.FailedWrite({ failure })
 
 export class ReplyToComment extends Command.Service<ReplyToComment>()("stackdiff/web/change/ReplyToComment", {
   args: { comment: CommentId, change: ChangeAt, id: ReplyId, body: Schema.String },
@@ -84,6 +91,21 @@ export class SendToAgent extends Command.Service<SendToAgent>()("stackdiff/web/c
     return ({ comment, ...payload }) =>
       api.change.sendToAgent({ params: { comment }, payload }).pipe(
         settleWrite<CommentThreadMessage>({ saved: CommentThreadMessage.SucceededSendToAgent(), failed })
+      )
+  }))
+}
+
+export class DeleteComment extends Command.Service<DeleteComment>()("stackdiff/web/change/DeleteComment", {
+  args: { comment: CommentId, change: ChangeAt },
+  success: CommentThreadMessage
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const api = yield* ApiClient
+    return ({ comment, change }) =>
+      api.change.deleteComment({ params: { comment }, payload: { change } }).pipe(
+        Effect.catchTag("CommentNotFound", () => Effect.void),
+        Effect.catchTag("CommentSent", () => Effect.succeed(failed("CommentSent"))),
+        settleWrite<CommentThreadMessage>({ saved: CommentThreadMessage.SucceededDelete(), failed })
       )
   }))
 }
@@ -163,8 +185,9 @@ const ReplyRow = <M>(h: Html.H<M>, comment: CommentView, reply: Reply) => {
 
 const failureNote = {
   ChangeMoved: "The branch changed before this was saved. Nothing was saved.",
-  Unsaved: "Couldn't save. Try again."
-} satisfies Record<WriteFailure, string>
+  Unsaved: "Couldn't save. Try again.",
+  CommentSent: "It went to the agent, so you can't delete it now. Resolve it instead."
+} satisfies Record<ThreadFailure, string>
 
 const collapses = (state: CommentState) => !isOpen(state)
 
@@ -202,11 +225,12 @@ export const CommentThreadNoDeps = Html.component({
     replyId: Schema.NullOr(ReplyId),
     toAgentId: Schema.NullOr(EventId),
     draft: Schema.String,
-    failed: Schema.NullOr(WriteFailure)
+    deleting: Schema.Boolean,
+    failed: Schema.NullOr(ThreadFailure)
   }),
   message: CommentThreadMessage
 }).make({
-  init: () => ({ expanded: false, replying: false, replyId: null, toAgentId: null, draft: "", failed: null }),
+  init: () => ({ expanded: false, replying: false, replyId: null, toAgentId: null, draft: "", deleting: false, failed: null }),
   update: {
     PressedToggle: ($) => $.evolve({ expanded: !$.model.expanded }),
     PressedReply: ($) => $.evolve({ replying: true, failed: null }).run(NewReplyId.make()),
@@ -235,7 +259,12 @@ export const CommentThreadNoDeps = Html.component({
     SucceededSendToAgent: ($) => $.evolve({ toAgentId: null }),
     SucceededReply: ($) => $.evolve({ replying: false, replyId: null, draft: "" }),
     SucceededResolution: ($) => $.evolve({ expanded: false }),
-    FailedWrite: ($, { failure }) => $.evolve({ failed: failure })
+    PressedDelete: ($) => $.evolve({ deleting: true, failed: null }),
+    CancelledDelete: ($) => $.evolve({ deleting: false }),
+    ConfirmedDelete: ($) =>
+      $.evolve({ failed: null }).run(DeleteComment.make({ comment: $.props.comment.id, change: $.props.change })),
+    SucceededDelete: ($) => $.evolve({ deleting: false }),
+    FailedWrite: ($, { failure }) => $.evolve({ deleting: false, failed: failure })
   },
   view: (h, model) => {
     const { comment, agent } = h.props
@@ -252,8 +281,16 @@ export const CommentThreadNoDeps = Html.component({
         )
     }
     const resolved = comment.state._tag === "Resolved"
+    const confirmingDelete = model.deleting && comment.deletable
     return h.article.class("thread").attr("aria-label", `Comment on ${range}`).children(
-      CommentCard(h, { initials: "Y", author: "You", time: clockTime(comment.createdAt), range, body: comment.body }),
+      CommentCard(h, {
+        initials: "Y",
+        author: "You",
+        time: clockTime(comment.createdAt),
+        range,
+        body: comment.body,
+        onDelete: comment.deletable && !model.deleting ? CommentThreadMessage.PressedDelete() : undefined
+      }),
       comment.state._tag === "Outdated" &&
         h.div.class("thread-written").children(
           h.p.class("thread-written-note").children(
@@ -270,17 +307,23 @@ export const CommentThreadNoDeps = Html.component({
         }),
       ThreadFooter(h, {
         ...status,
-        actions: [
-          collapses(comment.state) && Button(h, { tone: "ghost", label: "Hide", onClick: CommentThreadMessage.PressedToggle() }),
-          !model.replying && Button(h, { tone: "ghost", label: "Reply", onClick: CommentThreadMessage.PressedReply() }),
-          agent !== null && comment.unsent &&
-            Button(h, { tone: "ghost", label: "Send to agent", onClick: CommentThreadMessage.PressedSendToAgent() }),
-          Button(h, {
-            tone: "secondary",
-            label: resolved ? "Unresolve" : "Resolve",
-            onClick: CommentThreadMessage.PressedResolution({ resolution: resolved ? "unresolve" : "resolve" })
-          })
-        ]
+        hint: confirmingDelete ? "Delete this comment? You can't undo it." : status.hint,
+        actions: confirmingDelete
+          ? [
+            Button(h, { tone: "ghost", label: "Cancel", onClick: CommentThreadMessage.CancelledDelete() }),
+            Button(h, { tone: "primary", label: "Delete", onClick: CommentThreadMessage.ConfirmedDelete() })
+          ]
+          : [
+            collapses(comment.state) && Button(h, { tone: "ghost", label: "Hide", onClick: CommentThreadMessage.PressedToggle() }),
+            !model.replying && Button(h, { tone: "ghost", label: "Reply", onClick: CommentThreadMessage.PressedReply() }),
+            agent !== null && comment.unsent &&
+              Button(h, { tone: "ghost", label: "Send to agent", onClick: CommentThreadMessage.PressedSendToAgent() }),
+            Button(h, {
+              tone: "secondary",
+              label: resolved ? "Unresolve" : "Resolve",
+              onClick: CommentThreadMessage.PressedResolution({ resolution: resolved ? "unresolve" : "resolve" })
+            })
+          ]
       }),
       model.failed !== null && h.p.class("thread-error").attr("role", "alert").children(failureNote[model.failed])
     )
@@ -289,6 +332,8 @@ export const CommentThreadNoDeps = Html.component({
 
 export const CommentThread = CommentThreadNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(ReplyToComment.layer, SetResolution.layer, SendToAgent.layer).pipe(Layer.provide(ApiClient.layer))
+    Layer.mergeAll(ReplyToComment.layer, SetResolution.layer, SendToAgent.layer, DeleteComment.layer).pipe(
+      Layer.provide(ApiClient.layer)
+    )
   )
 )

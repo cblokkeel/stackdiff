@@ -7,6 +7,7 @@ import { AppRoute } from "../../routes"
 import {
   CommentThreadMessage,
   CommentThreadNoDeps,
+  DeleteComment,
   NewReplyId,
   NewToAgentId,
   ReplyToComment,
@@ -89,6 +90,34 @@ describe("CommentThread (S-25)", () => {
         .click(HtmlLocator.role("button", { name: "Unresolve" }))
         .expectExact(SetResolution.make({ comment: resolved.id, change, resolution: "unresolve" }))
         .resolve(SetResolution, CommentThreadMessage.SucceededResolution())
+    }))
+
+  it.effect("deletes an unsent comment once you confirm, and Cancel keeps it", () =>
+    Effect.gen(function*() {
+      const unsent = { ...open, unsent: true, deletable: true }
+      const deleteButton = HtmlLocator.role("button", { name: "Delete" })
+      const s = yield* HtmlScene.make(CommentThreadNoDeps, { comment: unsent, change, agent: null })
+      s.click(deleteButton)
+        .expect(Locator.className("tf-hint")).toHaveText("Delete this comment? You can't undo it.")
+        .expect(HtmlLocator.role("button", { name: "Resolve" })).toHaveCount(0)
+        .expect(deleteButton).toHaveCount(1)
+        .click(HtmlLocator.role("button", { name: "Cancel" }))
+        .expect(HtmlLocator.role("button", { name: "Resolve" })).toExist()
+        .click(deleteButton)
+        .click(deleteButton)
+        .expectExact(DeleteComment.make({ comment: open.id, change }))
+        .resolve(DeleteComment, CommentThreadMessage.SucceededDelete())
+    }))
+
+  it.effect("offers no Delete once the comment went to the agent, and says why when it went meanwhile", () =>
+    Effect.gen(function*() {
+      const sent = yield* HtmlScene.make(CommentThreadNoDeps, { comment: open, change, agent: null })
+      sent.expect(HtmlLocator.role("button", { name: "Delete" })).toHaveCount(0)
+      const racing = yield* HtmlScene.make(CommentThreadNoDeps, { comment: { ...open, deletable: true }, change, agent: null })
+      racing.click(HtmlLocator.role("button", { name: "Delete" }))
+        .click(HtmlLocator.role("button", { name: "Delete" }))
+        .resolve(DeleteComment, CommentThreadMessage.FailedWrite({ failure: "CommentSent" }))
+        .expect(HtmlLocator.role("alert")).toHaveText("It went to the agent, so you can't delete it now. Resolve it instead.")
     }))
 
   it.effect("labels a comment with the lines it sits on now, after a commit moved them", () =>

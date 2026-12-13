@@ -393,6 +393,19 @@ describe("Comments over the api", () => {
       })
     ))
 
+  it.effect("deletes an unsent comment, so it leaves the view and the unsent count", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        yield* writeNit()
+        const before = (yield* latestView).unsent
+        yield* api.change.deleteComment({ params: { comment: commentId }, payload: { change: changeAt(written.head) } })
+        const view = yield* latestView
+
+        assert.deepStrictEqual([before, view.unsent, view.comments], [1, 0, []])
+      })
+    ))
+
   it.effect("refuses a range outside the chunk, and an unknown comment", () =>
     withCommentRepo(() =>
       Effect.gen(function*() {
@@ -697,6 +710,22 @@ describe("Agent sessions over the api (section 11)", () => {
         const { events } = yield* waitFor()
 
         assert.deepStrictEqual(events.map((event) => event.id), ["e1"])
+      })
+    ))
+
+  it.effect("refuses to delete a comment once it went to the agent, and keeps it", () =>
+    withCommentRepo(() =>
+      Effect.gen(function*() {
+        const api = yield* client
+        const change = changeAt(written.head)
+        yield* opened()
+        yield* writeNit()
+        const unsent = (yield* latestView).comments[0]?.deletable
+        yield* api.change.sendToAgent({ params: { comment: commentId }, payload: { change, id: EventId.make("e1") } })
+        const error = yield* Effect.flip(api.change.deleteComment({ params: { comment: commentId }, payload: { change } }))
+        const sent = (yield* latestView).comments[0]
+
+        assert.deepStrictEqual([unsent, error._tag, sent?.deletable, sent?.state._tag], [true, "CommentSent", false, "Sent"])
       })
     ))
 

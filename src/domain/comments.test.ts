@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import {
   type AgentReply,
   type Anchor,
+  canDelete,
   chunksChangedBy,
   type Comment,
   commentState,
@@ -236,6 +237,17 @@ describe("commentState (section 03, S-37–S-40, R15)", () => {
       const state = commentState(facts)
       assert.deepStrictEqual([state, needsSend(facts, state)], [expected, unsent])
     })
+  }
+  const deletions: ReadonlyArray<readonly [string, Thread, boolean]> = [
+    ["never sent", thread([you]), true],
+    ["resolved before it went anywhere", thread([], [], { resolved: true }), true],
+    ["sent with no session: no agent saw it", thread([], [[0, false]]), true],
+    ["handed to the agent", thread([], [[0, true]]), false],
+    ["handed, then you replied", thread([you], [[0, true]]), false]
+  ]
+
+  for (const [name, facts, deletable] of deletions) {
+    it(`${deletable ? "deletes" : "keeps"} a comment ${name}`, () => assert.strictEqual(canDelete(facts), deletable))
   }
 })
 

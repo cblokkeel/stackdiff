@@ -19,6 +19,7 @@ export const commentAt = (
   createdAt: 0,
   replies: [],
   unsent: false,
+  deletable: false,
   fixedIn: [],
   state
 })

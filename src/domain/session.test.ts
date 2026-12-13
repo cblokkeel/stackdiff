@@ -35,6 +35,7 @@ const comment: CommentView = {
     place: { chunk: ChunkId.make("commit-draft"), path: FilePath.make("src/frames/commit.ts"), range: { side: "new", start: 55, end: 57 } }
   },
   unsent: true,
+  deletable: false,
   fixedIn: []
 }
 

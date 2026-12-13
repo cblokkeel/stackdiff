@@ -142,6 +142,7 @@ describe("Rail", () => {
         createdAt: 0,
         replies: [],
         unsent: false,
+        deletable: false,
         fixedIn: [],
         state
       })

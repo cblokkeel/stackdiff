@@ -264,6 +264,10 @@ const migrations = SqliteMigrator.layer({
         WHERE EXISTS (SELECT 1 FROM settings WHERE name = 'ship' AND json_extract(value, '$.tool') = 'graphite')
       `
       yield* Effect.forEach(openedWithGraphite, (pr) => sql`UPDATE prs SET url = ${graphiteLink(pr.url)} WHERE id = ${pr.id}`)
+    }),
+    "0017_deletions": Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`CREATE TABLE deletions (comment TEXT PRIMARY KEY REFERENCES comments (id))`
     })
   })
 })
@@ -330,6 +334,7 @@ export class Store extends Context.Service<Store, {
   readonly chat: (change: Change, message: ChatMessage, telling: Telling | null) => Effect.Effect<void>
   readonly resolve: (comment: CommentId) => Effect.Effect<void>
   readonly unresolve: (comment: CommentId) => Effect.Effect<void>
+  readonly deleteComment: (comment: CommentId) => Effect.Effect<void>
   readonly outdate: (comments: ReadonlyArray<CommentId>, head: CommitSha) => Effect.Effect<void>
   readonly send: (
     change: Change,
@@ -370,7 +375,8 @@ export class Store extends Context.Service<Store, {
         sql`
           SELECT id, chunk, path, json_object('side', side, 'start', first_line, 'end', last_line) AS range,
             commit_sha AS "commit", lines, body, created_at AS createdAt
-          FROM comments WHERE branch = ${branch} AND base = ${base} ORDER BY rowid
+          FROM comments WHERE branch = ${branch} AND base = ${base} AND id NOT IN (SELECT comment FROM deletions)
+          ORDER BY rowid
         `
     })
 
@@ -642,6 +648,11 @@ export class Store extends Context.Service<Store, {
         ),
       unresolve: (comment) =>
         sql`DELETE FROM resolutions WHERE comment = ${comment}`.pipe(Effect.asVoid, Effect.orDie),
+      deleteComment: (comment) =>
+        sql`INSERT INTO deletions ${sql.insert({ comment })} ON CONFLICT (comment) DO NOTHING`.pipe(
+          Effect.asVoid,
+          Effect.orDie
+        ),
       outdate: (comments, head) => {
         const rows = comments.map((comment) => ({ comment, head }))
         if (!Arr.isArrayNonEmpty(rows)) return Effect.void

@@ -78,6 +78,7 @@ export const CommentView = Schema.Struct({
   replies: Schema.Array(Reply),
   state: CommentState,
   unsent: Schema.Boolean,
+  deletable: Schema.Boolean,
   fixedIn: Schema.Array(FixSite)
 })
 export type CommentView = typeof CommentView.Type
@@ -293,6 +294,8 @@ export const needsSend = (thread: Thread, state: CommentState) => {
   const yourLast = thread.replies.findLastIndex((reply) => reply.author._tag === "You") + 1
   return state._tag === "Open" && !thread.handed.some((handing) => handing.after >= yourLast)
 }
+
+export const canDelete = (thread: Thread) => !withAgent(thread)
 
 export const isOpen = (state: CommentState) => state._tag !== "Outdated" && state._tag !== "Resolved"
 
