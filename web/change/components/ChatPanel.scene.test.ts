@@ -11,6 +11,7 @@ import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
 import { AskInChat, AskInChatMessage, type Asking } from "./AskInChat"
 import { clockTime } from "./CommentThread"
 import { ChatField, ChatPanelMessage, ChatPanelNoDeps, NewMessageId, SendChat } from "./ChatPanel"
+import { JumpToLines, JumpToLinesMessage } from "./JumpToLines"
 
 const chunk = (num: number, id: string): ChunkSummary => ({
   id: ChunkId.make(id),
@@ -220,6 +221,19 @@ describe("ChatPanel (S-10, aB1sCrO3GJ)", () => {
           "href",
           "/chunk/commit-draft?file=src%2Fframes%2Fcommit.ts&side=new&lines=145-156"
         )
+    }))
+
+  it.effect("asks the diff to show the quoted lines on every click, even the same chip twice", () =>
+    Effect.gen(function*() {
+      const quote = { ...asking.lines, commit: picked, lines: ["throw new VersionConflict()"] }
+      const chip = Locator.inside(yours, Locator.className("chat-quote"))
+      const jump = JumpToLinesMessage.Picked({ place: { chunk: ChunkId.make("commit-draft"), path: quote.path, range: quote.range } })
+      const s = yield* HtmlScene.make(ChatPanelNoDeps, { page: commitDraft })
+      s.loaded("change", viewWith({ _tag: "Waiting" }, [{ ...question, quote }]))
+        .click(chip)
+        .sent(JumpToLines, jump)
+        .click(chip)
+        .sent(JumpToLines, jump)
     }))
 
   it.effect("turns the input off with the reason without a session, and keeps past messages after it ends", () =>

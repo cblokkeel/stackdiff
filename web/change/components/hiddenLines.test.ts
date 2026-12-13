@@ -61,6 +61,13 @@ describe("hidden lines", () => {
     )
   })
 
+  it("opens the gap after the last hunk from its top, the only end pierre opens there", () => {
+    assert.deepStrictEqual(
+      [expansionFor(diff, onNew(43)), expansionFor(diff, onNew(58))],
+      [new Map([[2, { fromStart: 3, fromEnd: 0 }]]), new Map([[2, { fromStart: 18, fromEnd: 0 }]])]
+    )
+  })
+
   it("reaches a line of the old file", () => {
     assert.deepStrictEqual(expansionFor(diff, [{ side: "old", line: 50 }]), new Map([[2, { fromStart: 10, fromEnd: 0 }]]))
   })

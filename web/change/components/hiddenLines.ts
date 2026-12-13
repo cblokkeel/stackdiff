@@ -59,5 +59,7 @@ export const expansionFor = (diff: FileDiffMetadata, lines: ReadonlyArray<FileLi
     const rows = new Set(
       lines.map(({ side, line }) => line - firstOf(gap, side) + 1).filter((row) => row >= 1 && row <= gap.size)
     )
-    return rows.size === 0 ? [] : [[gap.index, regionFor(gap.size, rows)] as const]
+    if (rows.size === 0) return []
+    const afterLastHunk = gap.index === diff.hunks.length
+    return [[gap.index, afterLastHunk ? { fromStart: Math.max(...rows), fromEnd: 0 } : regionFor(gap.size, rows)] as const]
   }))

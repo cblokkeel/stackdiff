@@ -3,7 +3,7 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import { WriteChat } from "../../../src/api/Api"
-import type { Anchor, Quote } from "../../../src/domain/comments"
+import { type Anchor, Place, type Quote } from "../../../src/domain/comments"
 import { type FilePath, MessageId } from "../../../src/domain/ids"
 import { Page } from "../../../src/domain/review"
 import { changeAt, type ChangeView, type ChatLine, chatOn, listeningAgent } from "../../../src/domain/view"
@@ -16,6 +16,7 @@ import { LiveChange } from "../queries/LiveChange"
 import { ApiClient, settleWrite, WriteFailure } from "../services/ApiClient"
 import { AskInChat, AskInChatMessage, Asking, PickedLines } from "./AskInChat"
 import { clockTime, rangeLabel } from "./CommentThread"
+import { JumpToLines, JumpToLinesMessage } from "./JumpToLines"
 import "./ChatPanel.css"
 
 const ChatFailure = Schema.Literals([...WriteFailure.literals, "RangeNotInChunk"])
@@ -28,7 +29,8 @@ export const ChatPanelMessage = UiSchema.TaggedEnum({
   PressedSend: {},
   MadeMessageId: { id: MessageId },
   SucceededSend: {},
-  FailedSend: { failure: ChatFailure }
+  FailedSend: { failure: ChatFailure },
+  PickedQuote: { place: Place }
 })
 type ChatPanelMessage = typeof ChatPanelMessage.Type
 
@@ -88,13 +90,14 @@ const fromNote = (from: Page | null) => {
   return from._tag === "Overview" ? " · from the Overview" : ` · from removed chunk ${from.id}`
 }
 
-const QuoteChip = <M>(h: Html.H<M>, line: ChatLine, quote: Quote) =>
+const QuoteChip = (h: Html.H<ChatPanelMessage>, line: ChatLine, quote: Quote) =>
   line.on._tag === "Chunk" && line.from === null
     ? h.a.class("chat-quote").attr("href", linesHref(line.on.id, quote)).attr("title", `Show ${quote.path} ${rangeLabel(quote.range)}`)
+      .on("click", ChatPanelMessage.PickedQuote({ place: { chunk: line.on.id, path: quote.path, range: quote.range } }))
       .children(linesLabel(quote))
     : h.span.class("chat-quote").attr("title", quote.path).children(linesLabel(quote))
 
-const Line = <M>(h: Html.H<M>, line: ChatLine) => {
+const Line = (h: Html.H<ChatPanelMessage>, line: ChatLine) => {
   const time = `${clockTime(line.createdAt)}${fromNote(line.from)}`
   const body = [
     line.quote !== null && QuoteChip(h, line, line.quote),
@@ -180,6 +183,7 @@ export const ChatPanelNoDeps = Html.component({
           .send(AskInChat, AskInChatMessage.Took())
           .run(HtmlCommand.Focus.make({ ref: ChatField }).pipe(Command.asNoop)),
       DroppedLines: () => $.evolve({ lines: null, failed: null }),
+      PickedQuote: ({ place }) => $.send(JumpToLines, JumpToLinesMessage.Picked({ place })),
       PressedSend: () => {
         if (ready === undefined || $.model.sending) return $.model
         return $.model.id === null ? $.evolve({ sending: true }).run(NewMessageId.make()) : send($.model.id)
