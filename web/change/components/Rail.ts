@@ -2,10 +2,10 @@ import { Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Mount, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
-import { ChunkId } from "../../../src/domain/ids"
+import { ChunkId, type PrNumber } from "../../../src/domain/ids"
 import { askedIn, type CommentView, openCommentsIn } from "../../../src/domain/comments"
 import { type DiffSettings, firstToApprove, shownAsChanged } from "../../../src/domain/review"
-import { prOf, type PrView } from "../../../src/domain/ship"
+import { prOf, type PrView, rebuiltBy, waitingPr } from "../../../src/domain/ship"
 import { type ChangeView, type Chunker, type ChunkSummary, neighbour } from "../../../src/domain/view"
 import { ChunkRow, type ChunkRowState, fileCount } from "../../kit/ChunkRow"
 import { Kbd } from "../../kit/Kbd"
@@ -13,6 +13,7 @@ import { OverviewRow } from "../../kit/OverviewRow"
 import { AppNavigation, AppRoute } from "../../routes"
 import { LiveChange } from "../queries/LiveChange"
 import { ApiClient } from "../services/ApiClient"
+import { PushPreview } from "./PushPreview"
 import "./Rail.css"
 
 export const RailAt = Schema.Union([
@@ -71,12 +72,24 @@ const rowNote = (view: ChangeView, chunk: ChunkId) => {
   return notes.length === 0 ? undefined : notes.join(" · ")
 }
 
-const Row = <M>(h: Html.H<M>, chunk: ChunkSummary, view: ChangeView, current: ChunkId | null) => {
+const previewed = (prs: ReadonlyArray<PrView>, hovered: PrNumber | null) => {
+  const waiting = waitingPr(prs)
+  return waiting === undefined || waiting.number !== hovered ? [] : rebuiltBy(prs, waiting.number).map((pr) => pr.chunk)
+}
+
+const Row = <M>(
+  h: Html.H<M>,
+  chunk: ChunkSummary,
+  view: ChangeView,
+  current: ChunkId | null,
+  pushing: ReadonlyArray<ChunkId>
+) => {
   const isCurrent = chunk.id === current
   const link = h.a.key(chunk.id).class("rail-link")
     .attr("href", AppRoute.Chunk.href({ params: { id: chunk.id } }))
     .attr("aria-current", isCurrent ? "page" : "false")
     .attr("data-merged", String(prOf(view.prs, chunk.id)?.status?._tag === "Merged"))
+    .attr("data-pushing", String(pushing.includes(chunk.id)))
   return (isCurrent ? link.onMount(ScrollIntoView()) : link)
     .children(
       ChunkRow(h, {
@@ -116,19 +129,23 @@ const Overview = <M>(h: Html.H<M>, at: RailAt) => {
 
 const chunkedBy = (chunker: Chunker) => chunker._tag === "Plan" ? `chunked by ${chunker.agent}` : "one per file"
 
-const Rows = <M>(h: Html.H<M>, view: ChangeView, at: RailAt) => [
-  view.overview !== null && Overview(h, at),
-  h.div.class("rail-label").children(h.span("Chunks"), h.span.class("rail-chunker").children(chunkedBy(view.chunker))),
-  h.div.class("rail-rows").children(view.chunks.map((chunk) => Row(h, chunk, view, currentChunk(at)))),
-  Footer(h, view)
-]
+const Rows = <M>(h: Html.H<M>, view: ChangeView, at: RailAt, hovered: PrNumber | null) => {
+  const pushing = previewed(view.prs, hovered)
+  return [
+    view.overview !== null && Overview(h, at),
+    h.div.class("rail-label").children(h.span("Chunks"), h.span.class("rail-chunker").children(chunkedBy(view.chunker))),
+    h.div.class("rail-rows").children(view.chunks.map((chunk) => Row(h, chunk, view, currentChunk(at), pushing))),
+    Footer(h, view)
+  ]
+}
 
 export const RailNoDeps = Html.component({
   name: "Rail",
   props: Schema.Struct({ at: RailAt }),
   model: Schema.Null,
   message: RailMessage,
-  queries: { change: { query: LiveChange, args: () => ({}) } }
+  queries: { change: { query: LiveChange, args: () => ({}) } },
+  reads: { hovered: PushPreview }
 }).make({
   init: () => null,
   update: ($, message) => {
@@ -149,7 +166,7 @@ export const RailNoDeps = Html.component({
   view: (h) =>
     h.nav.class("rail").attr("aria-label", "Chunks").children(
       AsyncResult.isSuccess(h.queries.change)
-        ? Rows(h, h.queries.change.value, h.props.at)
+        ? Rows(h, h.queries.change.value, h.props.at, h.reads.hovered)
         : h.div.class("rail-label").children(h.span("Chunks"))
     )
 })

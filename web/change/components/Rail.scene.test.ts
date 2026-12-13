@@ -4,9 +4,10 @@ import { Router } from "effect/ui"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
 import { ChunkId, CommentId, CommitSha, ContentHash, FilePath, PrNumber } from "../../../src/domain/ids"
-import type { PrStatus, PrView } from "../../../src/domain/ship"
+import type { NextStep, PrStatus, PrView } from "../../../src/domain/ship"
 import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
 import { AppNavigation } from "../../routes"
+import { PushPreview } from "./PushPreview"
 import { RailNoDeps, ScrollIntoView } from "./Rail"
 
 const chunk = (num: number, path: string): ChunkSummary => ({
@@ -184,18 +185,19 @@ describe("Rail", () => {
         .resolve(Router.Push, "navigated")
     }))
 
+  const shipped = (number: number, chunk: ChunkSummary, status: PrStatus, next: NextStep = { _tag: "None" }): PrView => ({
+    number: PrNumber.make(number),
+    url: "",
+    head: `feature-${number}`,
+    commit: CommitSha.make("c"),
+    chunk: chunk.id,
+    status,
+    unreachable: null,
+    next
+  })
+
   it.effect("S-20: shipped chunks read \"in #1291\"; merged or closed ones say so, and merged ones are greyed (section 13)", () =>
     Effect.gen(function*() {
-      const shipped = (number: number, chunk: ChunkSummary, status: PrStatus): PrView => ({
-        number: PrNumber.make(number),
-        url: "",
-        head: `feature-${number}`,
-        commit: CommitSha.make("c"),
-        chunk: chunk.id,
-        status,
-        unreachable: null,
-        next: { _tag: "None" }
-      })
       const s = yield* HtmlScene.make(RailNoDeps, onOverview)
       s.loaded("change", {
         ...view,
@@ -209,5 +211,34 @@ describe("Rail", () => {
         .expect(HtmlLocator.role("link", { name: /a\.ts/ })).toHaveAttribute("data-merged", "true")
         .expect(rowOf(/b\.ts/, "cr-note")).toHaveText("in #1291")
         .expect(rowOf(/c\.ts/, "cr-note")).toHaveText("closed in #1292")
+    }))
+
+  it.effect("marks the chunks Push would rebuild while you hover it, and only those", () =>
+    Effect.gen(function*() {
+      const pushing = (name: RegExp) => HtmlLocator.role("link", { name })
+      const s = yield* HtmlScene.make(RailNoDeps, onOverview)
+      s.loaded("change", {
+        ...view,
+        prs: [
+          shipped(1290, first, { _tag: "Draft" }),
+          shipped(1291, second, { _tag: "Draft" }, { _tag: "Push" }),
+          shipped(1292, third, { _tag: "Draft" })
+        ]
+      })
+        .expect(pushing(/b\.ts/)).toHaveAttribute("data-pushing", "false")
+        .shared(PushPreview, PrNumber.make(1291))
+        .expect(pushing(/a\.ts/)).toHaveAttribute("data-pushing", "false")
+        .expect(pushing(/b\.ts/)).toHaveAttribute("data-pushing", "true")
+        .expect(pushing(/c\.ts/)).toHaveAttribute("data-pushing", "true")
+        .shared(PushPreview, null)
+        .expect(pushing(/b\.ts/)).toHaveAttribute("data-pushing", "false")
+    }))
+
+  it.effect("marks nothing once the hovered PR has nothing left to push", () =>
+    Effect.gen(function*() {
+      const s = yield* HtmlScene.make(RailNoDeps, onOverview)
+      s.loaded("change", { ...view, prs: [shipped(1290, first, { _tag: "Draft" })] })
+        .shared(PushPreview, PrNumber.make(1290))
+        .expect(HtmlLocator.role("link", { name: /a\.ts/ })).toHaveAttribute("data-pushing", "false")
     }))
 })

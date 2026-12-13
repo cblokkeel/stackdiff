@@ -298,11 +298,16 @@ export interface Level {
   readonly lease: CommitSha
 }
 
+export const rebuiltBy = (prs: ReadonlyArray<PrView>, number: PrNumber) => {
+  const index = prs.findIndex((pr) => pr.number === number)
+  return index === -1 ? [] : prs.slice(index).filter((pr) => !isFinished(pr))
+}
+
 export const rebuildFrom = (prs: ReadonlyArray<PrView>, number: PrNumber, onto: string) => {
   const index = prs.findIndex((pr) => pr.number === number)
   if (index === -1) return { on: null, levels: [] }
   const under = prsUnder(prs.slice(0, index), onto)
-  const chain = prs.slice(index).filter((pr) => !isFinished(pr))
+  const chain = rebuiltBy(prs, number)
   return {
     on: lastUnmerged(under) ?? null,
     levels: chain.map((pr, at): Level => ({
@@ -313,6 +318,27 @@ export const rebuildFrom = (prs: ReadonlyArray<PrView>, number: PrNumber, onto: 
       lease: pr.commit
     }))
   }
+}
+
+export const waitingPr = (prs: ReadonlyArray<PrView>) => prs.find((pr) => pr.next._tag !== "None")
+
+export const rebuiltChunks = <C extends { readonly id: ChunkId }>(
+  chunks: ReadonlyArray<C>,
+  prs: ReadonlyArray<PrView>,
+  number: PrNumber
+) => {
+  const rebuilt = rebuiltBy(prs, number).map((pr) => pr.chunk)
+  return chunks.filter((chunk) => rebuilt.includes(chunk.id))
+}
+
+export const nextStepLabel = (
+  chunks: ReadonlyArray<{ readonly id: ChunkId; readonly num: number }>,
+  prs: ReadonlyArray<PrView>,
+  pr: PrView
+) => {
+  const verb = pr.next._tag === "Retarget" ? "Restack" : "Push"
+  const nums = numberRanges(rebuiltChunks(chunks, prs, pr.number).map((chunk) => chunk.num))
+  return `${verb} ${nums === "" ? `#${pr.number}` : nums}`
 }
 
 export const prText = (chunk: {

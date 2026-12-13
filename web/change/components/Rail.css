@@ -59,3 +59,6 @@
 .rail-link[data-merged="true"] .cr {
   opacity: 0.5;
 }
+.rail-link[data-pushing="true"] .cr {
+  background: var(--color-accent-soft);
+}

@@ -5,6 +5,7 @@ import "./App.css"
 import type { Page } from "../src/domain/review"
 import { AskInChat } from "./change/components/AskInChat"
 import { ChatPanel } from "./change/components/ChatPanel"
+import { PushPreview } from "./change/components/PushPreview"
 import { Rail, type RailAt } from "./change/components/Rail"
 import { TopBar } from "./change/components/TopBar"
 import { EmptyState } from "./components/EmptyState"
@@ -75,4 +76,4 @@ const AppNoDeps = Html.component({
   }
 })
 
-export const App = AppNoDeps.pipe(Component.provide([AskInChat]))
+export const App = AppNoDeps.pipe(Component.provide([AskInChat, PushPreview]))

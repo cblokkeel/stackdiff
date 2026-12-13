@@ -7,18 +7,21 @@ import { ChangeAt } from "../../../src/domain/review"
 import type { ShipSettingsView } from "../../../src/api/Api"
 import {
   branchNames,
+  nextStepLabel,
   numberRanges,
   type Onto,
   parseTemplate,
   type PrView,
   type Readiness,
+  rebuiltChunks,
   shipBlocked,
   ShipSettings,
   shipPlan,
   StackToolSetting,
   Tool,
   toolFor,
-  trunkOf
+  trunkOf,
+  waitingPr
 } from "../../../src/domain/ship"
 import { changeAt, type ChangeView } from "../../../src/domain/view"
 import { Button } from "../../kit/Button"
@@ -30,11 +33,14 @@ import { ShipChunkRow } from "../../kit/ShipChunkRow"
 import { LiveChange } from "../queries/LiveChange"
 import { SavedShipSettings } from "../queries/SavedShipSettings"
 import { ApiClient } from "../services/ApiClient"
+import { PushPreview, PushPreviewMessage } from "./PushPreview"
 import "./PrActions.css"
 
 export const PrActionsMessage = UiSchema.TaggedEnum({
   PressedOpen: {},
   PressedNext: { number: PrNumber },
+  HoveredNext: { number: PrNumber },
+  LeftNext: {},
   PickedTool: { tool: StackToolSetting },
   EditedTemplate: { text: Schema.String },
   MadePushId: { id: PushId },
@@ -153,27 +159,36 @@ const shipLabel = (view: ChangeView, count: number) => {
 
 const ontoLabel = (onto: Onto) => onto.num === null ? onto.branch : twoDigits(onto.num)
 
-const NextStep = (h: Html.H<PrActionsMessage>, pr: PrView, model: Model) => {
-  const label = pr.next._tag === "Push" ? `Push #${pr.number}` : `Restack #${pr.number}`
-  const onto = pr.next._tag === "Retarget"
-    ? `Rebuild #${pr.number} and the PRs above it on ${pr.next.onto}, one commit each`
-    : `Rebuild #${pr.number} and the PRs above it, one commit each`
-  return h.span.class("op").children(
-    h.span.class("op-next").attr("title", onto).children(
-      Button(h, {
-        tone: "secondary",
-        label: model.sending ? "Pushing…" : label,
-        onClick: PrActionsMessage.PressedNext({ number: pr.number }),
-        busy: model.sending
-      })
-    ),
+const nextStepTitle = (view: ChangeView, pr: PrView) => {
+  const where = pr.next._tag === "Retarget" ? ` on ${pr.next.onto}` : ""
+  return [
+    `Rebuild #${pr.number} and the PRs above it${where}, one commit each:`,
+    ...rebuiltChunks(view.chunks, view.prs, pr.number).map((chunk) => `${twoDigits(chunk.num)} ${chunk.title}`)
+  ].join("\n")
+}
+
+const NextStep = (h: Html.H<PrActionsMessage>, view: ChangeView, pr: PrView, model: Model) =>
+  h.span.class("op").children(
+    h.span.class("op-next")
+      .on("pointerenter", PrActionsMessage.HoveredNext({ number: pr.number }))
+      .on("pointerleave", PrActionsMessage.LeftNext())
+      .on("focusin", PrActionsMessage.HoveredNext({ number: pr.number }))
+      .on("focusout", PrActionsMessage.LeftNext())
+      .children(
+        Button(h, {
+          tone: "secondary",
+          label: model.sending ? "Pushing…" : nextStepLabel(view.chunks, view.prs, pr),
+          title: nextStepTitle(view, pr),
+          onClick: PrActionsMessage.PressedNext({ number: pr.number }),
+          busy: model.sending
+        })
+      ),
     model.failed !== null && !model.open && h.span.class("op-failed").children(
       h.span.class("op-failed-text").attr("role", "alert").children(model.failed),
       h.button.class("op-dismiss").attr("type", "button").attr("aria-label", "Dismiss")
         .on("click", PrActionsMessage.Dismissed())
     )
   )
-}
 
 const reasonWhy = (readiness: Readiness) => readiness._tag === "Blocked" ? readiness.reason : undefined
 
@@ -302,8 +317,11 @@ export const PrActionsNoDeps = Html.component({
         const step = pr.next._tag === "Push" ? "push" : "retarget"
         return $.evolve({ sending: true, failed: null }).run(UpdatePullRequest.make({ step, number, change: changeAt(view), id }))
       },
+      HoveredNext: ({ number }) => $.send(PushPreview, PushPreviewMessage.Hovered({ number })),
+      LeftNext: () => $.send(PushPreview, PushPreviewMessage.Left()),
       MadePushId: ({ id }) => $.evolve({ pushId: id }),
-      Updated: () => $.evolve({ sending: false, pushId: null }).run(NewPushId.make()),
+      Updated: () =>
+        $.evolve({ sending: false, pushId: null }).send(PushPreview, PushPreviewMessage.Left()).run(NewPushId.make()),
       Confirmed: () => {
         const id = $.model.shipId
         if (view === undefined || saved === undefined || id === null || $.model.sending) return $.model
@@ -324,8 +342,8 @@ export const PrActionsNoDeps = Html.component({
   view: (h, model) => {
     if (!AsyncResult.isSuccess(h.queries.change)) return h.span.class("op")
     const view = h.queries.change.value
-    const waiting = view.prs.find((pr) => pr.next._tag !== "None")
-    if (waiting !== undefined) return NextStep(h, waiting, model)
+    const waiting = waitingPr(view.prs)
+    if (waiting !== undefined) return NextStep(h, view, waiting, model)
     const { shipping, later } = planOf(view)
     if (shipping.length + later.length === 0 || view.verdict._tag === "Locked") return h.span.class("op")
     const blocked = shipBlocked(view)

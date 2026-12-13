@@ -22,6 +22,8 @@ import {
   prViews,
   type Pushed,
   rebuildFrom,
+  nextStepLabel,
+  rebuiltChunks,
   shipBlocked,
   type Shipped,
   shipPlan,
@@ -285,6 +287,36 @@ describe("rebuildFrom (Push and Restack: one commit per PR, the PR and every ope
   for (const [name, prs, pressed, onto, expected] of cases) {
     it(name, () => assert.deepStrictEqual(rebuildFrom(prs, number(pressed), onto), expected))
   }
+})
+
+describe("nextStepLabel (the Push or Restack button names the chunks rebuildFrom rebuilds)", () => {
+  const draft: PrStatus = { _tag: "Draft" }
+  const merged: PrStatus = { _tag: "Merged" }
+  const closed: PrStatus = { _tag: "Closed" }
+  const push: NextStep = { _tag: "Push" }
+  const restack: NextStep = { _tag: "Retarget", onto: "main" }
+  const chunks = ["a", "b", "c", "d"].map((chunk, index) => ({ id: id(chunk), num: index + 1 }))
+  const cases: ReadonlyArray<readonly [string, ReadonlyArray<PrView>, number, string]> = [
+    ["the top PR alone", [prView(1, "a", draft), prView(2, "b", draft), prView(3, "c", draft), prView(4, "d", draft, push)], 1293, "Push 04"],
+    ["a PR and the open PRs above it", [prView(1, "a", draft), prView(2, "b", draft, push), prView(3, "c", draft), prView(4, "d", draft)], 1291, "Push 02–04"],
+    ["a merged or closed PR above is left out", [prView(1, "a", draft, push), prView(2, "b", draft), prView(3, "c", merged), prView(4, "d", closed)], 1290, "Push 01–02"],
+    ["a gap shows as a gap", [prView(1, "a", draft, push), prView(2, "b", closed), prView(3, "c", draft)], 1290, "Push 01, 03"],
+    ["Restack names its chunks the same way", [prView(1, "a", merged), prView(2, "b", draft, restack), prView(3, "c", draft)], 1291, "Restack 02–03"],
+    ["a PR whose chunk left the plan falls back to its number", [prView(1, "gone", draft, push)], 1290, "Push #1290"]
+  ]
+  for (const [name, prs, pressed, label] of cases) {
+    it(name, () => {
+      const pr = prs.find((candidate) => candidate.number === number(pressed))!
+      assert.strictEqual(nextStepLabel(chunks, prs, pr), label)
+    })
+  }
+
+  it("lists the same chunks rebuildFrom rebuilds, in sidebar order", () => {
+    const prs = [prView(1, "a", merged), prView(2, "c", draft, restack), prView(3, "b", draft), prView(4, "d", closed)]
+    const rebuilt = rebuildFrom(prs, number(1291), "main").levels.map((level) => level.chunk)
+    assert.deepStrictEqual(rebuiltChunks(chunks, prs, number(1291)).map((chunk) => chunk.id), [id("b"), id("c")])
+    assert.deepStrictEqual(rebuilt, [id("c"), id("b")])
+  })
 })
 
 describe("verdict (S-19, section 13)", () => {

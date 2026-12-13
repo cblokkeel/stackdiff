@@ -17,6 +17,7 @@ export const Button = <M>(h: Html.H<M>, props: ButtonProps & {
   readonly onClick: M
   readonly disabled?: string
   readonly busy?: boolean
+  readonly title?: string
 }) => {
   const busy = props.busy === true
   const off = busy || props.disabled !== undefined
@@ -24,7 +25,7 @@ export const Button = <M>(h: Html.H<M>, props: ButtonProps & {
     .attr("aria-keyshortcuts", props.keyshortcuts ?? props.kbd)
     .attr("aria-disabled", off ? "true" : undefined)
     .attr("aria-busy", busy ? "true" : undefined)
-    .attr("title", props.disabled)
+    .attr("title", props.disabled ?? props.title)
     .on("click", () => off ? undefined : props.onClick)
     .children(...content(h, props))
 }

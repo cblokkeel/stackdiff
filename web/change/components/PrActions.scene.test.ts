@@ -15,6 +15,7 @@ import {
   PrActionsNoDeps,
   UpdatePullRequest
 } from "./PrActions"
+import { PushPreview, PushPreviewMessage } from "./PushPreview"
 
 const approved: ChunkReview = { _tag: "Approved" }
 const unreviewed: ChunkReview = { _tag: "Unreviewed" }
@@ -65,16 +66,19 @@ const viewOf = (list: ReadonlyArray<ChunkSummary>, prs: ReadonlyArray<PrView> = 
 
 const shipId = ShipId.make("ship-1")
 
-const shipped = (number: number, status: PrStatus, next: NextStep = { _tag: "None" }): PrView => ({
-  number: PrNumber.make(number),
-  url: "",
-  head: number === 1290 ? "feature-write-batch" : "feature-commit-draft",
-  commit: CommitSha.make("c1"),
-  chunk: ChunkId.make(number === 1290 ? "write-batch" : "commit-draft"),
-  status,
-  unreachable: null,
-  next
-})
+const shipped = (number: number, status: PrStatus, next: NextStep = { _tag: "None" }): PrView => {
+  const [chunk] = plan[number - 1290]!
+  return {
+    number: PrNumber.make(number),
+    url: "",
+    head: `feature-${chunk}`,
+    commit: CommitSha.make("c1"),
+    chunk: ChunkId.make(chunk),
+    status,
+    unreachable: null,
+    next
+  }
+}
 
 const pushId = PushId.make("push-1")
 
@@ -155,7 +159,7 @@ describe("PrActions (S-20 to S-22)", () => {
         id: pushId
       })
       s.loaded("change", viewOf(chunks(1, 2), [shipped(1290, { _tag: "Draft" }, { _tag: "Push" })])).keepPending("saved")
-        .click(openButton(/^Push #1290$/))
+        .click(openButton(/^Push 01$/))
         .expectExact(push)
         .keepPending(push)
         .expect(pushing).toHaveAttribute("aria-busy", "true")
@@ -163,6 +167,7 @@ describe("PrActions (S-20 to S-22)", () => {
         .expectIgnored()
         .expectExact(push)
         .resolve(UpdatePullRequest, PrActionsMessage.Updated())
+        .sent(PushPreview, PushPreviewMessage.Left())
         .resolve(NewPushId, PrActionsMessage.MadePushId({ id: PushId.make("push-2") }))
     }))
 
@@ -210,7 +215,7 @@ describe("PrActions (S-20 to S-22)", () => {
       const s = yield* mounted
       s.loaded("change", viewOf(chunks(1, 2), [shipped(1290, { _tag: "Draft" }, { _tag: "Push" })])).keepPending("saved")
         .expect(openButton(/^Ship/)).toHaveCount(0)
-        .click(openButton(/^Push #1290$/))
+        .click(openButton(/^Push 01$/))
         .expectExact(UpdatePullRequest.make({
           step: "push",
           number: PrNumber.make(1290),
@@ -218,6 +223,7 @@ describe("PrActions (S-20 to S-22)", () => {
           id: pushId
         }))
         .resolve(UpdatePullRequest, PrActionsMessage.Updated())
+        .sent(PushPreview, PushPreviewMessage.Left())
         .resolve(NewPushId, PrActionsMessage.MadePushId({ id: PushId.make("push-2") }))
     }))
 
@@ -228,8 +234,11 @@ describe("PrActions (S-20 to S-22)", () => {
         shipped(1290, { _tag: "Merged" }),
         shipped(1291, { _tag: "Draft" }, { _tag: "Retarget", onto: "main" })
       ])).keepPending("saved")
-        .expect(Locator.className("op-next")).toHaveAttribute("title", "Rebuild #1291 and the PRs above it on main, one commit each")
-        .click(openButton(/^Restack #1291$/))
+        .expect(openButton(/^Restack 02$/)).toHaveAttribute(
+          "title",
+          "Rebuild #1291 and the PRs above it on main, one commit each:\n02 Commit a batch in one transaction"
+        )
+        .click(openButton(/^Restack 02$/))
         .expectExact(UpdatePullRequest.make({
           step: "retarget",
           number: PrNumber.make(1291),
@@ -240,6 +249,42 @@ describe("PrActions (S-20 to S-22)", () => {
         .expect(HtmlLocator.role("alert")).toHaveText("Restack conflicts in src/frames/writer.ts")
         .click(HtmlLocator.role("button", { name: "Dismiss" }))
         .expect(HtmlLocator.role("alert")).toHaveCount(0)
+    }))
+
+  it.effect("Push names the chunks it rebuilds, the PR's and every open one above it, and lists their titles", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      const push = openButton(/^Push 02–04$/)
+      s.loaded("change", viewOf(chunks(1, 2, 3, 4), [
+        shipped(1290, { _tag: "Draft" }),
+        shipped(1291, { _tag: "Draft" }, { _tag: "Push" }),
+        shipped(1292, { _tag: "Draft" }),
+        shipped(1293, { _tag: "Draft" })
+      ])).keepPending("saved")
+        .expect(push).toHaveAttribute(
+          "title",
+          "Rebuild #1291 and the PRs above it, one commit each:\n" +
+            "02 Commit a batch in one transaction\n03 Retry a failed commit\n04 Writer commits batches"
+        )
+    }))
+
+  it.effect("hovering or focusing Push marks its chunks in the rail until the pointer or focus leaves", () =>
+    Effect.gen(function*() {
+      const s = yield* mounted
+      const next = Locator.className("op-next")
+      const hovered = PushPreviewMessage.Hovered({ number: PrNumber.make(1291) })
+      s.loaded("change", viewOf(chunks(1, 2), [
+        shipped(1290, { _tag: "Draft" }),
+        shipped(1291, { _tag: "Draft" }, { _tag: "Push" })
+      ])).keepPending("saved")
+        .fire(next, "pointerenter", {})
+        .sent(PushPreview, hovered)
+        .fire(next, "pointerleave", {})
+        .sent(PushPreview, PushPreviewMessage.Left())
+        .fire(openButton(/^Push 02$/), "focusin", { within: false })
+        .sent(PushPreview, hovered)
+        .fire(openButton(/^Push 02$/), "focusout", { within: false, disabled: false })
+        .sent(PushPreview, PushPreviewMessage.Left())
     }))
 
   it.effect("names each row's branch from the template as you type, and ships with the settings shown", () =>
