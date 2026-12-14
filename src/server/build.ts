@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { BunFile } from "bun"
@@ -11,11 +11,13 @@ export const hashOfFiles = (root: string, files: ReadonlyArray<string>) =>
 
 const repo = fileURLToPath(new URL("../..", import.meta.url))
 
+const builtPage = join("dist", "web", "index.html")
+
 const runningCode = () =>
   readdirSync(join(repo, "src"), { recursive: true, encoding: "utf8" })
     .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
     .map((file) => join("src", file))
-    .concat("package.json")
+    .concat("package.json", existsSync(join(repo, builtPage)) ? [builtPage] : [])
 
 const skillFolder = "skills/stackdiff"
 
