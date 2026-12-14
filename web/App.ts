@@ -6,7 +6,6 @@ import type { Page } from "../src/domain/review"
 import { AskInChat } from "./change/components/AskInChat"
 import { FileFocus } from "./change/components/FileFocus"
 import { JumpTo } from "./change/components/JumpTo"
-import { PushPreview } from "./change/components/PushPreview"
 import { Rail, type RailAt } from "./change/components/Rail"
 import { SidePanel } from "./change/components/SidePanel"
 import { TopBar } from "./change/components/TopBar"
@@ -95,5 +94,5 @@ const AppNoDeps = Html.component({
 
 export const App = AppNoDeps.pipe(
   Component.provide(Layer.mergeAll(LiveChange.layer, ChunkFiles.layer).pipe(Layer.provide(ApiClient.layer))),
-  Component.provide([AskInChat, PushPreview, FileFocus, JumpTo])
+  Component.provide([AskInChat, FileFocus, JumpTo])
 )

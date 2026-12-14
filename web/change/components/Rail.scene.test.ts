@@ -9,7 +9,6 @@ import type { ChangeView, ChunkSummary } from "../../../src/domain/view"
 import { AppNavigation } from "../../routes"
 import { FileFocus, FileFocusMessage } from "./FileFocus"
 import { FilesFolded } from "./FilesFolded"
-import { PushPreview } from "./PushPreview"
 import { type RailAt, RailNoDeps, ScrollIntoView } from "./Rail"
 
 const chunk = (num: number, path: string): ChunkSummary => ({
@@ -236,34 +235,7 @@ describe("Rail", () => {
         .expect(Locator.inside(HtmlLocator.role("link", { name: /b\.ts/ }), Locator.className("pr-link"))).toHaveCount(0)
     }))
 
-  it.effect("marks the chunks Push would rebuild while you hover it, and only those", () =>
-    Effect.gen(function*() {
-      const pushing = (name: RegExp) => HtmlLocator.role("link", { name })
-      const s = yield* rail(onOverview)
-      s.loaded("change", {
-        ...view,
-        prs: [
-          shipped(1290, first, { _tag: "Draft" }),
-          shipped(1291, second, { _tag: "Draft" }, { _tag: "Push" }),
-          shipped(1292, third, { _tag: "Draft" })
-        ]
-      })
-        .expect(pushing(/b\.ts/)).toHaveAttribute("data-pushing", "false")
-        .shared(PushPreview, PrNumber.make(1291))
-        .expect(pushing(/a\.ts/)).toHaveAttribute("data-pushing", "false")
-        .expect(pushing(/b\.ts/)).toHaveAttribute("data-pushing", "true")
-        .expect(pushing(/c\.ts/)).toHaveAttribute("data-pushing", "true")
-        .shared(PushPreview, null)
-        .expect(pushing(/b\.ts/)).toHaveAttribute("data-pushing", "false")
-    }))
 
-  it.effect("marks nothing once the hovered PR has nothing left to push", () =>
-    Effect.gen(function*() {
-      const s = yield* rail(onOverview)
-      s.loaded("change", { ...view, prs: [shipped(1290, first, { _tag: "Draft" })] })
-        .shared(PushPreview, PrNumber.make(1290))
-        .expect(HtmlLocator.role("link", { name: /a\.ts/ })).toHaveAttribute("data-pushing", "false")
-    }))
 
   const entity = FilePath.make("src/modules/messaging/domain/entities/chat.entity.ts")
   const endpoint = FilePath.make("src/modules/messaging/infrastructure/http/endpoints/chat-endpoint.model.ts")

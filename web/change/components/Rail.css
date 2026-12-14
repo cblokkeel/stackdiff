@@ -77,10 +77,6 @@
 .rail-link[aria-current="page"] + .rail-row-meta {
   border-left-color: var(--color-accent);
 }
-.rail-link[data-pushing="true"] .cr,
-.rail-link[data-pushing="true"] + .rail-row-meta {
-  background: var(--color-accent-soft);
-}
 .rail-link[data-merged="true"] .cr,
 .rail-link[data-merged="true"] + .rail-row-meta {
   opacity: 0.5;

@@ -35,14 +35,11 @@ import { ShipChunkRow } from "../../kit/ShipChunkRow"
 import { LiveChange } from "../queries/LiveChange"
 import { SavedShipSettings } from "../queries/SavedShipSettings"
 import { ApiClient } from "../services/ApiClient"
-import { PushPreview, PushPreviewMessage } from "./PushPreview"
 import "./PrActions.css"
 
 export const PrActionsMessage = UiSchema.TaggedEnum({
   PressedOpen: {},
   PressedNext: { number: PrNumber },
-  HoveredNext: { number: PrNumber },
-  LeftNext: {},
   PickedTool: { tool: StackToolSetting },
   EditedTemplate: { text: Schema.String },
   EditedTitle: { text: Schema.String },
@@ -181,12 +178,7 @@ const nextStepTitle = (view: ChangeView, pr: PrView) => {
 
 const NextStep = (h: Html.H<PrActionsMessage>, view: ChangeView, pr: PrView, model: Model) =>
   h.span.class("op").children(
-    h.span.class("op-next")
-      .on("pointerenter", PrActionsMessage.HoveredNext({ number: pr.number }))
-      .on("pointerleave", PrActionsMessage.LeftNext())
-      .on("focusin", PrActionsMessage.HoveredNext({ number: pr.number }))
-      .on("focusout", PrActionsMessage.LeftNext())
-      .children(
+    h.span.class("op-next").children(
         Button(h, {
           tone: "secondary",
           label: model.sending ? "Pushing…" : nextStepLabel(view.chunks, view.prs, pr),
@@ -349,11 +341,9 @@ export const PrActionsNoDeps = Html.component({
         const step = pr.next._tag === "Push" ? "push" : "retarget"
         return $.evolve({ sending: true, failed: null }).run(UpdatePullRequest.make({ step, number, change: changeAt(view), id }))
       },
-      HoveredNext: ({ number }) => $.send(PushPreview, PushPreviewMessage.Hovered({ number })),
-      LeftNext: () => $.send(PushPreview, PushPreviewMessage.Left()),
       MadePushId: ({ id }) => $.evolve({ pushId: id }),
       Updated: () =>
-        $.evolve({ sending: false, pushId: null }).send(PushPreview, PushPreviewMessage.Left()).run(NewPushId.make()),
+        $.evolve({ sending: false, pushId: null }).run(NewPushId.make()),
       Confirmed: () => {
         const id = $.model.shipId
         if (view === undefined || saved === undefined || id === null || $.model.sending) return $.model

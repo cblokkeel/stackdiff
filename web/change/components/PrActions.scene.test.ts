@@ -23,7 +23,6 @@ import {
   PrActionsNoDeps,
   UpdatePullRequest
 } from "./PrActions"
-import { PushPreview, PushPreviewMessage } from "./PushPreview"
 
 const approved: ChunkReview = { _tag: "Approved" }
 const unreviewed: ChunkReview = { _tag: "Unreviewed" }
@@ -176,7 +175,6 @@ describe("PrActions (S-20 to S-22)", () => {
         .expectIgnored()
         .expectExact(push)
         .resolve(UpdatePullRequest, PrActionsMessage.Updated())
-        .sent(PushPreview, PushPreviewMessage.Left())
         .resolve(NewPushId, PrActionsMessage.MadePushId({ id: PushId.make("push-2") }))
     }))
 
@@ -241,7 +239,6 @@ describe("PrActions (S-20 to S-22)", () => {
           id: pushId
         }))
         .resolve(UpdatePullRequest, PrActionsMessage.Updated())
-        .sent(PushPreview, PushPreviewMessage.Left())
         .resolve(NewPushId, PrActionsMessage.MadePushId({ id: PushId.make("push-2") }))
     }))
 
@@ -286,24 +283,6 @@ describe("PrActions (S-20 to S-22)", () => {
         )
     }))
 
-  it.effect("hovering or focusing Push marks its chunks in the rail until the pointer or focus leaves", () =>
-    Effect.gen(function*() {
-      const s = yield* mounted
-      const next = Locator.className("op-next")
-      const hovered = PushPreviewMessage.Hovered({ number: PrNumber.make(1291) })
-      s.loaded("change", viewOf(chunks(1, 2), [
-        shipped(1290, { _tag: "Draft" }),
-        shipped(1291, { _tag: "Draft" }, { _tag: "Push" })
-      ])).keepPending("saved")
-        .fire(next, "pointerenter", {})
-        .sent(PushPreview, hovered)
-        .fire(next, "pointerleave", {})
-        .sent(PushPreview, PushPreviewMessage.Left())
-        .fire(openButton(/^Push 02$/), "focusin", { within: false })
-        .sent(PushPreview, hovered)
-        .fire(openButton(/^Push 02$/), "focusout", { within: false, disabled: false })
-        .sent(PushPreview, PushPreviewMessage.Left())
-    }))
 
   it.effect("names each row's branch from the template as you type, and ships with the settings shown", () =>
     Effect.gen(function*() {

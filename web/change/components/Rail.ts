@@ -2,10 +2,10 @@ import { Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Mount, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
-import { ChunkId, FilePath, type PrNumber } from "../../../src/domain/ids"
+import { ChunkId, FilePath } from "../../../src/domain/ids"
 import { askedIn, type CommentView, openCommentsIn } from "../../../src/domain/comments"
 import { type DiffSettings, firstToApprove, onlyWhitespaceChanged } from "../../../src/domain/review"
-import { prOf, type PrView, rebuiltBy, waitingPr } from "../../../src/domain/ship"
+import { prOf, type PrView } from "../../../src/domain/ship"
 import { type ChangeView, type Chunker, type ChunkSummary, neighbour } from "../../../src/domain/view"
 import { ChunkMeta, ChunkRow, type ChunkRowState, fileCount } from "../../kit/ChunkRow"
 import { Kbd } from "../../kit/Kbd"
@@ -16,7 +16,6 @@ import { ApiClient } from "../services/ApiClient"
 import { FileFocus, FileFocusMessage, type FileFocusState } from "./FileFocus"
 import { FilesFolded } from "./FilesFolded"
 import { PrLink } from "./PrLink"
-import { PushPreview } from "./PushPreview"
 import "./Rail.css"
 
 export const RailAt = Schema.Union([
@@ -74,11 +73,6 @@ const prLabel = (pr: PrView) => {
   }
 }
 
-const previewed = (prs: ReadonlyArray<PrView>, hovered: PrNumber | null) => {
-  const waiting = waitingPr(prs)
-  return waiting === undefined || waiting.number !== hovered ? [] : rebuiltBy(prs, waiting.number).map((pr) => pr.chunk)
-}
-
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1)
 
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1)
@@ -110,12 +104,11 @@ const FilesToggle = (h: RailH, count: number, folded: boolean) =>
 
 interface RowContext {
   readonly current: ChunkId | null
-  readonly pushing: ReadonlyArray<ChunkId>
   readonly reading: FilePath | null
   readonly folded: boolean
 }
 
-const Row = (h: RailH, chunk: ChunkSummary, view: ChangeView, { current, pushing, reading, folded }: RowContext) => {
+const Row = (h: RailH, chunk: ChunkSummary, view: ChangeView, { current, reading, folded }: RowContext) => {
   const isCurrent = chunk.id === current
   const pr = prOf(view.prs, chunk.id)
   const changed = changedTag(chunk, view.settings)
@@ -123,7 +116,6 @@ const Row = (h: RailH, chunk: ChunkSummary, view: ChangeView, { current, pushing
     .attr("href", AppRoute.Chunk.href({ params: { id: chunk.id } }))
     .attr("aria-current", isCurrent ? "page" : "false")
     .attr("data-merged", String(pr?.status?._tag === "Merged"))
-    .attr("data-pushing", String(pushing.includes(chunk.id)))
     .children(
       ChunkRow(h, {
         state: chunkRowState(chunk, current),
@@ -178,15 +170,14 @@ const Overview = <M>(h: Html.H<M>, at: RailAt) => {
 const chunkedBy = (chunker: Chunker) => chunker._tag === "Plan" ? `chunked by ${chunker.agent}` : "one per file"
 
 interface Shared {
-  readonly hovered: PrNumber | null
   readonly focus: FileFocusState
   readonly folded: boolean
 }
 
-const Rows = (h: RailH, view: ChangeView, at: RailAt, { hovered, focus, folded }: Shared) => {
+const Rows = (h: RailH, view: ChangeView, at: RailAt, { focus, folded }: Shared) => {
   const current = currentChunk(at)
   const reading = focus.reading?.chunk === current ? focus.reading.path : null
-  const context = { current, pushing: previewed(view.prs, hovered), reading, folded }
+  const context = { current, reading, folded }
   return [
     view.overview !== null && Overview(h, at),
     h.div.class("rail-label").children(h.span("Chunks"), h.span.class("rail-chunker").children(chunkedBy(view.chunker))),
@@ -201,7 +192,7 @@ export const RailNoDeps = Html.component({
   model: Schema.Null,
   message: RailMessage,
   queries: { change: { query: LiveChange, args: () => ({}) } },
-  reads: { hovered: PushPreview, focus: FileFocus, folded: FilesFolded }
+  reads: { focus: FileFocus, folded: FilesFolded }
 }).make({
   init: () => null,
   update: ($, message) => {
